@@ -35,7 +35,7 @@
 契約は 3 本。
 
 1. **`ready` と署名 URL** (video-upload → video-analysis-job): 原本・同意・メタデータ・校正が揃った動画だけが渡る。署名 URL の発行はサーバー側のみ (video-upload REQ-007、video-analysis-job REQ-001 / REQ-003)。
-2. **保持の理由 (hold)** (serve-start-assist / ai-draft-loop → video-upload): `correction` は候補の取り込みで付き、試合の「確認完了」で外れる。`learning` は既定で付き (利用者が外せる)、学習用書き出しが原本を DVC に登録したと記録したときに外れる (video-upload REQ-105。同じバケットなのでバイトは動かない)。`eval` は評価専用の指定で付く (video-upload REQ-008)。「確認完了」の判定は ai-draft-loop 側の要件 (追補が要る → inbox)。
+2. **保持の理由 (hold)** (serve-start-assist / ai-draft-loop → video-upload): `correction` は候補の取り込みで付き、試合の「確認完了」で外れる。`learning` は既定で付き (利用者が外せる)、学習用書き出しが原本を DVC に登録したと記録したときに外れる (video-upload REQ-105。同じバケットなのでバイトは動かない)。`eval` は評価専用の指定で付く (video-upload REQ-008)。「確認完了」の判定は ai-draft-loop REQ-028〜030 (運営の明示操作。追補 2026-12-06)。
 3. **出力ファイル** (video-analysis-job → 消費側): サーブ候補ファイルは serve-start-assist note.md §5、下書き JSON は ai-draft-loop REQ-304 の契約 (video-analysis-job REQ-004 / REQ-005)。解析は 2 段で、サーブ候補は `ready` 直後の 1 段目、下書き JSON はラリー区間の確定後の 2 段目が出す (video-analysis-job REQ-107、2026-12-06)。
 
 ## スコープ (機能群として)
