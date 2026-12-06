@@ -47,6 +47,12 @@ jobs:
     # bump の実質検証は他ジョブ + マージ後の push (main/dev) の本ジョブで担保される。
     if: ${{ github.actor != 'dependabot[bot]' }}
     environment: dev
+    # `supabase db lint --linked` は固定名の一時ロール (cli_login_postgres) を作って接続し、終了時に落とす。
+    # dev への push と PR の CI が同じコミットで同時に走ると、片方のロール削除で他方が
+    # 「failed to connect as temp role / SASL auth」になる (2026-11-23〜25 の断続失敗)。直列化して防ぐ。
+    concurrency:
+      group: db-lint-dev
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@v7
