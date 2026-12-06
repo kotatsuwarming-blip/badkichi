@@ -119,6 +119,24 @@ describe.skipIf(skip)('ai-draft 取り込み (applyImport): ADR-020-A3', () => {
     expect(count).toBe(2)
   })
 
+  it('TC-A3-I05: 下書きを初めて取り込む試合はグループ内の順で 5 試合に 1 が eval_holdout = true になる (REQ-019 / AC-021)', async () => {
+    // matchId が 1 試合目 (false)。さらに 4 試合に取り込む → 5 試合目だけ true、2〜4 試合目は false
+    const players = await Promise.all([1, 2, 3, 4].map(() => createPlayer(service, groupId)))
+    const flags: boolean[] = []
+    for (let i = 0; i < 4; i++) {
+      const m = await createMatch(service, groupId, [players[0]!, players[1]!, players[2]!, players[3]!])
+      const s = await applyImport(service, {
+        version: 1, batch_id: `batch-eval-${i}`, ai_model_version: 'test-model-v1', match_id: m, input_hash: `hash-eval-${i}`,
+        predictions: [{ target_type: 'rally_candidate', target_id: null, field: 'start_ms', value: 1000 + i, score: 0.5 }]
+      })
+      expect(s.status).toBe('imported')
+      flags.push(s.evalHoldout === true)
+    }
+    expect(flags).toEqual([false, false, false, true])
+    const { count } = await service.from('matches').select('id', { count: 'exact', head: true }).eq('group_id', groupId).eq('eval_holdout', true)
+    expect(count).toBe(1)
+  })
+
   it('TC-A3-I04: 無い rally を指す予測はスキップされ、他は取り込まれる (EDGE-001)', async () => {
     const s = await applyImport(service, draft('batch-c', 'hash-c', [
       { target_type: 'rally', target_id: '00000000-0000-4000-8000-000000000000', field: 'start_ms', value: 1, score: null }
