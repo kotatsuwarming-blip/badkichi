@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "i18n:check": "node scripts/check-i18n-keys.mjs",
+    "ai:import": "node scripts/ai-draft/import.ts",
     "db:types": "set -a && . .env.development && set +a && supabase gen types typescript --project-id $SUPABASE_PROJECT_REF > app/types/supabase.ts"
   },
   "dependencies": {
