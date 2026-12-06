@@ -115,15 +115,23 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 「追記のみ」(REQ-001 / 002 / 303) は、アプリの約束ではなく RLS で担保する。service role は RLS を通らないので、
 推論バッチと試合削除の連鎖だけが例外になる。
 
-## 導出と書き出し (ADL-2 で実装) 🔵
+## 導出と書き出し (ADL-2 #113、実装済み) 🔵
 
-- **下書き状態** (REQ-003): 対象・項目ごとに「最新の予測」と「最新の確定」を引き、確定が無ければ draft、あれば kind に従う。
-  rally_candidate は draft / confirmed / corrected / rejected (REQ-003 追補)。状態の列は持たず、SQL 関数 (または view) で導出する。
-- **現在の値の更新** (REQ-004): 確定を書く操作 (ADL-3) が同じトランザクションで shots / rallies を UPDATE する。
-  PostgREST の 2 回呼び出しではなく RPC (SECURITY INVOKER、`SET search_path = public`) に寄せる。
-- **作業時間** (REQ-018): `human_resolutions` を match_id で集計する SQL 関数。`lead_time_ms` の合計、field 別・kind 別。
-- **書き出し** (REQ-020 / 021 / 022): 学習用は `eval_holdout = false` の試合の確定 ⋈ 元予測 (rally_candidate の負例を含む)、
-  評価用は `eval_holdout = true` の現在の値。形式は ADL-2 で `docs/design/ai-draft-loop/export-v1.md` に置く。
+migration `20261206150000_ai_draft_loop_derive_resolve_export.sql`。すべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。
+
+| 関数 | 要件 | 中身 |
+|---|---|---|
+| `ai_draft_field_states(match_id)` | REQ-003 | 項目ごとの最新の予測と、それに対する最新の確定 (最新の予測を参照するもの、または予測を参照しない人の入力で最新の予測より後のもの)。state = draft / confirmed / corrected / rejected |
+| `ai_draft_apply_current_value(target_type, target_id, field, value)` | REQ-004 | 項目 → 列の対応を 1 か所で持つ。value null (却下) は列を null に。rallies の NOT NULL 列は却下では触らない |
+| `resolve_ai_drafts(match_id, items jsonb)` | REQ-002 / 004 | 確定を 1 項目ずつ追記し現在の値を更新。user_id は auth.uid() (RLS で本人名義) |
+| `confirm_rally_drafts(rally_id, lead_time_ms)` / `reject_rally_drafts(rally_id, lead_time_ms)` | REQ-005 / 016 | ラリーとそのショットの draft の項目だけに confirmed / rejected。lead_time はラリー属性に渡された値、ショットに 0。全部確定済みなら 0 (EDGE-005) |
+| `ai_draft_work_time(match_id)` | REQ-018 / 031 | lead_time の合計、項目別・kind 別、確定数・未確認数、取り込み→確認完了の経過 |
+| `export_training_resolutions(match_ids, exclude_no_video_consent)` | REQ-020 / 022 / 027 | eval_holdout = false の確定 ⋈ 元予測。候補の却下は label = not_serve。同意の引数は受けるだけ (列は video-upload #130 が足す) |
+| `export_eval_current_values(match_ids)` | REQ-021 | eval_holdout = true の試合の、確定のある (却下以外) 項目の現在の値 |
+
+TS 側の純関数: `app/utils/ai-draft/derive.ts` (同じ規則の導出、統計の未確認カウント REQ-023 用)、`lead-time.ts` (REQ-016 / 017 / EDGE-002: 60 秒超の無操作とタブ非表示を除く)。
+`eval_holdout` の自動付与 (REQ-019) は取り込み側 `applyImport` (A3 #102) にある。
+確認完了 (REQ-028〜030) の列 `matches.draft_reviewed_at` と履歴表 `match_review_events` (追記のみ、RLS はメンバー) も本 migration で足した。操作 (完了・取り消し・hold の信号) は ADL-3 #114。
 
 ## 取り込み (A3 #102 で実装) 🔵
 
