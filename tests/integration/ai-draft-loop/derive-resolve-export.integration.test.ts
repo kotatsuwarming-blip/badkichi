@@ -144,7 +144,7 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     // TC-01: 2500 + 1200 + 800、TC-02: 0 + 0、TC-03: ラリー属性なし → shot に 0
     expect(w.total_lead_time_ms).toBe(4500)
     expect(w.resolved_count).toBe(6)
-    expect(w.unresolved_count).toBe(0)
+    expect(w.unresolved_count).toBe(1) // 未判断の候補 (cand1) が 1 つ残っている
     expect((w.by_kind as Record<string, { count: number }>).confirmed.count).toBe(3)
     expect((w.by_kind as Record<string, { count: number }>).corrected.count).toBe(1)
     expect((w.by_kind as Record<string, { count: number }>).rejected.count).toBe(2)
