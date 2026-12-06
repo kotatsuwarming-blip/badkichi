@@ -127,10 +127,11 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 
 ## 取り込み (A3 #102 で実装) 🔵
 
-下書き JSON v1 (REQ-304) の契約は `docs/design/ai-draft-loop/draft-json-v1.md` に置く (A3 で作成)。
-取り込みは service role で動く経路 (CLI か管理者だけが叩ける API。note 未決事項) で、
-(1) batch_id の重複を見て冪等に、(2) 行の無い試合は rallies / shots を生成 (REQ-008)、(3) 確定の無い項目だけ現在の値に反映 (REQ-007)、
-(4) 5 試合に 1 の `eval_holdout` 付与 (REQ-019)、(5) `draft_status = imported` と版・日時を更新 (REQ-009)。
+下書き JSON v1 (REQ-304) の契約は [draft-json-v1.md](draft-json-v1.md) (A3 #102 で作成)。
+取り込みは **CLI** (`pnpm ai:import`、service role をシェル env で) から `applyImport` (`app/utils/ai-draft/import-apply.ts`) を呼ぶ。アプリにサーバーが無いため。
+計画は純関数 `planImport` (`import-plan.ts`、単体テスト) に寄せ、DB への適用は薄く保つ。将来 video-analysis-job のワーカーが完了時に同じ `applyImport` を呼ぶ。
+(1) batch_id の重複を見て冪等に (一意制約 + upsert ignoreDuplicates)、(2) anchor の shot が無ければ生成 (REQ-008 の読み替え: rally はラリー確認が作る)、(3) 確定の無い項目だけ現在の値に反映 (REQ-007)、
+(4) 初回の取り込みでグループ内 5 試合に 1 の `eval_holdout` 付与 (REQ-019)、(5) 初回は `draft_status = imported`、以後は版・日時だけ更新 (REQ-009 / 030)。
 
 ## 確認モード (ADL-3) / 統計 (ADL-4)
 
