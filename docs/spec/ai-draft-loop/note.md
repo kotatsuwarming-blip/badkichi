@@ -34,6 +34,13 @@
 - 写し（REQ-026）を予測行として追記するのは、確定（resolution）が常に「現在の値の列を持つ target」の予測を参照するようにして、REQ-003 の状態導出と REQ-004 の現在の値の更新を rally_candidate で分岐させないため。
 - 負例（REQ-027）は `~/dev/badkichi-ai` のサーブ分類器（serve_clf）の再学習に使う。候補の時刻・スロット・score・版が揃えば、動画が無くても特徴量（video-analysis-job REQ-004）と結べる。
 
+## 確認完了との接点（追補 2026-12-06、ADL-0b #133）
+
+- 保持の理由の API（`add_hold` / `clear_hold`）は video-upload がサーバー側だけに提供する（video-upload note.md §2）。本単位はそれを本体のサーバールート（service role）から呼ぶ。試合と原本の対応（`match_videos.match_id`）も video-upload の表を読む。
+- 完了・取り消しの履歴は追記のみで持つ（例: `match_review_events`: match_id, kind = reviewed / reopened, user_id, created_at）。`matches.draft_status` / `draft_reviewed_at` はその最新を写した現在の値。列と表は ADL-2 のマイグレーションで足す。
+- 「促す」条件（REQ-028）の初期値は「全 ai_predictions に human_resolutions が付いた」。未確認が少数残っていても促すか（しきい値）は運用で決める。
+- 作業時間の終点（REQ-031）は L2 の信号。`/refill-queue` が「1 試合あたりの作業時間」を読めるのは、確認完了した試合が溜まってから。
+
 ## 未決事項（設計で決める）
 
 - value を jsonb にするか、型別の列にするか。本書は jsonb（項目ごとに型が違うため）
@@ -42,6 +49,7 @@
 - 取り込みの入口（CLI で service role を使うか、管理者だけが叩ける API にするか）
 - 一括確認のショットに `lead_time_ms = 0` を入れる扱い（ラリー属性に全時間を寄せる）で集計がずれないか
 - rally_candidate の候補 ID の形式（候補ファイルに `id` を足すか、batch_id + 並び順から生成するか。REQ-025）
+- 確認完了を促す条件のしきい値（全確定か、未確認 n 件以下か。REQ-028）と、`reviewed` の試合の確認画面での見せ方（読み取り専用にするか）
 - `deleted_at`（論理削除）のショット・ラリーに紐づく予測・確定の扱い（REQ-103 は連鎖削除と書いたが、実態は論理削除。設計で整合させる）
 
 ## 関連

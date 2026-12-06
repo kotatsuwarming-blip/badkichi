@@ -42,6 +42,15 @@
 - AC-019 (REQ-017 / EDGE-002, unit): 60 秒を超える無操作区間とタブ非表示の区間は `lead_time_ms` に含まれない
 - AC-020 (REQ-018, integration): 試合ごとの作業時間の SQL 関数が、合計・項目別・kind 別・確定件数を返す
 
+## 確認完了（追補 2026-12-06）
+
+- AC-034 (REQ-028, integration): 「確認を完了する」操作で `draft_status = reviewed`、`draft_reviewed_at` と操作者が記録される。全項目に確定が付いても操作なしでは `reviewed` にならない
+- AC-035 (REQ-028, manual): 全項目に確定が付くと完了の操作を促す表示が出る。未確認が残っていても完了でき、統計の未確認割合はそのまま
+- AC-036 (REQ-029, integration): 確認完了で video-upload の `clear_hold(match_video_id, 'correction', 'ai-draft-loop')` が 1 回呼ばれ、呼び出しの記録が残る。`match_videos` が無い試合では呼ばれない（EDGE-008）
+- AC-037 (REQ-030, integration): `reviewed` の試合に訂正を書くと `in_review` に戻り `add_hold` が呼ばれる。再度の完了で `clear_hold` が呼ばれ、履歴に完了 2 回・取り消し 1 回が残る
+- AC-038 (REQ-031, integration): 作業時間の集計が、`lead_time_ms` の合計、取り込みから完了までの経過、確定数・未確認数を返す。完了前の試合は終点なし
+- AC-039 (EDGE-009, integration): 完了の操作を 2 回送っても 2 回目は何も変えない
+
 ## 書き出し
 
 - AC-021 (REQ-019, integration): 下書きを初めて取り込む試合の 5 件目ごとに `eval_holdout = true` が付く。手で切り替えられる。5 件未満では付かない（EDGE-006）
