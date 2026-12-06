@@ -9,7 +9,7 @@
     "preview": "nuxt preview --dotenv .env.production",
     "postinstall": "nuxt prepare",
     "lint": "eslint .",
-    "lint:actions": "actionlint .github/workflows/",
+    "lint:actions": "actionlint",
     "typecheck": "nuxt typecheck --dotenv .env.development",
     "test": "vitest run",
     "test:watch": "vitest",
