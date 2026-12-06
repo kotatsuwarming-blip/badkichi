@@ -208,7 +208,7 @@ export type Database = {
           prediction_id: string | null
           target_id: string
           target_type: string
-          user_id: string | null
+          user_id: string
           value: Json | null
         }
         Insert: {
@@ -221,7 +221,7 @@ export type Database = {
           prediction_id?: string | null
           target_id: string
           target_type: string
-          user_id?: string | null
+          user_id?: string
           value?: Json | null
         }
         Update: {
@@ -234,7 +234,7 @@ export type Database = {
           prediction_id?: string | null
           target_id?: string
           target_type?: string
-          user_id?: string | null
+          user_id?: string
           value?: Json | null
         }
         Relationships: [
