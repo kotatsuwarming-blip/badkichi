@@ -14,7 +14,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 - **先に `/refill-queue` を Skill として 1 回実行する** (計画係。ADR-003 追補 2026-12-06)。マージ済みの文書から未登録のタスクを起票し、open な inbox を仕分けてから板を見る。これを飛ばすと、未仕分けの inbox (blocked の補足や要件追補) を無視して古い板の先頭を取る事故が起きる。`/refill-queue` の報告 (起票・仕分け・PR) はこの周の報告に含める。
 - `git -C ../badkichi-dev fetch origin` を実行し、origin/main を最新にする。
 - `git -C ~/dev/badkichi pull --ff-only origin main` で主リポジトリの main も最新にする (Claude Code はこのコマンド群を主リポジトリの `.claude/commands/` から読むので、main が遅れていると古い手順で動く)。fast-forward できない (別のセッションがブランチを切り替えている) ときは触らず、報告にその旨を 1 行書く。
-- `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4 と `docs/backlog/progress.md` を読む。
+- `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4 と、`docs/backlog/progress/` の**新しい順に最近の 5 件ほど** (ファイル名 `<YYYYMMDD>-<Issue 番号 | refill>.md`、1 周 1 ファイル) を読む。2026-12-06 までの履歴は `docs/backlog/progress.md` (追記しない)。
 - 候補を取る: `gh issue list --label loop:task --state open --json number,title,labels,body --limit 50`。
   次の条件をすべて満たす最初の 1 件を選ぶ:
   - ラベルに `in-progress`、`blocked`、`needs-human`、`drop-candidate` が無い
@@ -50,7 +50,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 - **完了の判定は「PR が開いた」という事実だけ**。自分の判断で完了と書かない。Issue は閉じない (マージで閉じる)。
 - 作業中に気づいたこと (別の不具合、文書の矛盾、改善の種) は、1 件ずつ `loop:inbox` の Issue を立てる:
   `gh issue create --label loop:inbox --title "finding: <要約>" --body "<種類: finding / 発生元: #<タスク> / 何が起きたか / 試したこと / 決まっていれば進める問い>"`。扱いは決めない。
-- `docs/backlog/progress.md` に 1 項目追記する (日付、Issue 番号、PR 番号、次の周への注意 1〜3 行)。この変更は同じ作業ブランチに 1 コミット足して push する。
+- `docs/backlog/progress/<YYYYMMDD>-<Issue 番号>.md` を**新規作成**する (同じ名前が既にあれば `-2`、`-3` を付ける。既存ファイルには追記しない = 並行する PR と衝突しない)。中身は日付、Issue 番号、PR 番号、次の周への注意 1〜3 行。手順 0 で回した `/refill-queue` の記録 (見た範囲、起票、仕分け) も同じファイルの冒頭に「補充」の節として書き、補充だけの PR は立てない。この変更は同じ作業ブランチに 1 コミット足して push する。
 - Issue に「PR #<n> を開いた」とコメントする。`in-progress` ラベルは付けたまま。
 - **PR はマージしない**。マージは人が行う。
 - 報告は、取った Issue、PR の URL、立てた inbox Issue の番号、の 3 つだけ。
