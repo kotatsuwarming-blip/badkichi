@@ -19,7 +19,7 @@ video-upload (ready, 署名 URL, 4 隅, 区間, fps/向き)
 - **台帳 `analysis_jobs`**: id, match_id, match_video_id, status (queued/running/done/failed), progress_ms, total_ms, requested_outputs, started_at, finished_at, error_kind, error_detail, output_paths, worker_version, contract_version, duration_sec, gpu_sec, cost_estimate, segment (部分再推論のとき), created_by, created_at。RLS は `matches.group_id` 経由。
 - **ワーカー**: `~/dev/badkichi-ai/` の検出パイプライン (detect_pose → TrackNetV3 → shuttle_track/hitter_from_track → serve_detect + serve_clf + server_slot_clf → serve_combine + rally_clusters) をコンテナにまとめ、入力と出力の契約だけで動かす。実行基盤の候補は GPU ジョブを時間課金で動かせるもの (Modal / RunPod / Fly GPU など)。常駐させず、ジョブごとに起動する。
 - **起動の経路**: 本体のサーバールートがワーカー基盤の API を叩く (service role はサーバーだけ)。ワーカーは完了時に本体のコールバック (署名つき) を呼ぶか、台帳を直接更新する。どちらにするかは kairo-design。
-- **部分再推論 (REQ-107)**: 入力の区間を 1 ラリー分に絞った同じ契約のジョブ。出力の下書き JSON は該当ラリーの predictions だけを含み、ai-draft-loop 側で batch_id ごとに差し替える。
+- **2 段目 (REQ-107)**: 入力の区間を確定したラリーに絞った同じ契約のジョブ。出力の下書き JSON は該当ラリーの predictions だけを含み、ai-draft-loop 側で batch_id ごとに差し替える。1 段目はサーブ候補だけを返し、ショット層の下書きは 2 段目でだけ作る (作者決定 2026-12-06: 区間が分かってからの方が推定が格段にできる)。
 
 ## 2. コストと時間の見積 (未実測、設計で実測して置き換える)
 
@@ -47,8 +47,8 @@ video-upload (ready, 署名 URL, 4 隅, 区間, fps/向き)
 
 - ワーカーの実行基盤の選定と、起動・完了通知の方式 (API 呼び出し + コールバック か ポーリング)。
 - 進捗の粒度 (ワーカーが処理済みの秒数を台帳に書く頻度)。
-- 部分再推論 (REQ-107) の要求元と、1 ラリー分の区間をどう渡すか (ラリー確認の確定値から)。
-- プロキシの生成 (REQ-304) をワーカーが担うか (video-upload REQ-301 の採否と連動)。
+- 2 段目 (REQ-107) の起動の粒度 (1 ラリーごとに起こすか、試合の確認完了でまとめるか) と、区間の渡し方 (ラリー確認の確定値から)。GPU をジョブごとに起動するなら、まとめた方が安い。
+- ~~プロキシの生成 (REQ-304)~~ → 不採用 (2026-12-06)。
 - YOLO11 の扱い (REQ-403)。
 - 運営者向けの一覧 (NFR-302) を管理画面にするか SQL で済ませるか。
 
