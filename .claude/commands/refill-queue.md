@@ -4,7 +4,7 @@ description: プロダクトループ L2 の計画係。マージ済みの ADR /
 
 あなたは badkichi のプロダクトループ (ADR-020 §4 の L2) の**計画係**を 1 回務める。
 入力は 2 つ: マージ済みの文書 (ADR、要件定義、バックログ) と、`loop:inbox` の open な Issue (実行係 `/next-task` が残した詰まりと気づき)。
-出力は GitHub Issues の更新だけ: `loop:task` の起票、inbox Issue へのコメントとラベル付け替え。PR は作らない (progress.md の 1 行を除く)。
+出力は GitHub Issues の更新だけ: `loop:task` の起票、inbox Issue へのコメントとラベル付け替え。PR は作らない (補充の記録ファイルを除く。`/next-task` から呼ばれたときはそれも立てない)。
 人は起票された Issue を閉じる (拒否権)、`prio:*` を付け替える、で決める。
 タスクを実装してはいけない。ADR や要件定義を書いてもいけない。それは `/next-task` の仕事 (タスクとして渡す)。
 
@@ -12,7 +12,7 @@ description: プロダクトループ L2 の計画係。マージ済みの ADR /
 
 - `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4、§8
 - `docs/rule/story-splitting.md` (ストーリー → 単位の分割基準)
-- `docs/backlog/progress.md` (末尾の「補充」の行で、前回見た main のコミットを知る。無ければ全体)
+- `docs/backlog/progress/` の最新のファイル (`*-refill.md`、または直近の周のファイルの「補充」の節) で、前回見た main のコミットを知る。無ければ `docs/backlog/progress.md` 末尾の補充の行 (2026-12-06 までの履歴)
 - `gh issue list --label loop:task --state all --limit 100 --json number,title,labels,state,body` (既存タスク。重複起票を避ける)
 - `gh issue list --label loop:inbox --state open --json number,title,body`
 - `git -C ../badkichi-dev fetch origin` のあと、`git -C ../badkichi-dev log --oneline <前回のコミット>..origin/main -- docs/decisions docs/spec docs/backlog` で前回以降にマージされた文書
@@ -74,8 +74,9 @@ gh issue create --label loop:task --label kind:<docs|feature|fix> --label prio:<
 - 既存タスクの `prio:*` は変えない。変えた方がよいと思う場合は、該当 Issue にコメントで提案する (付け替えるのは人)。
   例外は依存が逆転している場合だけで、依存元を依存先より低い prio にしないよう付け替え、コメントに書く。
 - 作業時間 (BL-020 / `human_resolutions.lead_time_ms`) が取れる段階なら、項目別の訂正時間が大きい順に改善タスクの候補を `needs-human` ラベルつきで起票する (ADR-020 §4 L2 の信号)。取れない段階では何もしない。
-- `docs/backlog/progress.md` に 1 行追記する: `- YYYY-MM-DD 補充 — 見た範囲 <前回>..<origin/main の先頭コミット>、起票 N 件 (#..)、仕分け N 件`。
-  この変更は `docs/refill-<YYYYMMDD>` ブランチに 1 コミットし、PR を開く (文書のみ。dev へのマージは不要)。
+- 記録を書く: `補充 — 見た範囲 <前回>..<origin/main の先頭コミット>、起票 N 件 (#..)、仕分け N 件 (#.. → 処置)、手順 1b の判定`。
+  - `/next-task` の手順 0 から呼ばれた場合: その周の記録ファイル (`docs/backlog/progress/<YYYYMMDD>-<Issue 番号>.md`) の冒頭に「補充」の節として実行係が書く。別の PR は立てない。
+  - 単独で回した場合: `docs/backlog/progress/<YYYYMMDD>-refill.md` を新規作成し (同名があれば `-2`)、`docs/refill-<YYYYMMDD>` ブランチに 1 コミットして PR を開く (文書のみ。dev へのマージは不要)。既存ファイルには追記しない。
 
 ## 4. 報告
 
