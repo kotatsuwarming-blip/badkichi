@@ -9,6 +9,14 @@
 - AC-003 (REQ-004, integration): 確定を書くと、shots / rallies の該当列が確定の値になり、`annotation_source` は `ai` のまま、`ai_model_version` は採用中の予測の版のまま
 - AC-004 (REQ-005, integration): ラリーの一括確認で、そのラリーの未確定の全項目に confirmed が 1 行ずつ入り、既に確定済みの項目には入らない。一括却下で rejected が入り、現在の値が null になる
 
+## ラリー候補（追補 2026-12-06）
+
+- AC-029 (REQ-025, integration): 候補ファイルを取り込むと、候補ごとに `start_ms` と `server_slot` の予測が target_type = `rally_candidate` で追記される。候補 ID が無いファイルでは、同じ batch_id で 2 回取り込んでも target_id が同じになる
+- AC-030 (REQ-026, integration): 候補を確定すると rally 行が作られ、`start_ms` と、`server_slot` から変換した `serving_team` / `server_position` の予測が新しい rally を target に追記される（`source_prediction_id` が元候補を指す）。確定の行はその写しを参照し、元候補の予測は残る
+- AC-031 (REQ-027, integration): 候補を却下すると rally 行は作られず、元候補を参照する kind = rejected の確定が書かれる。候補の状態は rejected と導出される
+- AC-032 (REQ-020/027, integration): 学習用の書き出しに、確定された候補と却下された候補（label = not_serve）が含まれ、未判断の候補は含まれない
+- AC-033 (EDGE-007, integration): 新しい batch_id の候補ファイルを取り込むと、既存の候補の予測と確定は変わらず、新しい候補が追記される
+
 ## 取り込み
 
 - AC-005 (REQ-006, integration): 下書き JSON を 2 回取り込んでも `ai_predictions` の件数は 1 回分。batch_id が同じで input_hash が違うと拒否される（EDGE-004）

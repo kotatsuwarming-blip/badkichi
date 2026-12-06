@@ -2,6 +2,7 @@
 
 **作成日**: 2026-11-23
 **作業規模**: 大規模（テーブル 2 本 + 取り込み経路 + 確認画面の拡張 + 書き出し + 統計の未確認表示）
+**改訂**: 2026-12-06 ADL-0 (#110、inbox #107): target_type に `rally_candidate` を追加し、確定時に新しい rally へ写す規則と、却下した候補を学習用書き出しの負例に含める規則を追補 (REQ-025〜027、EDGE-007)
 **位置づけ**: ADR-020「AI 先行入力への転換とループエンジニアリング」の最初の実装単位。
 AI の下書き（予測）と人の確定（確認・訂正）を二層で記録し、人の確定だけが学習と評価に流れる土台を作る。
 **依存単位**: shot-annotation（注釈スタジオと shots / rallies の注釈列。データモデルの土台）、
@@ -67,6 +68,8 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 | 項目（field） | 予測・確定の単位。下表の値のいずれか |
 | 下書き状態 | 項目ごとに導出する 3 状態: draft（予測のみ）/ confirmed / corrected。表には持たない |
 | 評価専用の試合 | 人の確定を学習に使わず評価だけに使う試合（ADR-020 §3） |
+| 候補（rally_candidate） | 解析ジョブが出したサーブ開始の候補。ラリー行がまだ無い段階の予測の対象で、人が「確定」すると rally 行が作られ、「却下」すると負例として残る（serve-start-assist REQ-001 / REQ-011。追補 2026-12-06） |
+| 写し（carry-over） | 候補の予測を、確定で作られた rally を target にして追記し直した予測行。確定（resolution）はこの写しを参照する |
 
 ### 対象項目
 
@@ -78,6 +81,8 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 | rally | `point_winner` | `point_winner`（**予測項目ではない**。次のラリーの `serving_team` / `server_player_id` の確定から rule-engine で導出。直前がレットなら導出不可。作者決定 2026-11-23） | text（導出） |
 | rally | `end_reason` | `end_reason` | text |
 | rally | `land_x` / `land_y` | `land_x` / `land_y` | real |
+| rally_candidate | `start_ms` | 列なし（ラリー行が無い。確定で rally の `start_ms` に写す） | integer（動画 ms） |
+| rally_candidate | `server_slot` | 列なし（画面の左右 nearL / nearR / farL / farR。確定で `camera_near_team` により rally の `serving_team` / `server_position` に変換して写す） | text |
 | shot | `timestamp_ms` | `annotated_timestamp_ms`（押下時刻 `video_timestamp_ms` は保持） | integer |
 | shot | `hit_player_id` | `hit_player_id` | uuid |
 | shot | `shot_type` | `shot_type` | text（16 種） |
@@ -89,11 +94,17 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 
 ### 二層スキーマ
 
-- REQ-001: システムは、AI の出力を `ai_predictions` に **追記のみ**で保存しなければならない。列は id、match_id、target_type（shot / rally）、target_id、field、value（jsonb）、ai_model_version、score（0 〜 1、null 可）、batch_id、input_hash、created_at とする。UPDATE と DELETE は提供しない（試合の削除に伴う連鎖削除を除く）🔵 *ADR-020 §2*
+- REQ-001: システムは、AI の出力を `ai_predictions` に **追記のみ**で保存しなければならない。列は id、match_id、target_type（shot / rally / rally_candidate。追補 2026-12-06）、target_id、field、value（jsonb）、ai_model_version、score（0 〜 1、null 可）、batch_id、input_hash、source_prediction_id（写しの元候補の予測。通常は null。追補 2026-12-06）、created_at とする。UPDATE と DELETE は提供しない（試合の削除に伴う連鎖削除を除く）🔵 *ADR-020 §2*
 - REQ-002: システムは、人の確定を `human_resolutions` に **追記のみ**で保存しなければならない。列は id、prediction_id（元予測。人が新規に入力した場合は null）、match_id、target_type、target_id、field、value（jsonb。却下のときは null）、kind（confirmed / corrected / rejected）、lead_time_ms（null 可）、user_id、created_at とする 🔵 *ADR-020 §2*
-- REQ-003: システムは、ある項目の下書き状態を次の規則で導出しなければならない。最新の予測に対する確定が無ければ draft、kind = confirmed なら confirmed、kind = corrected なら corrected、kind = rejected なら現在の値は null で状態は corrected と同じ扱い（人が見た）。状態の列は持たない 🔵 *ADR-020 §2「未変更 ≠ 正解」*
+- REQ-003: システムは、ある項目の下書き状態を次の規則で導出しなければならない。最新の予測に対する確定が無ければ draft、kind = confirmed なら confirmed、kind = corrected なら corrected、kind = rejected なら現在の値は null で状態は corrected と同じ扱い（人が見た）。状態の列は持たない。rally_candidate の状態は、確定が無ければ draft（未判断）、写し先の rally があれば confirmed / corrected（写し先の確定に従う）、kind = rejected の確定があれば rejected とする 🔵 *ADR-020 §2「未変更 ≠ 正解」*
 - REQ-004: システムは、確定が書かれたとき、同じ項目の現在の値（shots / rallies の列）を確定の値で更新しなければならない。`annotation_source` は下書き起点の行では `ai` のまま変えない（人が最初から入力した行は `human`）。`ai_model_version` / `ai_confidence` は採用中の予測のものを保持する 🔵 *ADR-020 §2*
 - REQ-005: システムは、ラリー単位の一括確認を、そのラリーの shots / rallies の未確定の全項目に対する kind = confirmed の確定として記録しなければならない。一括却下は同様に kind = rejected として記録し、現在の値を null にする 🔵 *ADR-020 §1（ラリー単位の全却下）*
+
+### ラリー候補（追補 2026-12-06、ADL-0 #110）
+
+- REQ-025: システムは、解析ジョブが出したサーブ候補を `ai_predictions` に target_type = `rally_candidate` で保存しなければならない。target_id は候補 ID（候補ファイル内で一意。候補ファイルに ID が無い場合は batch_id と候補の並び順から決定的に生成する）、field は `start_ms` と `server_slot`、ai_model_version は候補ファイルの生成モデル版、batch_id は解析ジョブ ID とする。rally_candidate は現在の値の列を持たず、統計の母数にも入らない 🔵 *serve-start-assist REQ-001（候補の取り込み）、ADR-020 §2。inbox #107*
+- REQ-026: 人が候補を「サーブとして確定」して rally 行が作られたとき、システムは候補の `start_ms` / `server_slot` の予測を、新しい rally を target にした予測行として**追記**しなければならない（target_type = `rally`、target_id = 新しい rally の id、field は `start_ms` と、`server_slot` を `camera_near_team` で変換した `serving_team` / `server_position`。ai_model_version / score / batch_id は元候補と同じ、source_prediction_id = 元候補の予測 id）。確定（kind = confirmed / corrected）はこの写し先の予測を参照し、元の rally_candidate の予測行はそのまま残す。手動追加（候補が無い）の rally は写しを持たず、prediction_id = null の corrected だけを書く 🔵 *serve-start-assist REQ-011（確定で作られたラリーに写す）、REQ-002*
+- REQ-027: 人が候補を「サーブではない」と判断した場合、システムは rally 行を作らず、元候補の予測を参照する kind = rejected の確定を `human_resolutions` に書かなければならない。学習用の書き出し（REQ-020）は、この却下された候補を**負例**（候補の時刻・スロット・score・版、label = not_serve）として含める。未判断（draft）の候補は含めない。「レット」の判断の扱いは serve-start-assist 側（REQ-004）に従い、本単位では rally への写し（REQ-026）として記録する 🔵 *ADR-020 §2（却下も「人が見た」正例・負例）、inbox #107*
 
 ### 下書きの取り込み
 
@@ -120,7 +131,7 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 ### 書き出し
 
 - REQ-019: システムは、`matches` に評価専用の印（`eval_holdout`、boolean、既定 false）を持ち、下書きを初めて取り込む試合に対して「取り込み順で 5 試合に 1 試合」を自動で true にしなければならない。人は印を手で変えられる 🟡 *ADR-020 §3（試合単位の分離）。比率と自動付与の規則は仮*
-- REQ-020: システムは、学習用の書き出しとして、`eval_holdout = false` の試合の `human_resolutions` を元予測と結合し、項目・値・kind・ai_model_version・試合・ラリー・ショットの識別子を含む形で出力しなければならない。確定の無い予測は含めない 🔵 *ADR-020 §2「学習に使うのは human_resolutions のある項目だけ」*
+- REQ-020: システムは、学習用の書き出しとして、`eval_holdout = false` の試合の `human_resolutions` を元予測と結合し、項目・値・kind・ai_model_version・試合・ラリー・ショットの識別子を含む形で出力しなければならない。確定の無い予測は含めない。rally_candidate は、確定された候補（写し先の確定と元候補の値）と却下された候補（負例、REQ-027）を含め、未判断の候補は含めない 🔵 *ADR-020 §2「学習に使うのは human_resolutions のある項目だけ」*
 - REQ-021: システムは、評価用の書き出しとして、`eval_holdout = true` の試合の現在の値（人の確定があるものだけ）を、評価器が読む形（試合・ラリー・ショット識別子、項目、値）で出力しなければならない 🔵 *ADR-020 §3*
 - REQ-022: 書き出しは、原本 (映像) の学習利用の同意が無い試合を**映像を要する書き出し** (フレームや動画クリップを含むもの) から除外できる引数を持たなければならない。`human_resolutions` と数値特徴量だけの書き出しは同意の有無に関わらず全試合を含める (ADR-020 §2: 確認・訂正は既定で教師データ)。映像を含む書き出しは、対象の試合の原本を DVC に登録し (製品と同じバケットなのでバイトは動かない)、その版を video-upload に記録する (video-upload REQ-105 が `learning` を外す根拠)。同意の列は video-upload (REQ-009) で追加されるため、本単位では引数の口だけを用意する 🟡 *ADR-020 §2 / §3 / §6。除外の範囲を映像に限ると明記、DVC への登録の記録は 2026-11-25*
 
@@ -158,6 +169,7 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 - EDGE-004: 同じ batch_id で中身が違う JSON → 取り込みを拒否し、input_hash の不一致を報告する
 - EDGE-005: 1 ラリーの全項目が既に確定済みのときの一括確認 → 何も書かず次へ移動する
 - EDGE-006: `eval_holdout` の自動付与で、グループ内の下書き試合が 5 未満 → 5 試合目まで付与されない（評価セットは当面 `~/dev/badkichi-ai` の固定セットで賄う）
+- EDGE-007: 解析を再実行して新しい候補ファイルが届いた → 既存の rally_candidate の予測と確定は消さず、新しい batch_id の候補として追記する（追記のみ）。古い候補の判断を引き継ぐかは serve-start-assist REQ-112（記録前は置き換え、記録後は確認のうえ判断を捨てる）に従う。却下済みの候補と同じ時刻の候補が再び来ても、本単位は却下を自動では適用しない（追補 2026-12-06）
 
 ## 受け入れ基準
 
