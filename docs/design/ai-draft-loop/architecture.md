@@ -68,7 +68,10 @@ DDL は [database-schema.sql](database-schema.sql) (= `supabase/migrations/20261
 | created_at | timestamptz | |
 
 一意制約 `(batch_id, target_type, target_id, field)`: 同じバッチの同じ対象・項目は 1 行。取り込みの冪等性 (REQ-006) を
-DB 側でも担保する。写し (REQ-026) は target が rally に変わるので候補の行と衝突しない。
+DB 側でも担保する (取り込みは `ON CONFLICT DO NOTHING` で書ける)。写し (REQ-026) は target が rally に変わるので候補の行と衝突しない。
+再解析は新しい batch_id なので衝突しない。**推論側への制約**: 1 つの下書き JSON の中で同じ対象・同じ項目を 2 行出せない。
+球種のように候補を複数出す項目 (ADR-020 §1、候補に正解 86.8%) は、行を分けるのではなく value の jsonb に
+`{"top": "smash", "candidates": [{"value": "smash", "score": 0.54}, ...]}` のように入れる (A3 の draft-json-v1 で形を確定)。
 
 **候補 ID の決め方** 🟡: 候補ファイル v1 に `id` (UUID) を足す方針 (#129 / #116 にコメント済み)。無い場合は
 `uuid_generate_v5(batch_id の名前空間, index)` 相当を取り込み側 (A3) で決定的に作る。DB は uuid を受けるだけ。
@@ -84,7 +87,7 @@ DB 側でも担保する。写し (REQ-026) は target が rally に変わるの
 | value | jsonb、rejected のとき null | REQ-002。CHECK で kind と整合させる |
 | kind | text CHECK confirmed / corrected / rejected | REQ-002 |
 | lead_time_ms | integer ≥ 0 null 可 | REQ-016 |
-| user_id | uuid → auth.users ON DELETE SET NULL、既定 auth.uid() | 🟡 退会しても確定 (学習データ) は残す。既存の group_members は NOT NULL だが、学習データの保全を優先 |
+| user_id | uuid NOT NULL、既定 auth.uid()、**FK なし** | 🔵 作者決定 2026-12-06: 退会しても id を消さず確定 (学習データ) をそのまま残す。正しさは INSERT 時の RLS (user_id = auth.uid()) で担保 |
 | created_at | timestamptz | |
 
 `match_id` を持たせるのは、RLS を `matches.group_id` の 1 段で書くためと、作業時間の集計 (REQ-018) を結合なしで
@@ -148,5 +151,5 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 |---|---|
 | shots の項目ごとに draft / confirmed / corrected の 3 状態列を持つ | 当初案。履歴が残らず、版の切り替えで確定が失われる。Label Studio の二層 (survey §4-3) を採用 (ADR-020 §2) |
 | 予測を shots に直接 UPDATE し、`shot_corrections` に訂正だけ残す (ADR-017 §5) | 「確認した」正例が残らない (未変更 ≠ 正解)。二層に置き換える |
-| human_resolutions.user_id を NOT NULL | 退会で確定ごと消えるか、退会できなくなる。SET NULL で確定を残す |
+| human_resolutions.user_id に auth.users への FK (SET NULL / CASCADE) | SET NULL は退会で誰の確定か分からなくなり、CASCADE は確定ごと消え、無指定は退会できなくなる。FK を張らず id を残す (作者決定 2026-12-06) |
 | value を型別の列にする | 項目ごとに型が違い列が増える。jsonb 1 列にし、型は interfaces.ts で縛る |

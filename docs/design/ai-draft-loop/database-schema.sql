@@ -15,6 +15,8 @@
 -- - human_resolutions への INSERT はグループのメンバー (match → group の is_member_of) で、user_id は本人 (REQ-302)
 -- - 試合の物理削除に連鎖して消える (ON DELETE CASCADE)。それ以外では消えない (REQ-303)
 -- - 適用は CI 経由 (dev へ push → migrate-dev、main → migrate-prd)。型は gen-types CI が再生成
+-- - 本ファイルは最終形。実際の migration は 20261206120000 (初版: user_id が FK + SET NULL) と
+--   20261206130000 (user_id を FK なし NOT NULL に変更) の 2 本。初版が dev に適用済みだったため追加の migration で直した
 
 -- ========================================
 -- 🔵 ai_predictions: AI の出力 (REQ-001 / REQ-025 / REQ-026)
@@ -68,8 +70,9 @@ CREATE TABLE human_resolutions (
   kind           text NOT NULL CHECK (kind IN ('confirmed', 'corrected', 'rejected')),
   -- その項目 (またはラリー) が操作対象になってから確定までの時間。一括確認のショットは 0 (REQ-016)
   lead_time_ms   integer CHECK (lead_time_ms IS NULL OR lead_time_ms >= 0),
-  -- 確定した人。退会で null になるが確定自体は残す (学習データは失わない)
-  user_id        uuid REFERENCES auth.users(id) ON DELETE SET NULL DEFAULT auth.uid(),
+  -- 確定した人。auth.users への FK は張らない: 退会しても id をそのまま残す (作者決定 2026-12-06)。
+  -- 正しさは INSERT 時の RLS (user_id = auth.uid()) で担保する
+  user_id        uuid NOT NULL DEFAULT auth.uid(),
   created_at     timestamptz NOT NULL DEFAULT now(),
   -- rejected は値を持たない、それ以外は値を持つ (REQ-002)
   CONSTRAINT human_resolutions_value_by_kind_check CHECK (
