@@ -34,6 +34,66 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_predictions: {
+        Row: {
+          ai_model_version: string
+          batch_id: string
+          created_at: string
+          field: string
+          id: string
+          input_hash: string | null
+          match_id: string
+          score: number | null
+          source_prediction_id: string | null
+          target_id: string
+          target_type: string
+          value: Json
+        }
+        Insert: {
+          ai_model_version: string
+          batch_id: string
+          created_at?: string
+          field: string
+          id?: string
+          input_hash?: string | null
+          match_id: string
+          score?: number | null
+          source_prediction_id?: string | null
+          target_id: string
+          target_type: string
+          value: Json
+        }
+        Update: {
+          ai_model_version?: string
+          batch_id?: string
+          created_at?: string
+          field?: string
+          id?: string
+          input_hash?: string | null
+          match_id?: string
+          score?: number | null
+          source_prediction_id?: string | null
+          target_id?: string
+          target_type?: string
+          value?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_predictions_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_predictions_source_prediction_id_fkey"
+            columns: ["source_prediction_id"]
+            isOneToOne: false
+            referencedRelation: "ai_predictions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       group_invitations: {
         Row: {
           code: string
@@ -137,11 +197,72 @@ export type Database = {
         }
         Relationships: []
       }
+      human_resolutions: {
+        Row: {
+          created_at: string
+          field: string
+          id: string
+          kind: string
+          lead_time_ms: number | null
+          match_id: string
+          prediction_id: string | null
+          target_id: string
+          target_type: string
+          user_id: string
+          value: Json | null
+        }
+        Insert: {
+          created_at?: string
+          field: string
+          id?: string
+          kind: string
+          lead_time_ms?: number | null
+          match_id: string
+          prediction_id?: string | null
+          target_id: string
+          target_type: string
+          user_id?: string
+          value?: Json | null
+        }
+        Update: {
+          created_at?: string
+          field?: string
+          id?: string
+          kind?: string
+          lead_time_ms?: number | null
+          match_id?: string
+          prediction_id?: string | null
+          target_id?: string
+          target_type?: string
+          user_id?: string
+          value?: Json | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "human_resolutions_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "human_resolutions_prediction_id_fkey"
+            columns: ["prediction_id"]
+            isOneToOne: false
+            referencedRelation: "ai_predictions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       matches: {
         Row: {
           completed_at: string | null
           created_at: string
           deleted_at: string | null
+          draft_imported_at: string | null
+          draft_model_version: string | null
+          draft_status: string
+          eval_holdout: boolean
           group_id: string
           id: string
           match_date: string
@@ -159,6 +280,10 @@ export type Database = {
           completed_at?: string | null
           created_at?: string
           deleted_at?: string | null
+          draft_imported_at?: string | null
+          draft_model_version?: string | null
+          draft_status?: string
+          eval_holdout?: boolean
           group_id: string
           id?: string
           match_date?: string
@@ -176,6 +301,10 @@ export type Database = {
           completed_at?: string | null
           created_at?: string
           deleted_at?: string | null
+          draft_imported_at?: string | null
+          draft_model_version?: string | null
+          draft_status?: string
+          eval_holdout?: boolean
           group_id?: string
           id?: string
           match_date?: string

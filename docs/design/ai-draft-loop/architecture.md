@@ -1,0 +1,155 @@
+# ai-draft-loop アーキテクチャ設計
+
+**作成日**: 2026-12-06 (ADL-1、Issue #112)
+**関連要件定義**: [requirements.md](../../spec/ai-draft-loop/requirements.md) / [note.md](../../spec/ai-draft-loop/note.md)
+**上位の決定**: ADR-020 §1 〜 §4 (AI 先行入力、二層スキーマ、固定評価セット、4 層のループ)
+
+**【信頼性レベル凡例】**:
+- 🔵 要件定義 (EARS)・ADR-020・既存スキーマ・Label Studio の調査 (survey §4-3) に根拠がある
+- 🟡 上記から妥当に補完した (値や規則は実装・運用で確定)
+- 🔴 出典のない推測
+
+---
+
+## システム概要 🔵
+
+ai-draft-loop は、AI の下書き (予測) と人の確定 (確認・訂正・却下) を**二層で追記のみ**で記録し、
+人の確定だけが学習と評価に流れる土台を作る単位。shots / rallies の既存列は「現在の値」として残し、
+履歴は二層から復元する (ADR-020 §2)。
+
+- **予測 `ai_predictions`**: 推論バッチ (`~/dev/badkichi-ai`、将来は video-analysis-job のワーカー) が
+  出した 1 項目の値。書き換えない。
+- **確定 `human_resolutions`**: 人が 1 項目に対して行った confirmed / corrected / rejected。元予測を参照する。書き換えない。
+- **現在の値**: shots / rallies の既存列。画面と統計が読むのはこれ。確定が書かれたときだけ更新する (REQ-004)。
+- **試合の印**: `matches.eval_holdout` (評価専用、ADR-020 §3) と下書きの状態 (`draft_status` ほか、REQ-009)。
+
+データエンジニア向けの構造: **CDC (変更データキャプチャ) のログ 2 本 + 現在値のスナップショット**。
+予測ログと確定ログは追記だけ、shots / rallies は最新値のマテリアライズ。学習データは「確定ログ ⋈ 予測ログ」で
+再構成でき (REQ-020)、評価セットは `eval_holdout` の試合単位で分ける (学習と評価が混ざらない)。
+
+## 単位の範囲 (ADL-1 〜 ADL-4 と A3) 🔵
+
+| Issue | 範囲 | 本設計の節 |
+|---|---|---|
+| #112 ADL-1 | マイグレーション (2 表 + matches 列) と RLS、型再生成、AC-001 | §スキーマ、§RLS |
+| #113 ADL-2 | 状態導出・作業時間集計・書き出しの SQL 関数と純関数 (REQ-003 / 018 / 020 / 021) | §導出と書き出し |
+| #102 A3 | 下書き JSON の取り込み経路 (REQ-006 〜 008、REQ-304 の契約 v1) | §取り込み |
+| #114 ADL-3 | 確認モード (REQ-010 〜 017) | §確認モード (概略のみ、UI 設計は ADL-3 で) |
+| #115 ADL-4 | 統計の未確認表示 (REQ-023 / 024) | §統計 |
+
+本書は ADL-1 の実装に必要な範囲を 🔵 で確定し、後続の節は後続タスクが埋める前提で枝だけ置く。
+
+## アーキテクチャパターン 🔵
+
+- **パターン**: Supabase (Postgres + RLS + PostgREST) に二層テーブルを追加し、導出は SQL 関数、画面は Nuxt の
+  既存注釈スタジオに「確認モード」を足す。新しいサーバーは置かない。
+- **理由**: 既存の全単位がこの形 (RLS + RPC + composable)。予測の INSERT だけが service role (推論バッチ) で、
+  他は既存の `is_member_of` に揃う (REQ-302)。
+
+## スキーマ 🔵
+
+DDL は [database-schema.sql](database-schema.sql) (= `supabase/migrations/20261206120000_ai_draft_loop_two_layer_schema.sql`)。
+
+### ai_predictions
+
+| 列 | 型 | 根拠 |
+|---|---|---|
+| id | uuid PK | |
+| match_id | uuid NOT NULL → matches ON DELETE CASCADE | REQ-303 (連鎖以外で消えない) |
+| target_type | text CHECK shot / rally / rally_candidate | REQ-001、REQ-025 (追補) |
+| target_id | uuid | shot.id / rally.id / 候補 ID |
+| field | text | 対象項目表の名前 |
+| value | jsonb NOT NULL | 項目ごとに型が違う (note 未決事項 → jsonb を採用) |
+| ai_model_version | text NOT NULL | REQ-001 |
+| score | real 0〜1 null 可 | EDGE-003 |
+| batch_id | text NOT NULL | REQ-006 (冪等)、解析ジョブ ID |
+| input_hash | text | EDGE-004 |
+| source_prediction_id | uuid → ai_predictions | REQ-026 (写しの元候補) |
+| created_at | timestamptz | |
+
+一意制約 `(batch_id, target_type, target_id, field)`: 同じバッチの同じ対象・項目は 1 行。取り込みの冪等性 (REQ-006) を
+DB 側でも担保する (取り込みは `ON CONFLICT DO NOTHING` で書ける)。写し (REQ-026) は target が rally に変わるので候補の行と衝突しない。
+再解析は新しい batch_id なので衝突しない。**推論側への制約**: 1 つの下書き JSON の中で同じ対象・同じ項目を 2 行出せない。
+球種のように候補を複数出す項目 (ADR-020 §1、候補に正解 86.8%) は、行を分けるのではなく value の jsonb に
+`{"top": "smash", "candidates": [{"value": "smash", "score": 0.54}, ...]}` のように入れる (A3 の draft-json-v1 で形を確定)。
+
+**候補 ID の決め方** 🟡: 候補ファイル v1 に `id` (UUID) を足す方針 (#129 / #116 にコメント済み)。無い場合は
+`uuid_generate_v5(batch_id の名前空間, index)` 相当を取り込み側 (A3) で決定的に作る。DB は uuid を受けるだけ。
+
+### human_resolutions
+
+| 列 | 型 | 根拠 |
+|---|---|---|
+| id | uuid PK | |
+| prediction_id | uuid → ai_predictions、null 可 | REQ-002 (人が最初から入力した値は null) |
+| match_id | uuid NOT NULL → matches ON DELETE CASCADE | 試合単位の集計 (REQ-018) と RLS の結合先 |
+| target_type / target_id / field | 同上 | |
+| value | jsonb、rejected のとき null | REQ-002。CHECK で kind と整合させる |
+| kind | text CHECK confirmed / corrected / rejected | REQ-002 |
+| lead_time_ms | integer ≥ 0 null 可 | REQ-016 |
+| user_id | uuid NOT NULL、既定 auth.uid()、**FK なし** | 🔵 作者決定 2026-12-06: 退会しても id を消さず確定 (学習データ) をそのまま残す。正しさは INSERT 時の RLS (user_id = auth.uid()) で担保 |
+| created_at | timestamptz | |
+
+`match_id` を持たせるのは、RLS を `matches.group_id` の 1 段で書くためと、作業時間の集計 (REQ-018) を結合なしで
+行うため。prediction_id からも辿れるが、prediction_id は null になり得る。
+
+### matches の追加列
+
+| 列 | 型 | 根拠 |
+|---|---|---|
+| eval_holdout | boolean NOT NULL DEFAULT false | REQ-019。自動付与 (5 試合に 1) は取り込み側 (ADL-2 / A3) |
+| draft_status | text CHECK none / imported / in_review / reviewed、既定 none | 🟡 REQ-009 |
+| draft_model_version | text | REQ-009 (採用中の版) |
+| draft_imported_at | timestamptz | REQ-009 |
+
+既存の `shots.annotation_source / ai_model_version / ai_confidence` は「採用中の予測を写した値」として残す (REQ-004)。
+
+## RLS 🔵
+
+| 表 | SELECT | INSERT | UPDATE / DELETE |
+|---|---|---|---|
+| ai_predictions | メンバー (match → group の `is_member_of`) | **ポリシー無し** = service role だけ (RLS バイパス) | ポリシー無し = 拒否 |
+| human_resolutions | メンバー | メンバー、かつ `user_id = auth.uid()` | ポリシー無し = 拒否 |
+
+RLS 有効テーブルで該当ポリシーが無い操作は拒否される (match-recording の DELETE ポリシー追加時に確認済みの前提)。
+「追記のみ」(REQ-001 / 002 / 303) は、アプリの約束ではなく RLS で担保する。service role は RLS を通らないので、
+推論バッチと試合削除の連鎖だけが例外になる。
+
+## 導出と書き出し (ADL-2 で実装) 🔵
+
+- **下書き状態** (REQ-003): 対象・項目ごとに「最新の予測」と「最新の確定」を引き、確定が無ければ draft、あれば kind に従う。
+  rally_candidate は draft / confirmed / corrected / rejected (REQ-003 追補)。状態の列は持たず、SQL 関数 (または view) で導出する。
+- **現在の値の更新** (REQ-004): 確定を書く操作 (ADL-3) が同じトランザクションで shots / rallies を UPDATE する。
+  PostgREST の 2 回呼び出しではなく RPC (SECURITY INVOKER、`SET search_path = public`) に寄せる。
+- **作業時間** (REQ-018): `human_resolutions` を match_id で集計する SQL 関数。`lead_time_ms` の合計、field 別・kind 別。
+- **書き出し** (REQ-020 / 021 / 022): 学習用は `eval_holdout = false` の試合の確定 ⋈ 元予測 (rally_candidate の負例を含む)、
+  評価用は `eval_holdout = true` の現在の値。形式は ADL-2 で `docs/design/ai-draft-loop/export-v1.md` に置く。
+
+## 取り込み (A3 #102 で実装) 🔵
+
+下書き JSON v1 (REQ-304) の契約は `docs/design/ai-draft-loop/draft-json-v1.md` に置く (A3 で作成)。
+取り込みは service role で動く経路 (CLI か管理者だけが叩ける API。note 未決事項) で、
+(1) batch_id の重複を見て冪等に、(2) 行の無い試合は rallies / shots を生成 (REQ-008)、(3) 確定の無い項目だけ現在の値に反映 (REQ-007)、
+(4) 5 試合に 1 の `eval_holdout` 付与 (REQ-019)、(5) `draft_status = imported` と版・日時を更新 (REQ-009)。
+
+## 確認モード (ADL-3) / 統計 (ADL-4)
+
+既存の `annotate.vue` に 4 つ目のモードを足す。UI 設計は ADL-3 の `ui-design.md`。統計は `stats_annotation_coverage`
+と同じ位置に未確認割合を出す。本書では範囲の確認のみ。
+
+## 技術的制約と運用 🔵
+
+- マイグレーションは additive のみ、既存マイグレーションは未改変 (REQ-301、CI の migration-integrity)。
+- 適用は CI: `dev` へ push → migrate-dev、`main` → migrate-prd。ローカルから `db push` はしない。
+- 型 `app/types/supabase.ts` は gen-types CI が同じブランチへ commit-back する。手で編集しない。
+- 統合テストは dev DB に対して CI の `integration-test` ジョブで走る (secret はシェル env / CI Secrets のみ)。
+  本単位のテストは自 Group と他 Group の 2 つを作り、RLS の境界 (AC-001) を確かめる。
+
+## 採用しなかった選択肢
+
+| 案 | 却下理由 |
+|---|---|
+| shots の項目ごとに draft / confirmed / corrected の 3 状態列を持つ | 当初案。履歴が残らず、版の切り替えで確定が失われる。Label Studio の二層 (survey §4-3) を採用 (ADR-020 §2) |
+| 予測を shots に直接 UPDATE し、`shot_corrections` に訂正だけ残す (ADR-017 §5) | 「確認した」正例が残らない (未変更 ≠ 正解)。二層に置き換える |
+| human_resolutions.user_id に auth.users への FK (SET NULL / CASCADE) | SET NULL は退会で誰の確定か分からなくなり、CASCADE は確定ごと消え、無指定は退会できなくなる。FK を張らず id を残す (作者決定 2026-12-06) |
+| value を型別の列にする | 項目ごとに型が違い列が増える。jsonb 1 列にし、型は interfaces.ts で縛る |
