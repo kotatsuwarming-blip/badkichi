@@ -11,8 +11,10 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 
 ## 0. 前提の確認
 
-- `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4 と `docs/backlog/progress.md` を読む。
+- **先に `/refill-queue` を Skill として 1 回実行する** (計画係。ADR-003 追補 2026-12-06)。マージ済みの文書から未登録のタスクを起票し、open な inbox を仕分けてから板を見る。これを飛ばすと、未仕分けの inbox (blocked の補足や要件追補) を無視して古い板の先頭を取る事故が起きる。`/refill-queue` の報告 (起票・仕分け・PR) はこの周の報告に含める。
 - `git -C ../badkichi-dev fetch origin` を実行し、origin/main を最新にする。
+- `git -C ~/dev/badkichi pull --ff-only origin main` で主リポジトリの main も最新にする (Claude Code はこのコマンド群を主リポジトリの `.claude/commands/` から読むので、main が遅れていると古い手順で動く)。fast-forward できない (別のセッションがブランチを切り替えている) ときは触らず、報告にその旨を 1 行書く。
+- `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4 と `docs/backlog/progress.md` を読む。
 - 候補を取る: `gh issue list --label loop:task --state open --json number,title,labels,body --limit 50`。
   次の条件をすべて満たす最初の 1 件を選ぶ:
   - ラベルに `in-progress`、`blocked`、`needs-human`、`drop-candidate` が無い
@@ -22,7 +24,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 
 ## 1. 作業ツリーとブランチ
 
-- 主リポジトリのブランチは触らない (他のセッションが使っている)。
+- 主リポジトリのブランチは触らない (他のセッションが使っている)。例外は手順 0 の `pull --ff-only` だけ (main を進めるだけで、切り替えもコミットもしない)。
 - `git -C ../badkichi-dev worktree add ../badkichi-<短い名前> -b <種別>/<短い名前> origin/main` で作業ツリーを切る。種別は feature / fix / docs (Issue の `kind:*` に合わせる)。
 - コードを変える場合はそこで `pnpm install --prefer-offline` を実行する (pre-commit と Stop hook に必要)。
 
