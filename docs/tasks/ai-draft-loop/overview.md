@@ -55,7 +55,7 @@
 - **#113 ADL-2**: 状態導出 (REQ-003) の SQL 関数または view、現在の値の更新を伴う確定 RPC (REQ-004 / 005、SECURITY INVOKER)、
   作業時間集計 (REQ-018)、学習用 / 評価用書き出し (REQ-020 / 021 / 022、rally_candidate の負例を含む)、`eval_holdout` 自動付与 (REQ-019)。
   純関数は `app/utils/ai-draft/` に置き unit テスト、SQL 関数は integration テスト。
-- **#102 A3** (PR 済み): `draft-json-v1.md` (REQ-304 の契約)、`app/utils/ai-draft/` (draft-json / import-plan / import-apply)、CLI `pnpm ai:import`、
+- **#102 A3** (PR 済み): `draft-json-v1.md` (REQ-304 の契約)、`app/utils/ai-draft/` (draft-json / import-plan / import-apply。入口は VAJ のジョブ完了処理、運営の手作業経路は無し)、
   単体テスト 8 件 + 統合テスト 4 件 (REQ-006 〜 009 / 019、EDGE-001 / 004)。統計の未確認表示は #115 ADL-4 の範囲。候補ファイル (serve-start-assist) との関係は SSA-1 #116。
 - **#114 ADL-3**: 確認モード (REQ-010 〜 017、NFR-001 / 003)。`ui-design.md` と `design-interview.md` をこのタスクで追加。
 - **#115 ADL-4**: 統計の未確認表示 (REQ-023 / 024)。`stats_annotation_coverage` と同じ関数群に列を足す。

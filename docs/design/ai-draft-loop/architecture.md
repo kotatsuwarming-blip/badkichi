@@ -128,8 +128,10 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 ## 取り込み (A3 #102 で実装) 🔵
 
 下書き JSON v1 (REQ-304) の契約は [draft-json-v1.md](draft-json-v1.md) (A3 #102 で作成)。
-取り込みは **CLI** (`pnpm ai:import`、service role をシェル env で) から `applyImport` (`app/utils/ai-draft/import-apply.ts`) を呼ぶ。アプリにサーバーが無いため。
-計画は純関数 `planImport` (`import-plan.ts`、単体テスト) に寄せ、DB への適用は薄く保つ。将来 video-analysis-job のワーカーが完了時に同じ `applyImport` を呼ぶ。
+取り込みの入口は **video-analysis-job のジョブ完了処理 (サーバー側、VAJ-3 #138 / VAJ-4 #139) だけ**で、そこから `applyImport` (`app/utils/ai-draft/import-apply.ts`) を service role で呼ぶ。
+運営が手で取り込む経路 (CLI・管理 API) は作らない (作者決定 2026-12-08: 動画のアップロードから推論・取り込み・確認への誘導まで利用者から見て全自動にし、運営が入る隙間を無くす)。
+サーバー側で service role を使うことは ADR-010 D2 の改訂が要る (VAJ-1 #129 の設計で扱う)。A3 の時点では `applyImport` を統合テストから直接呼んで検証する。
+計画は純関数 `planImport` (`import-plan.ts`、単体テスト) に寄せ、DB への適用は薄く保つ。
 (1) batch_id の重複を見て冪等に (一意制約 + upsert ignoreDuplicates)、(2) anchor の shot が無ければ生成 (REQ-008 の読み替え: rally はラリー確認が作る)、(3) 確定の無い項目だけ現在の値に反映 (REQ-007)、
 (4) 初回の取り込みでグループ内 5 試合に 1 の `eval_holdout` 付与 (REQ-019)、(5) 初回は `draft_status = imported`、以後は版・日時だけ更新 (REQ-009 / 030)。
 

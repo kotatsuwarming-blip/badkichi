@@ -2,7 +2,7 @@
  * 下書き JSON v1 の型と検査 (ai-draft-loop REQ-304 の契約。本文は docs/design/ai-draft-loop/draft-json-v1.md)
  *
  * 推論側 (~/dev/badkichi-ai、将来は video-analysis-job のワーカー) が出す 1 バッチ分の予測。
- * ここは純関数だけ。Node の CLI からも読むので、実行時に `~/` の別名を使わない (型だけなら消えるので可)。
+ * ここは純関数だけ。サーバー側 (Nitro) と統合テストからも読むので、実行時に `~/` の別名を使わない (型だけなら消えるので可)。
  */
 import { SHOT_TYPES } from '../../types/shot-annotation.ts'
 

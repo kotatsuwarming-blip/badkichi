@@ -21,7 +21,7 @@
 
 1. マイグレーション（2 表、`matches.eval_holdout`、下書き状態の列）と RLS、型再生成
 2. 状態導出と書き出しの純関数 + SQL 関数（unit / integration で固められる部分）
-3. 取り込み経路（CLI または管理用 API）。ADR-020-A3 と重なるので、A3 は本単位の設計を前提に進める
+3. 取り込み経路（適用の関数。入口は video-analysis-job のジョブ完了処理）。ADR-020-A3 と重なるので、A3 は本単位の設計を前提に進める
 4. 確認モード（画面）
 5. 統計の未確認表示
 
@@ -51,7 +51,7 @@
 - value を jsonb にするか、型別の列にするか。本書は jsonb（項目ごとに型が違うため）
 - `eval_holdout` の自動付与の比率（5 試合に 1）と、グループをまたいで数えるか
 - 無操作の閾値（60 秒）とタブ非表示の扱い
-- ~~取り込みの入口（CLI で service role を使うか、管理者だけが叩ける API にするか）~~ → 2026-12-06 (A3 #102): アプリにサーバー (server/) が無いので **CLI** (`pnpm ai:import`、秘密鍵はシェル env) にした。適用の関数 `applyImport` は将来 video-analysis-job のワーカーの完了時にそのまま呼ぶ。契約は `docs/design/ai-draft-loop/draft-json-v1.md`
+- ~~取り込みの入口（CLI で service role を使うか、管理者だけが叩ける API にするか）~~ → 2026-12-06 (A3 #102) は CLI にしたが、**2026-12-08 作者決定で取り消し**: 運営が手で取り込む経路 (CLI・管理 API) は作らない。入口は video-analysis-job のジョブ完了処理 (サーバー側) だけで、そこが `applyImport` を呼ぶ。利用者から見て、アップロード → 推論 → 結果が入る → 確認を促される、まで全自動 (video-analysis-job REQ-001 / 002 / 005 / 107 / 301)。契約は `docs/design/ai-draft-loop/draft-json-v1.md`。サーバー側の service role 利用は ADR-010 D2 の改訂が要る (VAJ-1 #129)
 - 一括確認のショットに `lead_time_ms = 0` を入れる扱い（ラリー属性に全時間を寄せる）で集計がずれないか
 - rally_candidate の候補 ID の形式（候補ファイルに `id` を足すか、batch_id + 並び順から生成するか。REQ-025）
 - 確認完了を促す条件のしきい値（全確定か、未確認 n 件以下か。REQ-028）と、`reviewed` の試合の確認画面での見せ方（読み取り専用にするか）
