@@ -117,13 +117,14 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 
 ## 導出と書き出し (ADL-2 #113、実装済み) 🔵
 
-migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `20261208160000_ai_draft_loop_confirm_creates_shots.sql` (改訂 2026-12-08: 一括確認で shot 行を作る、却下の範囲、label)。すべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。
+migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `20261208160000_ai_draft_loop_confirm_creates_shots.sql` (改訂 2026-12-08: 一括確認で shot 行を作る、却下の範囲、label) + `20261208170000_ai_draft_loop_copy_prediction_definer.sql` (写しの関数)。`ai_draft_copy_prediction` 以外はすべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。
 
 | 関数 | 要件 | 中身 |
 |---|---|---|
 | `ai_draft_field_states(match_id)` | REQ-003 | 項目ごとの最新の予測と、それに対する最新の確定 (最新の予測を参照するもの、または予測を参照しない人の入力で最新の予測より後のもの)。state = draft / confirmed / corrected / rejected |
 | `ai_draft_apply_current_value(target_type, target_id, field, value)` | REQ-004 / 003 | 項目 → 列の対応を 1 か所で持つ。value null (却下) は列を null に。rallies の NOT NULL 列 (serving_team / server_player_id / server_position) への却下は例外で拒む (値の項目は訂正だけ)。候補 (rally_candidate / shot_candidate) は現在の値を持たない |
 | `resolve_ai_drafts(match_id, items jsonb)` | REQ-002 / 004 | 確定を 1 項目ずつ追記し現在の値を更新。user_id は auth.uid() (RLS で本人名義) |
+| `ai_draft_copy_prediction(source_prediction_id, target_type, target_id, field?, value?)` | REQ-026 | 候補 (rally_candidate / shot_candidate) の予測を rally / shot に写す唯一の口。**SECURITY DEFINER** (ai_predictions は利用者に INSERT を許していないため)。関数の中で、写し元が同じ試合の候補であること・呼び出し元が試合の Group のメンバー (または service role) であることを確認。同じ鍵があればその id を返す (冪等)。SSA-2 の rally への写しもこれを使う |
 | `confirm_rally_drafts(rally_id, lead_time_ms)` | REQ-005 / 016 / 026 / 008 | (1) そのラリーの shot_candidate ごとに shot 行を作り (`input_source` / `annotation_source` = ai)、候補の各項目の最新の予測を新しい shot に写し (source_prediction_id = 元候補)、写し先に確定 (draft → confirmed、事前の訂正 → corrected、項目単位の却下は値を入れない)。候補単位で却下済みなら行を作らない。(2) ラリー属性と既存ショットの draft に confirmed。lead_time はラリー属性に渡された値、ショットに 0。全部確定済みなら 0 (EDGE-005) |
 | `reject_rally_drafts(rally_id, lead_time_ms)` | REQ-005 / 003 | そのラリーの shot_candidate を候補単位で rejected (行は作らない、負例)。ラリー属性と既存ショットは空でもよい項目の draft だけ rejected で null。NOT NULL 列は触らない |
 | `ai_draft_work_time(match_id)` | REQ-018 / 031 | lead_time の合計、項目別・kind 別、確定数・未確認数、取り込み→確認完了の経過 |
