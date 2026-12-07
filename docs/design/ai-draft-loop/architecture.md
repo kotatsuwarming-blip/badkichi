@@ -119,7 +119,7 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 
 ## 導出と書き出し (ADL-2 #113、実装済み) 🔵
 
-migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `20261208160000_ai_draft_loop_confirm_creates_shots.sql` (改訂 2026-12-08: 一括確認で shot 行を作る、却下の範囲、label) + `20261208170000_ai_draft_loop_copy_prediction_definer.sql` (写しの関数)。`ai_draft_copy_prediction` 以外はすべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。
+migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `20261208160000_ai_draft_loop_confirm_creates_shots.sql` (改訂 2026-12-08: 一括確認で shot 行を作る、却下の範囲、label) + `20261208170000_ai_draft_loop_copy_prediction_definer.sql` (写しの関数) + `20261208190000_ai_draft_loop_confirm_idempotent.sql` (写し先に確定があれば書かない = 2 回目は 0 件)。`ai_draft_copy_prediction` 以外はすべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。
 
 | 関数 | 要件 | 中身 |
 |---|---|---|
