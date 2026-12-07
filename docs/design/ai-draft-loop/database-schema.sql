@@ -24,8 +24,8 @@
 CREATE TABLE ai_predictions (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   match_id             uuid NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-  -- shot / rally は既存行、rally_candidate はラリー行がまだ無い候補 (REQ-025)
-  target_type          text NOT NULL CHECK (target_type IN ('shot', 'rally', 'rally_candidate')),
+  -- shot / rally は既存行、rally_candidate はラリー行がまだ無い候補 (REQ-025)、shot_candidate はショット行がまだ無い候補 (REQ-008 改訂 2026-12-08)
+  target_type          text NOT NULL CHECK (target_type IN ('shot', 'rally', 'rally_candidate', 'shot_candidate')),
   -- shot.id / rally.id / 候補 ID (候補ファイルの id、無ければ batch_id と並び順から決定的に生成した uuid)
   target_id            uuid NOT NULL,
   -- 対象項目表の field 名 (start_ms / end_ms / serving_team / ... / server_slot)
@@ -41,13 +41,15 @@ CREATE TABLE ai_predictions (
   input_hash           text,
   -- 写し (REQ-026): 候補の予測を新しい rally へ写したとき、元候補の予測を指す。通常は null
   source_prediction_id uuid REFERENCES ai_predictions(id),
+  -- shot_candidate の宛先 { rally_id, shot_number } (他は null)。一括確認が shot 行を作る宛先 (REQ-005 / 008、migration 20261208150000)
+  anchor               jsonb,
   created_at           timestamptz NOT NULL DEFAULT now(),
   -- 1 バッチの中で同じ対象・同じ項目は 1 行 (取り込みの冪等性の土台、REQ-006)
   CONSTRAINT ai_predictions_batch_target_field_key UNIQUE (batch_id, target_type, target_id, field)
 );
 
 COMMENT ON TABLE ai_predictions IS 'AI の予測 (追記のみ)。ADR-020 §2 の二層スキーマの予測側';
-COMMENT ON COLUMN ai_predictions.source_prediction_id IS '候補 (rally_candidate) から rally へ写した予測の元 (REQ-026)';
+COMMENT ON COLUMN ai_predictions.source_prediction_id IS '候補 (rally_candidate / shot_candidate) から rally / shot へ写した予測の元 (REQ-026)';
 
 -- 現在の値の導出 (REQ-003 / REQ-004) は「対象・項目の最新の予測」を引くので、その順で索引
 CREATE INDEX idx_ai_predictions_target ON ai_predictions (target_type, target_id, field, created_at DESC);
