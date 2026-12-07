@@ -28,7 +28,7 @@
 | 項目 | 意味 | 根拠 |
 |---|---|---|
 | `batch_id` | 推論バッチ / 解析ジョブの ID。**同じ batch_id を再び送っても何も増えない** (冪等)。DB の一意制約 `(batch_id, target_type, target_id, field)` と同じ鍵 | REQ-006 |
-| `ai_model_version` | この予測を出したモデルの版。shots の `ai_model_version` と `matches.draft_model_version` に写す | REQ-001 / 004 / 009 |
+| `ai_model_version` | この予測を出したモデルの版。`matches.draft_model_version` に写す。shots の `ai_model_version` には人の確定で行ができるときに写す | REQ-001 / 004 / 009 |
 | `match_id` | 取り込み先の試合 | |
 | `input_hash` | 推論に使った入力 (動画の内容ハッシュ + 設定) のハッシュ。**同じ batch_id で input_hash が違えば取り込みを拒否** | EDGE-004 |
 | `predictions[]` | 1 項目 1 行。同じ対象・同じ項目は 1 バッチに 1 行だけ (2 つ目は捨てる) | REQ-001 |
@@ -37,15 +37,19 @@
 
 | target_type | target_id | 行が無いとき | 現在の値 |
 |---|---|---|---|
-| `rally` | 既存の rally の id (**必須**) | 取り込みでは作らない。ラリー行はラリー確認 (serve-start-assist REQ-007) が作る (2 段の流れ: 1 段目 = サーブ候補、2 段目 = ラリー区間が確定した後の打刻・打者・球種) | 列に写す (下表) |
-| `shot` | 既存の shot の id、または `null` + `anchor: { rally_id, shot_number }` | anchor の shot が無ければ**生成**する (`input_source = 'ai'`、`annotation_source = 'ai'`) | 列に写す |
+| `rally` | 既存の rally の id (**必須**) | 取り込みでは作らない。ラリー行はラリー確認 (serve-start-assist REQ-007) が作る (2 段の流れ: 1 段目 = サーブ候補、2 段目 = ラリー区間が確定した後の打刻・打者・球種) | 人の確定で列に写す (下表) |
+| `shot` | 既存の shot の id、または `null` + `anchor: { rally_id, shot_number }` | anchor の shot が無ければ本体は **`shot_candidate`** として置く (行は作らない。候補 ID は宛先から決定的)。ラリーの一括確認が shot 行を作って写す (REQ-005 / 008 / 026、改訂 2026-12-08) | 人の確定で列に写す |
 | `rally_candidate` | 候補 ID (候補ファイルの `id`)。無ければ `null` → 本体が `batch_id` と並び順から決定的に uuid を作る | 行は無い (ラリー確認が確定すると rally に写す、REQ-026) | 持たない (REQ-025) |
+
+推論側は `shot_candidate` を意識しない。JSON では常に `shot` + `anchor` で送り、行の有無は本体が見る。
 
 無い rally を指す予測はスキップし、件数を結果に返す (EDGE-001)。他の予測は取り込む。
 
 ## 3. 項目 (`field`) と値 (`value`) と現在の値の列
 
-| target | field | value の型 | 現在の値の列 |
+現在の値の列に写すのは**人の確定** (ADL-2 の RPC) で、取り込みは書かない (REQ-007 改訂 2026-12-08)。
+
+| target | field | value の型 | 現在の値の列 (確定で写す先) |
 |---|---|---|---|
 | rally | `start_ms` | 整数 ms (動画先頭から) | `video_start_timestamp_ms` |
 | rally | `end_ms` | 整数 ms | 列なし (予測としてだけ残す) |
@@ -62,16 +66,16 @@
 | rally_candidate | `server_slot` | `nearL` / `nearR` / `farL` / `farR` (画面の左右) | なし |
 
 - 球種のように候補を複数出す項目は、行を分けず `candidates` に入れる (1 バッチ 1 対象 1 項目 1 行)。`top` が現在の値になる。
-- `score` は 0〜1 か `null` (不明)。shots の `ai_confidence` には、その shot に反映した項目の score の最小を写す。
+- `score` は 0〜1 か `null` (不明)。
 - 球種の値域は `app/types/shot-annotation.ts` の `SHOT_TYPES`。
 
 ## 4. 取り込みの規則 (本体側)
 
 1. 形式の誤りは全部まとめて返し、1 件も取り込まない。
 2. 同じ `batch_id` が既にあれば: `input_hash` が同じ → 何もしない (duplicate)、違う → 拒否 (hash_mismatch)。
-3. 無い shot を生成 (anchor)、予測を追記、**人の確定が無い項目だけ**現在の値に写す (REQ-007。確定がある項目は予測だけ残る)。
+3. 予測を追記する。anchor の shot が無ければ `shot_candidate` (候補 ID = 宛先から決定的、anchor を保持)、あれば `shot` でその行を指す。**rallies / shots の現在の値は書かない** (REQ-007 改訂 2026-12-08。現在の値は人の確定でだけ変わる)。
 4. `matches`: 初回なら `draft_status = imported`、以後は `draft_model_version` と `draft_imported_at` だけ更新 (in_review / reviewed は変えない、REQ-030)。初回の取り込みでグループ内の順番が 5 の倍数なら `eval_holdout = true` (REQ-019 🟡)。
-5. 結果: `{ status, predictions, newShots, rallyUpdates, shotUpdates, skipped[], evalHoldout, draftStatus }`。
+5. 結果: `{ status, predictions, skipped[], evalHoldout, draftStatus }`。
 
 ## 5. 送り方
 
