@@ -80,7 +80,7 @@
 
 ### 通常要件
 
-- REQ-001: システムは、試合 (`matches`) に紐づく解析ジョブ (video-analysis-job) が生成したサーブ候補ファイルを受け取り、候補の列 (動画時刻 ms、信頼度、サーバーのスロット = 手前左/手前右/奥左/奥右とその確率、生成元の種別) を **`ai_predictions` に追記**しなければならない (target_type = `rally_candidate`、target_id = 候補 ID、field = `start_ms` / `server_slot`、ai_model_version = 候補ファイルの生成モデル版、batch_id = 解析ジョブ ID。ai-draft-loop REQ-001 / REQ-006 の経路。改訂 2026-11-23)。運営者が手元で作った候補ファイルを手動で取り込む経路も残す (検証・障害時用) 🔵 *HANDOFF §9-11 の `serve_combine.py` / `server_slot_clf.py` の出力項目 + ユーザー決定 2026-11-01 (サーバー解析)*
+- REQ-001: システムは、試合 (`matches`) に紐づく解析ジョブ (video-analysis-job) が生成したサーブ候補ファイルを受け取り、候補の列 (動画時刻 ms、信頼度、サーバーのスロット = 手前左/手前右/奥左/奥右とその確率、生成元の種別) を **`ai_predictions` に追記**しなければならない (target_type = `rally_candidate`、target_id = 候補 ID、field = `start_ms` / `server_slot`、ai_model_version = 候補ファイルの生成モデル版、batch_id = 解析ジョブ ID。ai-draft-loop REQ-001 / REQ-006 の経路。改訂 2026-11-23)。~~運営者が手元で作った候補ファイルを手動で取り込む経路も残す (検証・障害時用)~~ → **取り消し** (作者決定 2026-12-08: 推論・取り込み・確認への誘導は利用者から見て全自動にし、運営が手で入る経路は作らない。video-analysis-job REQ-302 不採用と同じ。検証は統合テストで行う)。候補ファイルの契約は `docs/design/serve-start-assist/candidate-file-v1.md` (SSA-1 #116 で確定) 🔵 *HANDOFF §9-11 の `serve_combine.py` / `server_slot_clf.py` の出力項目 + ユーザー決定 2026-11-01 (サーバー解析)*
 - REQ-002: システムは、候補を動画時刻順に 1 つずつ提示し、各候補について「候補時刻の静止画」と「候補の前後 (−1.5 秒〜+1.5 秒) の繰り返し再生」を提供しなければならない 🔵 *候補の時刻誤差は ±1 秒以内 (再現の定義) + 既存の注釈ループ再生の流用*
 - REQ-003: システムは、各候補に rule-engine の予測 (次のサーブ側チーム、サーバーの左右、サーバーとレシーバーの選手名) と、検出のサーバー位置 (スロットを `camera_near_team` でチームに変換したもの) を並べて表示し、両者が食い違う場合は強調表示しなければならない 🔵 *rule-engine REQ-002/003 + サーバー位置の検出 側 97%・左右 94%*
 - REQ-004: システムは、候補に対する操作として「サーブとして確定」「サーブではない (捨てる)」「レット (前のラリーのやり直し)」「時刻の微調整 (フレーム単位の前後移動)」を提供しなければならない 🔵 *match-recording REQ-006 の入力種別 (得点・レット) の読み替え + video-playback のフレーム送り*

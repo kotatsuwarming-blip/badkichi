@@ -58,7 +58,9 @@
 - 限界: セットの最後のラリー (次のサーブがない → 最終得点から導く、REQ-110)、抜けがある区間 (埋めるまで得点者が決まらない)、レット (同じ配置が続く、REQ-107)。
 - 保険として、候補ファイルにラリー終了の参考時刻 (打球候補の塊の末尾、±2 秒 8/13) を入れ、「ラリーの終わりを見る」で得点者を直接確かめられるようにする (REQ-301)。
 
-## 5. 候補ファイルの形式 (案、kairo-design で確定)
+## 5. 候補ファイルの形式 (案 → 2026-12-08 SSA-1 #116 で確定: [`docs/design/serve-start-assist/candidate-file-v1.md`](../../design/serve-start-assist/candidate-file-v1.md))
+
+確定した形は設計文書を正とする。以下は案の記録。確定時の差分: `source.model_version` と `candidates[].id` (任意) を足した。tier / 終了の参考値 / 種別 / 枠は予測ではなく付帯情報として `rally_candidate_imports.candidates` に置く (確定の対象にしない)。本体側で ±1 秒の畳み (EDGE-002) と 6 秒未満の降格 (EDGE-203) を行う。
 
 ```json
 {
