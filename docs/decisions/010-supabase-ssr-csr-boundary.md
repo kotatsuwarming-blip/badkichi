@@ -250,3 +250,26 @@ SSR レンダリング中にキャッシュされる」を実現するため、�
 - ADR-006 (1 ユーザー = 1 Group 制約): `useCurrentGroup` 単一 composable で済む前提
 - `docs/design/data-foundation/architecture.md` §Auth フロー: /confirm callback の Supabase 仕様
 - `docs/spec/auth-onboarding/requirements.md` REQ-101〜108, NFR-102, NFR-104, NFR-002
+
+## 追補 (2026-12-08): D2 の改訂 — 動画の原本と解析ジョブのためにサーバー処理を持つ
+
+video-upload の設計 (`docs/design/video-upload/`、VU-1 #128) で、本体に初めてサーバー処理 (`server/api/**`) を置く。
+バケットの秘密鍵と service role を使う処理 (署名 URL の発行、マルチパートの開始と完了、保持の理由の付け外し、物理削除) は
+ブラウザからは行えないため、D2「MVP の本番コードでは service role を使わない・server route を作らない」を次のとおり改める。
+
+**許す範囲**: `server/api/videos/**` (video-upload)、video-analysis-job のジョブ起動・完了処理 (VAJ-1 #129 の設計で具体化)、
+`server/api/internal/**` (Vercel Cron から呼ぶ purge)。これ以外の単位は従来どおり RLS + RPC で完結させる (D1 の表はそのまま)。
+
+**条件** (全ルート共通):
+
+1. 秘密 (バケットの鍵、`NUXT_SUPABASE_SECRET_KEY`、`NUXT_CRON_SECRET`) は server 側の runtimeConfig だけ。`.env.*` には書かず、
+   Vercel の Encrypted env と CI Secrets でだけ渡す ([[feedback_strict_secret_policy]]、ADR-014 追補)。クライアントバンドルに入れない
+   (`@aws-sdk/*` は `server/utils/` に閉じる)。
+2. ルートは最初に `serverSupabaseUser(event)` で利用者を取り (無ければ 401)、試合の Group のメンバーであることを確かめる (無ければ 403)。
+   service role (`serverSupabaseServiceRole(event)`) を使うのは**その後**だけ。内部ルート (purge) は利用者の代わりに `x-cron-secret` を照合する。
+3. SSR のデータ取得には service role を使わない。読みは従来どおり RLS 下の isomorphic composable。サーバールートは「書く・署名する・外部と話す」だけ。
+4. 書き込みの正しさは SQL 関数 (`video_add_hold` など、`REVOKE ... FROM authenticated`) と RLS (クライアントからの INSERT / UPDATE を許さない) の両方で守る。
+   サーバーのバグで RLS をすり抜ける面を最小にするため、service role で直接 UPDATE する列を設計文書に列挙する。
+5. 統合テストは dev の DB とバケットに対して CI で行う (ADR-012 の 2 レイヤー)。ローカルに秘密は置かない。
+
+D2 の表現「使用箇所 (MVP): test setup のみ」は、本追補の範囲を加えて読む。「Phase 2 で ADR 改訂」の予告どおりの改訂であり、D1 / D3〜D8 は変えない。
