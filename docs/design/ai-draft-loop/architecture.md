@@ -56,8 +56,9 @@ DDL は [database-schema.sql](database-schema.sql) (= `supabase/migrations/20261
 |---|---|---|
 | id | uuid PK | |
 | match_id | uuid NOT NULL → matches ON DELETE CASCADE | REQ-303 (連鎖以外で消えない) |
-| target_type | text CHECK shot / rally / rally_candidate | REQ-001、REQ-025 (追補) |
-| target_id | uuid | shot.id / rally.id / 候補 ID |
+| target_type | text CHECK shot / rally / rally_candidate / shot_candidate | REQ-001、REQ-025 (追補)、shot_candidate は REQ-008 改訂 2026-12-08 (migration `20261208150000`) |
+| target_id | uuid | shot.id / rally.id / 候補 ID (shot_candidate は anchor から決定的) |
+| anchor | jsonb (shot_candidate だけ非 null) | `{ rally_id, shot_number }`。一括確認が shot 行を作る宛先 (REQ-005 / 008) |
 | field | text | 対象項目表の名前 |
 | value | jsonb NOT NULL | 項目ごとに型が違う (note 未決事項 → jsonb を採用) |
 | ai_model_version | text NOT NULL | REQ-001 |
@@ -75,6 +76,7 @@ DB 側でも担保する (取り込みは `ON CONFLICT DO NOTHING` で書ける)
 
 **候補 ID の決め方** 🟡: 候補ファイル v1 に `id` (UUID) を足す方針 (#129 / #116 にコメント済み)。無い場合は
 `uuid_generate_v5(batch_id の名前空間, index)` 相当を取り込み側 (A3) で決定的に作る。DB は uuid を受けるだけ。
+shot_candidate の候補 ID は宛先 (`rally_id` + `shot_number`) から決定的に作る (`shotCandidateId`)。同じ宛先なら版 (batch) をまたいで同じ候補を指すので、状態の導出がそのまま効く。
 
 ### human_resolutions
 
@@ -132,8 +134,10 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 運営が手で取り込む経路 (CLI・管理 API) は作らない (作者決定 2026-12-08: 動画のアップロードから推論・取り込み・確認への誘導まで利用者から見て全自動にし、運営が入る隙間を無くす)。
 サーバー側で service role を使うことは ADR-010 D2 の改訂が要る (VAJ-1 #129 の設計で扱う)。A3 の時点では `applyImport` を統合テストから直接呼んで検証する。
 計画は純関数 `planImport` (`import-plan.ts`、単体テスト) に寄せ、DB への適用は薄く保つ。
-(1) batch_id の重複を見て冪等に (一意制約 + upsert ignoreDuplicates)、(2) anchor の shot が無ければ生成 (REQ-008 の読み替え: rally はラリー確認が作る)、(3) 確定の無い項目だけ現在の値に反映 (REQ-007)、
-(4) 初回の取り込みでグループ内 5 試合に 1 の `eval_holdout` 付与 (REQ-019)、(5) 初回は `draft_status = imported`、以後は版・日時だけ更新 (REQ-009 / 030)。
+**取り込みは予測を置くだけで、rallies / shots の現在の値も行も作らない** (REQ-007 / 008 改訂 2026-12-08: 作者決定「ショットの行もラリーと同じく人が確定してから作る」)。
+(1) batch_id の重複を見て冪等に (一意制約 + upsert ignoreDuplicates)、(2) anchor の shot があれば `shot` でその行を指し、無ければ `shot_candidate` (候補 ID = 宛先から決定的、anchor を保持)、
+(3) 初回の取り込みでグループ内 5 試合に 1 の `eval_holdout` 付与 (REQ-019)、(4) 初回は `draft_status = imported`、以後は版・日時だけ更新 (REQ-009 / 030)。
+shot 行の生成と候補の写しはラリーの一括確認 `confirm_rally_drafts` (ADL-2 #113) が行う。
 
 ## 確認モード (ADL-3) / 統計 (ADL-4)
 

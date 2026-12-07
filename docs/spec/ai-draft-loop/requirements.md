@@ -64,12 +64,13 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 |---|---|
 | 予測（prediction） | AI が出した 1 項目の値。モデルの版と確信度を持つ。書き換えない |
 | 確定（resolution） | 人が 1 項目に対して行った確認・訂正・却下。元の予測を参照する。書き換えない |
-| 現在の値 | shots / rallies の既存列に入っている値。画面と統計が読むのはこれ |
+| 現在の値 | shots / rallies の既存列に入っている値。画面と統計が読むのはこれ。**人の確定でだけ変わる** (取り込みは書かない。改訂 2026-12-08) |
 | 項目（field） | 予測・確定の単位。下表の値のいずれか |
 | 下書き状態 | 項目ごとに導出する 3 状態: draft（予測のみ）/ confirmed / corrected。表には持たない |
 | 評価専用の試合 | 人の確定を学習に使わず評価だけに使う試合（ADR-020 §3） |
 | 候補（rally_candidate） | 解析ジョブが出したサーブ開始の候補。ラリー行がまだ無い段階の予測の対象で、人が「確定」すると rally 行が作られ、「却下」すると負例として残る（serve-start-assist REQ-001 / REQ-011。追補 2026-12-06） |
-| 写し（carry-over） | 候補の予測を、確定で作られた rally を target にして追記し直した予測行。確定（resolution）はこの写しを参照する |
+| 候補（shot_candidate） | 2 段目の解析が出した、まだ行の無いショットの予測の対象。宛先（どのラリーの何打目か）を `anchor` に持ち、候補 ID は宛先から決定的に作る。人がラリーを一括確認すると shot 行が作られ、「却下」すると負例として残る（作者決定 2026-12-08: ショット行もラリーと同じく人が確定してから作る） |
+| 写し（carry-over） | 候補の予測を、確定で作られた rally / shot を target にして追記し直した予測行。確定（resolution）はこの写しを参照する |
 | 確認完了（reviewed） | 利用者（グループのメンバー）が「この試合の確認を終えた」と明示した状態。試合の下書き状態の `reviewed`。原本の保持の理由 `correction` を外す起点で、作業時間の終点（REQ-028〜031。追補 2026-12-06） |
 
 ### 対象項目
@@ -84,6 +85,7 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 | rally | `land_x` / `land_y` | `land_x` / `land_y` | real |
 | rally_candidate | `start_ms` | 列なし（ラリー行が無い。確定で rally の `start_ms` に写す） | integer（動画 ms） |
 | rally_candidate | `server_slot` | 列なし（画面の左右 nearL / nearR / farL / farR。確定で `camera_near_team` により rally の `serving_team` / `server_position` に変換して写す） | text |
+| shot_candidate | `timestamp_ms` / `hit_player_id` / `shot_type` / `hit` | 列なし（shot 行が無い。ラリーの一括確認で shot 行を作り、同名の shot の項目に写す。追補 2026-12-08） | shot と同じ |
 | shot | `timestamp_ms` | `annotated_timestamp_ms`（押下時刻 `video_timestamp_ms` は保持） | integer |
 | shot | `hit_player_id` | `hit_player_id` | uuid |
 | shot | `shot_type` | `shot_type` | text（16 種） |
@@ -95,23 +97,23 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 
 ### 二層スキーマ
 
-- REQ-001: システムは、AI の出力を `ai_predictions` に **追記のみ**で保存しなければならない。列は id、match_id、target_type（shot / rally / rally_candidate。追補 2026-12-06）、target_id、field、value（jsonb）、ai_model_version、score（0 〜 1、null 可）、batch_id、input_hash、source_prediction_id（写しの元候補の予測。通常は null。追補 2026-12-06）、created_at とする。UPDATE と DELETE は提供しない（試合の削除に伴う連鎖削除を除く）🔵 *ADR-020 §2*
+- REQ-001: システムは、AI の出力を `ai_predictions` に **追記のみ**で保存しなければならない。列は id、match_id、target_type（shot / rally / rally_candidate / shot_candidate。追補 2026-12-06、shot_candidate は 2026-12-08）、target_id、field、value（jsonb）、ai_model_version、score（0 〜 1、null 可）、batch_id、input_hash、source_prediction_id（写しの元候補の予測。通常は null。追補 2026-12-06）、anchor（shot_candidate の宛先 `{ rally_id, shot_number }`。他は null。追補 2026-12-08）、created_at とする。UPDATE と DELETE は提供しない（試合の削除に伴う連鎖削除を除く）🔵 *ADR-020 §2*
 - REQ-002: システムは、人の確定を `human_resolutions` に **追記のみ**で保存しなければならない。列は id、prediction_id（元予測。人が新規に入力した場合は null）、match_id、target_type、target_id、field、value（jsonb。却下のときは null）、kind（confirmed / corrected / rejected）、lead_time_ms（null 可）、user_id、created_at とする 🔵 *ADR-020 §2*
-- REQ-003: システムは、ある項目の下書き状態を次の規則で導出しなければならない。最新の予測に対する確定が無ければ draft、kind = confirmed なら confirmed、kind = corrected なら corrected、kind = rejected なら現在の値は null で状態は corrected と同じ扱い（人が見た）。状態の列は持たない。rally_candidate の状態は、確定が無ければ draft（未判断）、写し先の rally があれば confirmed / corrected（写し先の確定に従う）、kind = rejected の確定があれば rejected とする 🔵 *ADR-020 §2「未変更 ≠ 正解」*
+- REQ-003: システムは、ある項目の下書き状態を次の規則で導出しなければならない。最新の予測に対する確定が無ければ draft、kind = confirmed なら confirmed、kind = corrected なら corrected、kind = rejected なら現在の値は null で状態は rejected（人が見た点では corrected と同じ扱い。統計の未確認には数えない）。状態の列は持たない。**却下が意味を持つのは「存在の否定」だけ**（作者確認 2026-12-08）: 候補（rally_candidate = ここはサーブではない、shot_candidate = ここに打はない）は候補単位で全項目に rejected を書く。値の項目（サーバー・左右・球種・打者・時刻）は訂正だけで却下は出さない（球種が分からなければ `unknown` への訂正）。空でもよい項目（打点・落下点の座標）だけ、項目単位の却下で空に戻せる。rallies の NOT NULL 列への却下は拒む。rally_candidate の状態は、確定が無ければ draft（未判断）、写し先の rally があれば confirmed / corrected（写し先の確定に従う）、kind = rejected の確定があれば rejected とする 🔵 *ADR-020 §2「未変更 ≠ 正解」*
 - REQ-004: システムは、確定が書かれたとき、同じ項目の現在の値（shots / rallies の列）を確定の値で更新しなければならない。`annotation_source` は下書き起点の行では `ai` のまま変えない（人が最初から入力した行は `human`）。`ai_model_version` / `ai_confidence` は採用中の予測のものを保持する 🔵 *ADR-020 §2*
-- REQ-005: システムは、ラリー単位の一括確認を、そのラリーの shots / rallies の未確定の全項目に対する kind = confirmed の確定として記録しなければならない。一括却下は同様に kind = rejected として記録し、現在の値を null にする 🔵 *ADR-020 §1（ラリー単位の全却下）*
+- REQ-005: システムは、ラリー単位の一括確認を、そのラリーの shots / rallies の未確定の全項目に対する kind = confirmed の確定として記録しなければならない。そのラリーに shot_candidate（行の無いショットの予測）があれば、一括確認で shot 行を作り、候補の予測を新しい shot に写し（REQ-026）、写し先に確定を書く。候補に事前の訂正（kind = corrected）があればその値で行を作る。一括却下は、そのラリーの shot_candidate を候補単位で rejected にし（行は作らず負例として残す）、既存の shots / rallies の未確定の項目は空でもよい項目だけ rejected で null にする（NOT NULL 列は触らない） 🔵 *ADR-020 §1（ラリー単位の全却下）。shot_candidate と却下の範囲は作者決定 2026-12-08*
 
 ### ラリー候補（追補 2026-12-06、ADL-0 #110）
 
 - REQ-025: システムは、解析ジョブが出したサーブ候補を `ai_predictions` に target_type = `rally_candidate` で保存しなければならない。target_id は候補 ID（候補ファイル内で一意。候補ファイルに ID が無い場合は batch_id と候補の並び順から決定的に生成する）、field は `start_ms` と `server_slot`、ai_model_version は候補ファイルの生成モデル版、batch_id は解析ジョブ ID とする。rally_candidate は現在の値の列を持たず、統計の母数にも入らない 🔵 *serve-start-assist REQ-001（候補の取り込み）、ADR-020 §2。inbox #107*
-- REQ-026: 人が候補を「サーブとして確定」して rally 行が作られたとき、システムは候補の `start_ms` / `server_slot` の予測を、新しい rally を target にした予測行として**追記**しなければならない（target_type = `rally`、target_id = 新しい rally の id、field は `start_ms` と、`server_slot` を `camera_near_team` で変換した `serving_team` / `server_position`。ai_model_version / score / batch_id は元候補と同じ、source_prediction_id = 元候補の予測 id）。確定（kind = confirmed / corrected）はこの写し先の予測を参照し、元の rally_candidate の予測行はそのまま残す。手動追加（候補が無い）の rally は写しを持たず、prediction_id = null の corrected だけを書く 🔵 *serve-start-assist REQ-011（確定で作られたラリーに写す）、REQ-002*
-- REQ-027: 人が候補を「サーブではない」と判断した場合、システムは rally 行を作らず、元候補の予測を参照する kind = rejected の確定を `human_resolutions` に書かなければならない。学習用の書き出し（REQ-020）は、この却下された候補を**負例**（候補の時刻・スロット・score・版、label = not_serve）として含める。未判断（draft）の候補は含めない。「レット」の判断の扱いは serve-start-assist 側（REQ-004）に従い、本単位では rally への写し（REQ-026）として記録する 🔵 *ADR-020 §2（却下も「人が見た」正例・負例）、inbox #107*
+- REQ-026: 人が候補を「サーブとして確定」して rally 行が作られたとき、システムは候補の `start_ms` / `server_slot` の予測を、新しい rally を target にした予測行として**追記**しなければならない（target_type = `rally`、target_id = 新しい rally の id、field は `start_ms` と、`server_slot` を `camera_near_team` で変換した `serving_team` / `server_position`。ai_model_version / score / batch_id は元候補と同じ、source_prediction_id = 元候補の予測 id）。確定（kind = confirmed / corrected）はこの写し先の予測を参照し、元の rally_candidate の予測行はそのまま残す。手動追加（候補が無い）の rally は写しを持たず、prediction_id = null の corrected だけを書く。shot_candidate も同じ: ラリーの一括確認で shot 行が作られたとき、候補の各項目の最新の予測を、新しい shot を target にした予測行として追記し（target_type = `shot`、field は同名、source_prediction_id = 元候補の予測 id）、確定はこの写し先を参照する（追補 2026-12-08） 🔵 *serve-start-assist REQ-011（確定で作られたラリーに写す）、REQ-002*
+- REQ-027: 人が候補を「サーブではない」と判断した場合、システムは rally 行を作らず、元候補の予測を参照する kind = rejected の確定を `human_resolutions` に書かなければならない。学習用の書き出し（REQ-020）は、この却下された候補を**負例**（候補の時刻・スロット・score・版、label = not_serve）として含める。未判断（draft）の候補は含めない。「レット」の判断の扱いは serve-start-assist 側（REQ-004）に従い、本単位では rally への写し（REQ-026）として記録する。shot_candidate の却下（ラリーの一括却下、または候補単位の却下）も同様に shot 行を作らず負例（label = no_shot）として書き出す。値の項目の却下（空でもよい項目だけ、REQ-003）は label = wrong_value（予測は誤り、正解は無し）で書き出す（追補 2026-12-08） 🔵 *ADR-020 §2（却下も「人が見た」正例・負例）、inbox #107*
 
 ### 下書きの取り込み
 
 - REQ-006: システムは、推論バッチが出す下書き JSON（batch_id、ai_model_version、match_id、predictions[]）を受け取り、`ai_predictions` に追記しなければならない。同じ batch_id の再取り込みは何も追加しない（冪等）🔵 *ADR-020 §4 L1「推論は 1 コマンド」*
-- REQ-007: システムは、取り込んだ予測を、**その項目に人の確定が無い場合に限り**現在の値に反映しなければならない。確定がある項目は予測だけ追記し、現在の値は変えない 🔵 *ADR-020 §4 L1（昇格後も人の確定は残る）*
-- REQ-008: システムは、取り込みの前にラリーとショットの行が無い試合に対して、予測の `start_ms` / `end_ms` / `timestamp_ms` から rallies / shots の行を生成しなければならない。生成した行は `annotation_source = 'ai'`、`input_source` は AI 由来を示す値とする（値域の追加は note.md）。rallies の NOT NULL 列（`serving_team` / `server_player_id` / `receiver_player_id` / `server_position`）に予測が無い場合は、ルールエンジンの導出か直前ラリーからの繰り越しで埋め、その項目を低確信度（score = 0）の予測として記録する 🟡 *ADR-020 §1 順 1 〜 2（ラリー開始・打刻が最初の下書き）。行の生成規則の詳細は設計で確定*
+- REQ-007（改訂 2026-12-08）: システムは、取り込んだ予測を `ai_predictions` に置くだけで、**rallies / shots の現在の値には書かない**。現在の値が変わるのは人の確定（REQ-004 / 005）のときだけとする。確認画面は予測を `ai_predictions` から読んで見せる 🔵 *作者決定 2026-12-08（ショットの行もラリーと同じく人が確定してから作る。精度の低い推論値を統計に混ぜない）。旧: 確定の無い項目だけ現在の値に反映*
+- REQ-008（改訂 2026-12-08）: システムは、取り込みで rallies / shots の行を**生成しない**。rally 行はラリー確認（serve-start-assist REQ-007、rally_candidate の確定）が作り、shot 行はそのラリーの一括確認（REQ-005）が shot_candidate の予測から作る。取り込みは、宛先（`anchor { rally_id, shot_number }`）の shot 行が無い予測を target_type = `shot_candidate` として置き、候補 ID は宛先から決定的に作る（同じ宛先なら版をまたいで同じ候補）。宛先の shot 行が既にあれば target_type = `shot` でその行を指す。生成した shot 行は `annotation_source = 'ai'`、`input_source = 'ai'`、`ai_model_version` は確定時点の最新の予測の版とする 🔵 *作者決定 2026-12-08。旧: 取り込み時に rallies / shots を生成（2 段の流れで rallies は 2026-12-06 に、shots は 2026-12-08 に取り消し）*
 - REQ-009: システムは、試合ごとに下書きの状態（none / imported / in_review / reviewed）と、採用中の ai_model_version、最終取り込み日時を保持し、試合一覧と確認画面で表示しなければならない。`reviewed` は REQ-028 の確認完了で、完了時刻 `draft_reviewed_at` と操作者を持つ（追補 2026-12-06。列は ADL-2 のマイグレーションで足す） 🟡 *運用上の必要から補完*
 
 ### 確認画面
@@ -145,12 +147,12 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 
 ### 統計の未確認表示
 
-- REQ-023: システムは、注釈を集計する各チャートに、集計に使った値のうち人の確定が無い（draft）ものの割合を「未確認 n / N」として表示しなければならない。既存の `stats_annotation_coverage` と同じ位置に出す 🔵 *ADR-020 §2*
+- REQ-023（改訂 2026-12-08）: システムは、注釈を集計する各チャートに、その試合（群）の下書きのうち人の確定が無い（draft）項目と候補の数を「未確認 n 件（うちショット候補 m 本）」として表示しなければならない。集計に入るのは人の確定した現在の値だけなので（REQ-007）、未確認の値はチャートに混ざらず、母数の不足として見せる。既存の `stats_annotation_coverage` と同じ位置に出す 🔵 *ADR-020 §2。旧: 集計に使った値のうち draft の割合「未確認 n / N」*
 - REQ-024: システムは、未確認の割合が設定値（初期 50%）を超えるチャートに注意表示を出さなければならない 🟡 *精度が低い間の誤読を防ぐための補完*
 
 ### 条件付き要件
 
-- REQ-101: ある項目に人の確定がある状態で新しい版の予測が取り込まれた場合、システムは現在の値を変えず、予測だけを追記しなければならない（REQ-007 の再掲、版の切り替え時）
+- REQ-101: 新しい版の予測が取り込まれた場合、システムは予測だけを追記し、現在の値を変えてはならない（REQ-007 の再掲。確定の有無に関わらず取り込みは現在の値を書かない。改訂 2026-12-08）。shot_candidate は宛先から候補 ID を作るので、新しい版は同じ候補に積まれ、状態の導出（REQ-003）は最新の版を見る
 - REQ-102: 人が却下したラリーに対して再度予測が取り込まれた場合、システムは却下を有効なまま保ち、現在の値を復活させてはならない。人がそのラリーの却下を取り消したときだけ最新の予測を反映する
 - REQ-103: ショットが人手パスで削除された場合、そのショットの予測と確定は試合の削除と同じ連鎖規則で扱う（match-recording REQ-110 に整合）
 - REQ-104: 下書きの無い試合（ライブ記録のみ）では、確認モードは「下書きがありません」と表示し、既存 3 モードはこれまでどおり動かなければならない

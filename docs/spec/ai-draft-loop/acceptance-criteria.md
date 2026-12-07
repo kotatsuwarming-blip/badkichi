@@ -20,8 +20,8 @@
 ## 取り込み
 
 - AC-005 (REQ-006, integration): 下書き JSON を 2 回取り込んでも `ai_predictions` の件数は 1 回分。batch_id が同じで input_hash が違うと拒否される（EDGE-004）
-- AC-006 (REQ-007/101, integration): 確定済みの項目に新しい版の予測を取り込むと、予測は追記されるが現在の値は変わらない。未確定の項目は新しい版の値になる
-- AC-007 (REQ-008, integration): rallies / shots の行が無い試合に予測を取り込むと、`start_ms` / `end_ms` / `timestamp_ms` から行が生成され、`annotation_source = 'ai'` になる
+- AC-006 (REQ-007/101, integration): 新しい版の予測を取り込むと、予測は追記されるが現在の値は変わらない（確定の有無に関わらず）。同じ宛先の shot_candidate は同じ候補 ID に積まれる（改訂 2026-12-08）
+- AC-007 (REQ-008, integration): shot 行の無い宛先の予測を取り込むと、shot 行は作られず `shot_candidate`（anchor つき）として置かれる。そのラリーを一括確認すると shot 行が `annotation_source = 'ai'` / `input_source = 'ai'` で作られ、候補の予測が新しい shot に写され、写し先に confirmed が付く（改訂 2026-12-08）
 - AC-008 (REQ-009, manual): 試合一覧に下書き状態と版が表示され、取り込み後に imported、確認開始で in_review、全ラリー確定で reviewed に変わる
 - AC-009 (REQ-102, integration): 却下済みのラリーに再取り込みしても現在の値は null のまま。却下を取り消すと最新の予測が反映される
 - AC-010 (EDGE-001, integration): 存在しない target_id を含む JSON は、その行だけスキップされ、スキップ件数が結果に含まれる
@@ -60,7 +60,7 @@
 
 ## 統計
 
-- AC-025 (REQ-023, manual): 注釈を使う各チャートに「未確認 n / N」が出て、確認を進めると減る
+- AC-025 (REQ-023, manual): 注釈を使う各チャートに「未確認 n 件（うちショット候補 m 本）」が出て、確認を進めると減る（改訂 2026-12-08）
 - AC-026 (REQ-024, manual): 未確認が 50% を超えるチャートに注意表示が出る
 
 ## 非機能

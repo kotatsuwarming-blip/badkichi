@@ -9,7 +9,7 @@
 // ---------- 対象と項目 (対象項目表) 🔵 ----------
 
 /** 予測・確定の対象。rally_candidate はラリー行が無い段階の候補 (REQ-025) */
-export type TargetType = 'shot' | 'rally' | 'rally_candidate'
+export type TargetType = 'shot' | 'rally' | 'rally_candidate' | 'shot_candidate'
 
 export type RallyField
   = | 'start_ms'
@@ -130,8 +130,8 @@ export interface DraftJsonPrediction {
   field: Field
   value: FieldValue
   score: number | null
-  /** 行が無い試合で rallies / shots を生成するための時刻 (REQ-008)。target_id が null のときに使う */
-  anchor?: { rally_index: number, shot_index?: number }
+  /** shot で target_id が null のときの宛先。行が無ければ本体が shot_candidate として置く (REQ-008 改訂 2026-12-08)。本文は draft-json-v1.md */
+  anchor?: { rally_id: string, shot_number: number }
 }
 
 export interface DraftJsonV1 {
