@@ -1,7 +1,7 @@
 # 下書き JSON v1 — 推論側と本体の契約 (ai-draft-loop REQ-304)
 
 **作成日**: 2026-12-06 (ADR-020-A3、Issue #102)
-**実装**: 型と検査 `app/utils/ai-draft/draft-json.ts`、計画 `import-plan.ts`、適用 `import-apply.ts`、CLI `scripts/ai-draft/import.ts`
+**実装**: 型と検査 `app/utils/ai-draft/draft-json.ts`、計画 `import-plan.ts`、適用 `import-apply.ts` (呼ぶのは video-analysis-job のジョブ完了処理)
 **互換性**: 互換性の無い変更は `version` を上げる。追加の任意項目は同じ版のまま足せる。
 
 ## 1. 形
@@ -75,8 +75,9 @@
 
 ## 5. 送り方
 
-- いま: 運営 (作者) の Mac で `~/dev/badkichi-ai` のバッチが JSON を書き、`NUXT_SUPABASE_SECRET_KEY=... pnpm ai:import draft.json` で取り込む (`--dry-run` で検査と計画だけ)。秘密鍵はシェル env だけで渡す。
-- 将来: video-analysis-job のワーカーが完了時に同じ `applyImport` を service role で呼ぶ (REQ-004 / 005)。候補ファイル (サーブ候補) は serve-start-assist の契約 (note.md §5) で、`rally_candidate` の予測として同じ経路に乗せる (SSA-1 #116)。
+- 入口は 1 つ: video-analysis-job のワーカーがこの JSON を返し、本体のジョブ完了処理 (サーバー側) が `applyImport` を service role で呼ぶ (REQ-004 / 005、VAJ-3 #138 / VAJ-4 #139)。運営が手で取り込む経路は作らない (作者決定 2026-12-08)。
+- 候補ファイル (サーブ候補) は serve-start-assist の契約 (note.md §5) で、`rally_candidate` の予測として同じ経路に乗せる (SSA-1 #116)。
+- 開発・検証では統合テスト (`tests/integration/ai-draft-loop/import.integration.test.ts`) が `applyImport` を直接呼ぶ。
 
 ## 6. 推論側へのお願い
 

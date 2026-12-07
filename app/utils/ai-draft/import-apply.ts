@@ -1,7 +1,9 @@
 /**
  * 下書き JSON の取り込みを DB に適用する (service role のクライアントで動く)。
  *
- * 入口は CLI (scripts/ai-draft/import.ts)。将来は video-analysis-job のワーカーの完了コールバックから同じ関数を呼ぶ。
+ * 入口は video-analysis-job のジョブ完了処理 (サーバー側、VAJ-3 / VAJ-4) だけ。運営が手で取り込む経路 (CLI・管理 API) は作らない
+ * (作者決定 2026-12-08: 推論と取り込みと確認への誘導は利用者から見て全自動。運営が入る隙間を無くす)。
+ * ここまでは統合テストから直接呼んで検証する。
  * 流れ: 状態を読む → planImport → shots を生成 → ai_predictions を追記 (一意制約で冪等) → 現在の値を更新 →
  * matches の下書き状態と eval_holdout を更新 (REQ-009 / REQ-019)。
  */

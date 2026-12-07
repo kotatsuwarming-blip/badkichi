@@ -53,7 +53,8 @@
 ## Phase 2 以降 (後続の `/next-task` が取る)
 
 - **#113 ADL-2** (PR 済み): migration `20261206150000` に状態導出 `ai_draft_field_states`、確定 RPC `resolve_ai_drafts` / `confirm_rally_drafts` / `reject_rally_drafts`、作業時間 `ai_draft_work_time`、書き出し `export_training_resolutions` / `export_eval_current_values`、確認完了の列と履歴表。TS 純関数 `derive.ts` / `lead-time.ts` (単体 10 件)、統合 7 件。`eval_holdout` 自動付与は #102 側。
-- **#102 A3** (PR 済み): `draft-json-v1.md` (REQ-304 の契約)、`app/utils/ai-draft/` (draft-json / import-plan / import-apply)、CLI `pnpm ai:import`、
+- **#102 A3** (PR 済み): `draft-json-v1.md` (REQ-304 の契約)、`app/utils/ai-draft/` (draft-json / import-plan / import-apply。入口は VAJ のジョブ完了処理、運営の手作業経路は無し)、
+  単体テスト 8 件 + 統合テスト 5 件 (REQ-006 〜 009 / 019、EDGE-001 / 004)。統計の未確認表示は #115 ADL-4 の範囲。候補ファイル (serve-start-assist) との関係は SSA-1 #116。
 - **#114 ADL-3**: 確認モード (REQ-010 〜 017、NFR-001 / 003)。`ui-design.md` と `design-interview.md` をこのタスクで追加。
 - **#115 ADL-4**: 統計の未確認表示 (REQ-023 / 024)。`stats_annotation_coverage` と同じ関数群に列を足す。
 
