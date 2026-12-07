@@ -26,7 +26,7 @@ export type FieldValue = number | string | Coord | Ranked
 
 export interface DraftPrediction {
   target_type: TargetType
-  /** shot / rally は既存行の id。rally_candidate は候補 ID (無ければ null → batch_id と並び順から生成)。shot は anchor でも指定できる */
+  /** shot / rally は既存行の id。rally_candidate は候補 ID (**必須**。候補ファイルの id、無ければ変換側が batch_id と候補の並び順から決定的に作る。1 候補の全項目で同じ ID)。shot は anchor でも指定できる */
   target_id: string | null
   /** shot の行が無いときの指定 (REQ-008)。rally_id は既存の rally。shot_number は 1 始まり */
   anchor?: { rally_id: string, shot_number: number }
@@ -92,7 +92,11 @@ export function validateValue(targetType: TargetType, field: Field, value: unkno
   if (targetType === 'rally_candidate') {
     switch (field as RallyCandidateField) {
       case 'start_ms': return ms()
-      case 'server_slot': return str(SLOTS)
+      case 'server_slot': {
+        // 文字列か、スロットの確率の候補配列 ({top, candidates}。top が採用するスロット)
+        const top = isRanked(value) ? value.top : value
+        return typeof top === 'string' && SLOTS.includes(top) ? null : 'server_slot must be a slot (string or {top, candidates})'
+      }
     }
   }
   return `unknown field ${field} for ${targetType}`
@@ -140,6 +144,7 @@ export function parseDraftJson(input: unknown): ParseResult {
       }
     }
     if (tt === 'rally' && (q.target_id === null || q.target_id === undefined)) errors.push(`${at}: rally needs target_id (rows are created by rally review, not by import)`)
+    if (tt === 'rally_candidate' && (q.target_id === null || q.target_id === undefined)) errors.push(`${at}: rally_candidate needs target_id (candidate id; the converter derives it from batch_id and the candidate's order)`)
     if (q.score !== null && q.score !== undefined && (typeof q.score !== 'number' || q.score < 0 || q.score > 1)) errors.push(`${at}.score must be 0..1 or null`)
   })
   return errors.length ? { ok: false, errors } : { ok: true, json: input as DraftJsonV1 }

@@ -46,7 +46,7 @@ function sha1Uuid(input: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, '0')}${h.slice(18, 20)}-${h.slice(20, 32)}`
 }
 
-/** rally_candidate の候補 ID が無いときの決定的な uuid (batch_id + 並び順、REQ-025) */
+/** rally_candidate の候補 ID (REQ-025): 候補ファイルに id が無いとき、変換側 (serve-assist/to-draft-json.ts) が batch_id + 候補の並び順から決定的に作る */
 export function candidateId(batchId: string, index: number): string {
   return sha1Uuid(`${batchId}\u0000${index}`)
 }
@@ -76,6 +76,7 @@ export function planImport(json: DraftJsonV1, ctx: ImportContext): ImportPlan {
     let targetId: string
     let anchor: ShotAnchor | null = null
     if (p.target_type === 'rally_candidate') {
+      // 候補 ID は契約で必須 (1 候補の全項目で同じ ID)。無い JSON は parseDraftJson で弾かれる。保険として並び順から作る
       targetId = p.target_id ?? candidateId(json.batch_id, index)
     } else if (p.target_type === 'rally') {
       if (!p.target_id || !ctx.rallyIds.has(p.target_id)) {
