@@ -31,6 +31,15 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
   let p2: string
   const pred: Record<string, string> = {}
 
+  /** createRally は常に rally_number 1 を作るので、2 本目以降はここで作る */
+  async function createNthRally(n: number): Promise<string> {
+    const { data, error } = await service.from('rallies').insert({
+      set_id: setId, rally_number: n, serving_team: 'A', server_position: 'left', server_player_id: p2, receiver_player_id: p2
+    }).select('id').single()
+    if (error) throw new Error(`createNthRally: ${error.message}`)
+    return data.id as string
+  }
+
   async function insertPrediction(mId: string, targetType: string, targetId: string, field: string, value: unknown, score: number | null, batch = 'batch-1', anchor: { rally_id: string, shot_number: number } | null = null) {
     const { data, error } = await service.from('ai_predictions').insert({
       match_id: mId, target_type: targetType, target_id: targetId, field, value, ai_model_version: MODEL, score, batch_id: batch, anchor
@@ -190,7 +199,7 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
   })
 
   it('TC-ADL2-08: ラリーの一括確認は shot_candidate から shot 行を作り、候補の予測を写して確定を書く。事前の訂正はその値、候補単位の却下は行を作らない (AC-007 / REQ-005 / 026)', async () => {
-    const rally2 = await createRally(service, setId, p2)
+    const rally2 = await createNthRally(2)
     const candA = '0ccccccc-cccc-4ccc-8ccc-cccccccccccc'
     const candB = '0ddddddd-dddd-4ddd-8ddd-dddddddddddd'
     const candC = '0eeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -243,7 +252,7 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
   })
 
   it('TC-ADL2-09: 一括却下は shot_candidate を候補単位で rejected にして行を作らない。rallies の NOT NULL 列への却下は拒まれる (REQ-003 / 005)。label は no_shot / wrong_value (REQ-027)', async () => {
-    const rally3 = await createRally(service, setId, p2)
+    const rally3 = await createNthRally(3)
     const candD = '0fffffff-ffff-4fff-8fff-ffffffffffff'
     await insertPrediction(matchId, 'shot_candidate', candD, 'timestamp_ms', 5000, 0.4, 'batch-4', { rally_id: rally3, shot_number: 1 })
     await insertPrediction(matchId, 'shot_candidate', candD, 'shot_type', 'smash', 0.3, 'batch-4', { rally_id: rally3, shot_number: 1 })
