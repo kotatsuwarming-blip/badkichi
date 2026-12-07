@@ -51,6 +51,6 @@ export function leadTimeMs(events: LeadTimeEvent[], until: number, opts: LeadTim
  * ラリー単位の一括確認 (REQ-016): ラリー属性の確定にはラリーが操作対象になってからの時間、ショットの確定には 0 を入れる。
  * 戻り値は項目ごとの lead_time_ms。
  */
-export function splitRallyLeadTime<T extends { targetType: 'rally' | 'shot' | 'rally_candidate' }>(items: T[], rallyLeadTimeMs: number): Array<T & { leadTimeMs: number }> {
-  return items.map(it => ({ ...it, leadTimeMs: it.targetType === 'shot' ? 0 : rallyLeadTimeMs }))
+export function splitRallyLeadTime<T extends { targetType: 'rally' | 'shot' | 'rally_candidate' | 'shot_candidate' }>(items: T[], rallyLeadTimeMs: number): Array<T & { leadTimeMs: number }> {
+  return items.map(it => ({ ...it, leadTimeMs: it.targetType === 'shot' || it.targetType === 'shot_candidate' ? 0 : rallyLeadTimeMs }))
 }

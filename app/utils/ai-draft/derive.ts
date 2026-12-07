@@ -5,6 +5,8 @@
  * - 最新の予測に対する確定だけを見る。確定は「最新の予測を参照するもの」か、
  *   「予測を参照しない (人の新規入力) で最新の予測より後のもの」
  * - 確定なし → draft、confirmed → confirmed、corrected → corrected、rejected → rejected (現在の値は null。人が見たので corrected と同じ扱い)
+ * - 却下 (rejected) が意味を持つのは「存在の否定」(rally_candidate / shot_candidate の候補単位) と空でもよい項目だけ (REQ-003、作者確認 2026-12-08)。
+ *   値の項目 (サーバー・左右・球種・打者・時刻) は訂正だけ。画面側はその区別で操作を出し分ける
  */
 
 export type DraftState = 'draft' | 'confirmed' | 'corrected' | 'rejected'
