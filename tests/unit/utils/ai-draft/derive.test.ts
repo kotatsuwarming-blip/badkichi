@@ -65,8 +65,8 @@ describe('leadTimeMs (AC-018 / AC-019)', () => {
     expect(leadTimeMs([], 1000)).toBe(0)
   })
 
-  it('splitRallyLeadTime: 一括確認ではラリー属性に経過時間、ショットに 0', () => {
-    const out = splitRallyLeadTime([{ targetType: 'rally' as const, field: 'start_ms' }, { targetType: 'shot' as const, field: 'shot_type' }], 8_000)
-    expect(out.map(o => o.leadTimeMs)).toEqual([8_000, 0])
+  it('splitRallyLeadTime: 一括確認ではラリー属性に経過時間、ショット (候補含む) に 0', () => {
+    const out = splitRallyLeadTime([{ targetType: 'rally' as const, field: 'start_ms' }, { targetType: 'shot' as const, field: 'shot_type' }, { targetType: 'shot_candidate' as const, field: 'timestamp_ms' }], 8_000)
+    expect(out.map(o => o.leadTimeMs)).toEqual([8_000, 0, 0])
   })
 })

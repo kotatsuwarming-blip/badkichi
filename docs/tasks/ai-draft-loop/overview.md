@@ -52,7 +52,7 @@
 
 ## Phase 2 以降 (後続の `/next-task` が取る)
 
-- **#113 ADL-2** (PR 済み): migration `20261206150000` に状態導出 `ai_draft_field_states`、確定 RPC `resolve_ai_drafts` / `confirm_rally_drafts` / `reject_rally_drafts`、作業時間 `ai_draft_work_time`、書き出し `export_training_resolutions` / `export_eval_current_values`、確認完了の列と履歴表。TS 純関数 `derive.ts` / `lead-time.ts` (単体 10 件)、統合 7 件。`eval_holdout` 自動付与は #102 側。
+- **#113 ADL-2** (PR 済み): migration `20261206150000` に状態導出 `ai_draft_field_states`、確定 RPC `resolve_ai_drafts` / `confirm_rally_drafts` / `reject_rally_drafts`、作業時間 `ai_draft_work_time`、書き出し `export_training_resolutions` / `export_eval_current_values`、確認完了の列と履歴表。TS 純関数 `derive.ts` / `lead-time.ts` (単体 10 件)、統合 9 件。`eval_holdout` 自動付与は #102 側。2026-12-08 の作者決定 (ショット行は確定で作る、却下は存在の否定だけ) を migration `20261208160000` で反映。
 - **#102 A3**: `docs/design/ai-draft-loop/draft-json-v1.md` (REQ-304 の契約。interfaces.ts の DraftJsonV1 が骨)、
   取り込み経路 (REQ-006 〜 009、EDGE-001 / 004)。候補ファイル (serve-start-assist) との関係は SSA-1 #116。
 - **#114 ADL-3**: 確認モード (REQ-010 〜 017、NFR-001 / 003)。`ui-design.md` と `design-interview.md` をこのタスクで追加。
