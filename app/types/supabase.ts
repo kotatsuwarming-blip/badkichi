@@ -37,6 +37,7 @@ export type Database = {
       ai_predictions: {
         Row: {
           ai_model_version: string
+          anchor: Json | null
           batch_id: string
           created_at: string
           field: string
@@ -51,6 +52,7 @@ export type Database = {
         }
         Insert: {
           ai_model_version: string
+          anchor?: Json | null
           batch_id: string
           created_at?: string
           field: string
@@ -65,6 +67,7 @@ export type Database = {
         }
         Update: {
           ai_model_version?: string
+          anchor?: Json | null
           batch_id?: string
           created_at?: string
           field?: string
