@@ -234,7 +234,7 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     const newShot2 = shots.data![1]!.id as string
 
     // 写し: target = shot、source_prediction_id = 元候補。確定は写し先を参照する
-    const copies = await service.from('ai_predictions').select('field, source_prediction_id, batch_id').eq('target_type', 'shot').eq('target_id', newShot2).order('field')
+    const copies = await service.from('ai_predictions').select('id, field, source_prediction_id, batch_id').eq('target_type', 'shot').eq('target_id', newShot2).order('field')
     expect(copies.data?.map(c => c.field)).toEqual(['hit_player_id', 'shot_type', 'timestamp_ms'])
     expect(copies.data?.find(c => c.field === 'shot_type')?.source_prediction_id).toBe(pB2)
     expect(copies.data?.every(c => c.batch_id === 'batch-3')).toBe(true)
