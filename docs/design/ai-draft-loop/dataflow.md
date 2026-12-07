@@ -35,10 +35,9 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-    participant W as 推論バッチ (service role)
-    participant I as 取り込み経路
+    participant W as 解析ジョブの完了処理 (service role)
+    participant I as applyImport
     participant P as ai_predictions
-    participant S as shots / rallies
     participant M as matches
 
     W->>I: 下書き JSON (batch_id, ai_model_version, match_id, predictions[])
@@ -46,9 +45,7 @@ sequenceDiagram
     alt 同じ batch_id が既にある
         I-->>W: 何もしない (冪等, REQ-006) / input_hash が違えば拒否 (EDGE-004)
     else 新しいバッチ
-        I->>S: 行が無ければ start_ms / end_ms / timestamp_ms から rallies / shots を生成 (REQ-008)
-        I->>P: predictions[] を追記 (一意制約 batch_id + target + field)
-        I->>S: 確定の無い項目だけ現在の値へ反映 (REQ-007)
+        I->>P: predictions[] を追記 (一意制約 batch_id + target + field)。anchor の shot が無ければ shot_candidate (REQ-008 改訂)。現在の値は書かない (REQ-007 改訂 2026-12-08)
         I->>M: 初回なら 5 試合に 1 で eval_holdout = true (REQ-019)、draft_status = imported、版と日時 (REQ-009)
         I-->>W: 件数を報告
     end
@@ -71,7 +68,9 @@ sequenceDiagram
     F-->>C: 下書き状態 (REQ-003) を返す
 ```
 
-## ラリー候補 (REQ-025 〜 027、SSA-1 / SSA-2) 🔵
+## ラリー候補とショット候補 (REQ-025 〜 027、SSA-1 / SSA-2、ADL-2) 🔵
+
+shot_candidate も同じ形: 候補の行 → ラリーの一括確認 (`confirm_rally_drafts`) が shot 行を作り、写し (target = shot、source_prediction_id = 候補) に confirmed / corrected を書く。却下は候補を参照する rejected (負例 label = no_shot)。
 
 ```mermaid
 flowchart TD
