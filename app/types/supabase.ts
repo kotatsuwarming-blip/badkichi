@@ -819,6 +819,16 @@ export type Database = {
         }
         Returns: undefined
       }
+      ai_draft_copy_prediction: {
+        Args: {
+          p_field?: string
+          p_source_prediction_id: string
+          p_target_id: string
+          p_target_type: string
+          p_value?: Json
+        }
+        Returns: string
+      }
       ai_draft_field_states: {
         Args: { p_match_id: string }
         Returns: {
