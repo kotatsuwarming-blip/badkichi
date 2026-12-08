@@ -1,0 +1,287 @@
+/**
+ * ADL-2 (#113): 状態導出・確定の RPC・一括確認/却下・作業時間・書き出しの統合テスト — dev DB
+ *
+ * 実行コマンド: pnpm test:integration
+ * 【テスト方針】
+ * - service_role で Group / 試合 / セット / ラリー / shots と予測を用意し、User A (メンバー) が RPC で確定を書く
+ * - AC-003 (REQ-004)、AC-004 (REQ-005)、AC-020 (REQ-018)、AC-022 / 023 (REQ-020 / 021)、AC-024 (REQ-022) を境界値と分岐だけで見る
+ * - AC-007 (REQ-008 改訂 2026-12-08): shot_candidate からの shot 行の生成と写し、候補単位の却下、却下の範囲 (REQ-003)、label (REQ-027)
+ */
+import { describe, it, expect, beforeAll, afterAll, inject } from 'vitest'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { createGroupForUserB, createPlayer, createMatch, createSet, createRally, createShot, cleanupUserBData } from '../helpers/rls-fixtures'
+
+const url = process.env.NUXT_PUBLIC_SUPABASE_URL
+const anonKey = process.env.NUXT_PUBLIC_SUPABASE_KEY
+const serviceRoleKey = process.env.NUXT_SUPABASE_SECRET_KEY
+const skip = !url || !anonKey || !serviceRoleKey
+
+const MODEL = 'test-model-v1'
+
+describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL-2', () => {
+  let service: SupabaseClient
+  let userA: SupabaseClient
+  let groupId: string
+  let matchId: string
+  let evalMatchId: string
+  let rallyId: string
+  let shot1: string
+  let shot2: string
+  let setId: string
+  let p2: string
+  const pred: Record<string, string> = {}
+
+  /** createRally は常に rally_number 1 を作るので、2 本目以降はここで作る */
+  async function createNthRally(n: number): Promise<string> {
+    const { data, error } = await service.from('rallies').insert({
+      set_id: setId, rally_number: n, serving_team: 'A', server_position: 'left', server_player_id: p2, receiver_player_id: p2
+    }).select('id').single()
+    if (error) throw new Error(`createNthRally: ${error.message}`)
+    return data.id as string
+  }
+
+  async function insertPrediction(mId: string, targetType: string, targetId: string, field: string, value: unknown, score: number | null, batch = 'batch-1', anchor: { rally_id: string, shot_number: number } | null = null) {
+    const { data, error } = await service.from('ai_predictions').insert({
+      match_id: mId, target_type: targetType, target_id: targetId, field, value, ai_model_version: MODEL, score, batch_id: batch, anchor
+    }).select('id').single()
+    if (error) throw new Error(`insertPrediction: ${error.message}`)
+    return data.id as string
+  }
+
+  beforeAll(async () => {
+    const users = inject('users')
+    service = createClient(url!, serviceRoleKey!, { auth: { autoRefreshToken: false, persistSession: false } })
+    groupId = await createGroupForUserB(service, users.userA.id)
+    const p1 = await createPlayer(service, groupId)
+    p2 = await createPlayer(service, groupId)
+    const p3 = await createPlayer(service, groupId)
+    const p4 = await createPlayer(service, groupId)
+    matchId = await createMatch(service, groupId, [p1, p2, p3, p4])
+    setId = await createSet(service, matchId)
+    rallyId = await createRally(service, setId, p1)
+    shot1 = await createShot(service, rallyId)
+    const s2 = await service.from('shots').insert({ rally_id: rallyId, shot_number: 2, input_source: 'ai', annotation_source: 'ai', ai_model_version: MODEL, shot_type: 'smash' }).select('id').single()
+    shot2 = s2.data!.id as string
+    await service.from('shots').update({ annotation_source: 'ai', ai_model_version: MODEL, shot_type: 'clear_high' }).eq('id', shot1)
+
+    // 予測: rally start_ms、shot1 shot_type、shot2 shot_type / hit_player_id、候補 2 件 (1 つは却下する)
+    pred.rallyStart = await insertPrediction(matchId, 'rally', rallyId, 'start_ms', 155770, 0.93)
+    pred.shot1Type = await insertPrediction(matchId, 'shot', shot1, 'shot_type', 'clear_high', 0.6)
+    pred.shot2Type = await insertPrediction(matchId, 'shot', shot2, 'shot_type', { top: 'smash', candidates: [{ value: 'smash', score: 0.54 }] }, 0.54)
+    pred.shot2Hitter = await insertPrediction(matchId, 'shot', shot2, 'hit_player_id', p2, 0.7)
+    pred.cand1 = await insertPrediction(matchId, 'rally_candidate', '0aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'start_ms', 155770, 0.9)
+    pred.cand2 = await insertPrediction(matchId, 'rally_candidate', '0bbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'start_ms', 170100, 0.4)
+    await service.from('matches').update({ draft_status: 'imported', draft_imported_at: '2026-12-06T10:00:00Z', draft_model_version: MODEL }).eq('id', matchId)
+
+    // 評価専用の試合 (REQ-021)
+    evalMatchId = await createMatch(service, groupId, [p1, p2, p3, p4])
+    const evalSet = await createSet(service, evalMatchId)
+    const evalRally = await createRally(service, evalSet, p1)
+    await service.from('matches').update({ eval_holdout: true }).eq('id', evalMatchId)
+    const ep = await insertPrediction(evalMatchId, 'rally', evalRally, 'start_ms', 9000, 0.8, 'batch-eval')
+    await service.from('human_resolutions').insert({ prediction_id: ep, match_id: evalMatchId, target_type: 'rally', target_id: evalRally, field: 'start_ms', value: 9100, kind: 'corrected', user_id: users.userA.id })
+    await service.from('rallies').update({ video_start_timestamp_ms: 9100 }).eq('id', evalRally)
+
+    userA = createClient(url!, anonKey!, { auth: { autoRefreshToken: false, persistSession: false } })
+    const { error } = await userA.auth.signInWithPassword({ email: users.userA.email, password: users.userA.password })
+    if (error) throw new Error(`signIn: ${error.message}`)
+  }, 60_000)
+
+  afterAll(async () => {
+    if (groupId) await cleanupUserBData(service, groupId)
+    await userA?.auth.signOut()
+  }, 60_000)
+
+  it('TC-ADL2-01: 確定を書くと現在の値が確定の値になり、annotation_source と ai_model_version は変わらない (AC-003)。却下は現在の値 null', async () => {
+    const { data, error } = await userA.rpc('resolve_ai_drafts', {
+      p_match_id: matchId,
+      p_items: [
+        { prediction_id: pred.shot1Type, target_type: 'shot', target_id: shot1, field: 'shot_type', kind: 'corrected', value: 'drop', lead_time_ms: 2500 },
+        { prediction_id: pred.rallyStart, target_type: 'rally', target_id: rallyId, field: 'start_ms', kind: 'confirmed', value: 155770, lead_time_ms: 1200 },
+        { prediction_id: pred.cand2, target_type: 'rally_candidate', target_id: '0bbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', field: 'start_ms', kind: 'rejected', value: null, lead_time_ms: 800 }
+      ]
+    })
+    expect(error).toBeNull()
+    expect(data).toHaveLength(3)
+
+    const s = await service.from('shots').select('shot_type, annotation_source, ai_model_version').eq('id', shot1).single()
+    expect(s.data).toEqual({ shot_type: 'drop', annotation_source: 'ai', ai_model_version: MODEL })
+    const r = await service.from('rallies').select('video_start_timestamp_ms').eq('id', rallyId).single()
+    expect(r.data?.video_start_timestamp_ms).toBe(155770)
+    const res = await service.from('human_resolutions').select('kind, user_id, value').eq('match_id', matchId).eq('target_id', shot1).single()
+    expect(res.data?.kind).toBe('corrected')
+    expect(res.data?.user_id).toBe(inject('users').userA.id)
+
+    // 状態の導出 (REQ-003)
+    const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })
+    expect(states.error).toBeNull()
+    const byKey = Object.fromEntries((states.data as Array<{ target_id: string, field: string, state: string }>).map(x => [`${x.target_id}:${x.field}`, x.state]))
+    expect(byKey[`${shot1}:shot_type`]).toBe('corrected')
+    expect(byKey[`${rallyId}:start_ms`]).toBe('confirmed')
+    expect(byKey[`${shot2}:shot_type`]).toBe('draft')
+    expect(byKey['0bbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:start_ms']).toBe('rejected')
+  })
+
+  it('TC-ADL2-02: 一括確認は未確定の項目だけに confirmed を入れ、確定済みには入れない。全部確定済みなら 0 (AC-004 / EDGE-005)', async () => {
+    const first = await userA.rpc('confirm_rally_drafts', { p_rally_id: rallyId, p_lead_time_ms: 8000 })
+    expect(first.error).toBeNull()
+    // 未確定だったのは shot2 の shot_type と hit_player_id の 2 つ (rally start_ms と shot1 は TC-01 で確定済み)
+    expect(first.data).toBe(2)
+    const rows = await service.from('human_resolutions').select('target_id, field, kind, lead_time_ms').eq('match_id', matchId).eq('target_id', shot2)
+    expect(rows.data).toHaveLength(2)
+    expect(rows.data?.every(x => x.kind === 'confirmed' && x.lead_time_ms === 0)).toBe(true)
+    const s2 = await service.from('shots').select('shot_type, hit_player_id').eq('id', shot2).single()
+    expect(s2.data?.shot_type).toBe('smash')
+
+    const again = await userA.rpc('confirm_rally_drafts', { p_rally_id: rallyId, p_lead_time_ms: 100 })
+    expect(again.data).toBe(0)
+  })
+
+  it('TC-ADL2-03: 一括却下は未確定の項目に rejected を入れ、現在の値を null にする (AC-004)', async () => {
+    // 新しい版の予測を shot2 の hit に足し (未確定になる)、却下する
+    await insertPrediction(matchId, 'shot', shot2, 'hit', { x: 0.3, y: 0.7 }, 0.5, 'batch-2')
+    await service.from('shots').update({ hit_x: 0.3, hit_y: 0.7 }).eq('id', shot2)
+    const n = await userA.rpc('reject_rally_drafts', { p_rally_id: rallyId })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(1)
+    const s2 = await service.from('shots').select('hit_x, hit_y, shot_type').eq('id', shot2).single()
+    expect(s2.data?.hit_x).toBeNull()
+    expect(s2.data?.shot_type).toBe('smash') // 確定済みの項目は触らない
+  })
+
+  it('TC-ADL2-04: 作業時間の関数が合計・項目別・kind 別・確定件数・未確認件数を返す (AC-020)', async () => {
+    const { data, error } = await userA.rpc('ai_draft_work_time', { p_match_id: matchId })
+    expect(error).toBeNull()
+    const w = (data as Array<Record<string, unknown>>)[0]!
+    // TC-01: 2500 + 1200 + 800、TC-02: 0 + 0、TC-03: ラリー属性なし → shot に 0
+    expect(w.total_lead_time_ms).toBe(4500)
+    expect(w.resolved_count).toBe(6)
+    expect(w.unresolved_count).toBe(1) // 未判断の候補 (cand1) が 1 つ残っている
+    expect((w.by_kind as Record<string, { count: number }>).confirmed.count).toBe(3)
+    expect((w.by_kind as Record<string, { count: number }>).corrected.count).toBe(1)
+    expect((w.by_kind as Record<string, { count: number }>).rejected.count).toBe(2)
+    expect((w.by_field as Record<string, { lead_time_ms: number }>).shot_type.lead_time_ms).toBe(2500)
+    expect(w.draft_imported_at).not.toBeNull()
+    expect(w.elapsed_ms).toBeNull() // 確認完了前は終点なし
+  })
+
+  it('TC-ADL2-05: 学習用の書き出しは eval_holdout = false の確定だけで、候補の却下は not_serve の負例になる (AC-022 / AC-024)', async () => {
+    const { data, error } = await service.rpc('export_training_resolutions', { p_match_ids: [matchId, evalMatchId], p_exclude_no_video_consent: true })
+    expect(error).toBeNull()
+    const rows = data as Array<Record<string, unknown>>
+    expect(rows.every(r => r.match_id === matchId)).toBe(true) // 評価専用の試合は含まれない
+    expect(rows).toHaveLength(6)
+    const cand = rows.find(r => r.target_type === 'rally_candidate')!
+    expect(cand.label).toBe('not_serve')
+    expect(cand.predicted_value).toBe(170100)
+    const corrected = rows.find(r => r.kind === 'corrected')!
+    expect(corrected).toMatchObject({ resolved_value: 'drop', predicted_value: 'clear_high', ai_model_version: MODEL, shot_id: shot1, rally_id: rallyId, set_number: 1 })
+  })
+
+  it('TC-ADL2-06: 評価用の書き出しは eval_holdout = true の試合の、確定のある項目の現在の値だけ (AC-023)', async () => {
+    const { data, error } = await service.rpc('export_eval_current_values', { p_match_ids: [matchId, evalMatchId] })
+    expect(error).toBeNull()
+    const rows = data as Array<Record<string, unknown>>
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ match_id: evalMatchId, target_type: 'rally', field: 'start_ms', current_value: 9100, set_number: 1 })
+  })
+
+  it('TC-ADL2-07: 他 Group のメンバーではない利用者は RPC で確定を書けない (RLS)', async () => {
+    const users = inject('users')
+    const userB = createClient(url!, anonKey!, { auth: { autoRefreshToken: false, persistSession: false } })
+    await userB.auth.signInWithPassword({ email: users.userB.email, password: users.userB.password })
+    const { error } = await userB.rpc('resolve_ai_drafts', {
+      p_match_id: matchId,
+      p_items: [{ prediction_id: pred.shot1Type, target_type: 'shot', target_id: shot1, field: 'shot_type', kind: 'confirmed', value: 'drop', lead_time_ms: 1 }]
+    })
+    expect(error).not.toBeNull()
+    await userB.auth.signOut()
+  })
+
+  it('TC-ADL2-08: ラリーの一括確認は shot_candidate から shot 行を作り、候補の予測を写して確定を書く。事前の訂正はその値、候補単位の却下は行を作らない (AC-007 / REQ-005 / 026)', async () => {
+    const rally2 = await createNthRally(2)
+    const candA = '0ccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const candB = '0ddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const candC = '0eeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    const a = (n: number) => ({ rally_id: rally2, shot_number: n })
+    const pA1 = await insertPrediction(matchId, 'shot_candidate', candA, 'timestamp_ms', 1000, 0.9, 'batch-3', a(1))
+    await insertPrediction(matchId, 'shot_candidate', candA, 'shot_type', 'smash', 0.6, 'batch-3', a(1))
+    await insertPrediction(matchId, 'shot_candidate', candB, 'timestamp_ms', 2200, 0.8, 'batch-3', a(2))
+    const pB2 = await insertPrediction(matchId, 'shot_candidate', candB, 'shot_type', { top: 'clear_high', candidates: [{ value: 'clear_high', score: 0.5 }] }, 0.5, 'batch-3', a(2))
+    await insertPrediction(matchId, 'shot_candidate', candB, 'hit_player_id', p2, 0.7, 'batch-3', a(2))
+    const pC1 = await insertPrediction(matchId, 'shot_candidate', candC, 'timestamp_ms', 3000, 0.3, 'batch-3', a(3))
+
+    // 確認前に: 候補 B の球種を drop に訂正、候補 C は「打はない」と候補単位で却下 (現在の値は無いので RPC は記録だけ)
+    const pre = await userA.rpc('resolve_ai_drafts', {
+      p_match_id: matchId,
+      p_items: [
+        { prediction_id: pB2, target_type: 'shot_candidate', target_id: candB, field: 'shot_type', kind: 'corrected', value: 'drop', lead_time_ms: 1500 },
+        { prediction_id: pC1, target_type: 'shot_candidate', target_id: candC, field: 'timestamp_ms', kind: 'rejected', value: null, lead_time_ms: 400 }
+      ]
+    })
+    expect(pre.error).toBeNull()
+    const before = await service.from('shots').select('id', { count: 'exact', head: true }).eq('rally_id', rally2)
+    expect(before.count).toBe(0) // 取り込みも事前の確定も行を作らない
+
+    const n = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally2, p_lead_time_ms: 5000 })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(5) // A: 2 項目、B: 3 項目 (訂正済みの球種は corrected として書く)。C は却下済みで行なし
+
+    const shots = await service.from('shots').select('id, shot_number, input_source, annotation_source, ai_model_version, annotated_timestamp_ms, annotated_timestamp_precision, shot_type, hit_player_id').eq('rally_id', rally2).order('shot_number')
+    expect(shots.data).toHaveLength(2)
+    expect(shots.data![0]).toMatchObject({ shot_number: 1, input_source: 'ai', annotation_source: 'ai', ai_model_version: MODEL, annotated_timestamp_ms: 1000, annotated_timestamp_precision: 'frame', shot_type: 'smash', hit_player_id: null })
+    expect(shots.data![1]).toMatchObject({ shot_number: 2, annotated_timestamp_ms: 2200, shot_type: 'drop', hit_player_id: p2 })
+    const newShot2 = shots.data![1]!.id as string
+
+    // 写し: target = shot、source_prediction_id = 元候補。確定は写し先を参照する
+    const copies = await service.from('ai_predictions').select('id, field, source_prediction_id, batch_id').eq('target_type', 'shot').eq('target_id', newShot2).order('field')
+    expect(copies.data?.map(c => c.field)).toEqual(['hit_player_id', 'shot_type', 'timestamp_ms'])
+    expect(copies.data?.find(c => c.field === 'shot_type')?.source_prediction_id).toBe(pB2)
+    expect(copies.data?.every(c => c.batch_id === 'batch-3')).toBe(true)
+    const copyA1 = await service.from('ai_predictions').select('id').eq('target_type', 'shot').eq('target_id', shots.data![0]!.id).eq('field', 'timestamp_ms').single()
+    expect(copyA1.data?.id).not.toBe(pA1)
+    const res = await service.from('human_resolutions').select('field, kind, lead_time_ms, prediction_id').eq('target_type', 'shot').eq('target_id', newShot2).order('field')
+    expect(res.data?.map(r => [r.field, r.kind, r.lead_time_ms])).toEqual([['hit_player_id', 'confirmed', 0], ['shot_type', 'corrected', 0], ['timestamp_ms', 'confirmed', 0]])
+    expect(res.data?.find(r => r.field === 'shot_type')?.prediction_id).toBe(copies.data?.find(c => c.field === 'shot_type')?.id)
+
+    // 候補の状態: 写し先に確定が付いた後も候補の行は残り、2 回目の一括確認は何も書かない (EDGE-005)
+    const again = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally2, p_lead_time_ms: 100 })
+    expect(again.data).toBe(0)
+    const after = await service.from('shots').select('id', { count: 'exact', head: true }).eq('rally_id', rally2)
+    expect(after.count).toBe(2)
+  })
+
+  it('TC-ADL2-09: 一括却下は shot_candidate を候補単位で rejected にして行を作らない。rallies の NOT NULL 列への却下は拒まれる (REQ-003 / 005)。label は no_shot / wrong_value (REQ-027)', async () => {
+    const rally3 = await createNthRally(3)
+    const candD = '0fffffff-ffff-4fff-8fff-ffffffffffff'
+    await insertPrediction(matchId, 'shot_candidate', candD, 'timestamp_ms', 5000, 0.4, 'batch-4', { rally_id: rally3, shot_number: 1 })
+    await insertPrediction(matchId, 'shot_candidate', candD, 'shot_type', 'smash', 0.3, 'batch-4', { rally_id: rally3, shot_number: 1 })
+    const pServing = await insertPrediction(matchId, 'rally', rally3, 'serving_team', 'B', 0.9, 'batch-4')
+
+    const n = await userA.rpc('reject_rally_drafts', { p_rally_id: rally3, p_lead_time_ms: 700 })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(2) // 候補 D の 2 項目だけ。rally の serving_team (NOT NULL 列) は却下の対象外
+    const { count } = await service.from('shots').select('id', { count: 'exact', head: true }).eq('rally_id', rally3)
+    expect(count).toBe(0)
+    const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })
+    const st = states.data as Array<{ target_id: string, field: string, state: string }>
+    expect(st.find(x => x.target_id === candD && x.field === 'shot_type')?.state).toBe('rejected')
+    expect(st.find(x => x.target_id === rally3 && x.field === 'serving_team')?.state).toBe('draft')
+
+    // 値の項目 (NOT NULL 列) に却下を書こうとすると拒まれる
+    const bad = await userA.rpc('resolve_ai_drafts', {
+      p_match_id: matchId,
+      p_items: [{ prediction_id: pServing, target_type: 'rally', target_id: rally3, field: 'serving_team', kind: 'rejected', value: null, lead_time_ms: 1 }]
+    })
+    expect(bad.error?.message).toContain('rejected is not allowed')
+
+    // 書き出しの label: 候補の却下 = no_shot (rally_id は anchor から)、値の項目の却下 (TC-03 の shot2.hit) = wrong_value
+    const { data } = await service.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    const rows = data as Array<Record<string, unknown>>
+    const noShot = rows.filter(r => r.target_type === 'shot_candidate' && r.target_id === candD)
+    expect(noShot).toHaveLength(2)
+    expect(noShot.every(r => r.label === 'no_shot' && r.rally_id === rally3 && r.set_number === 1)).toBe(true)
+    expect(rows.find(r => r.target_type === 'shot' && r.field === 'hit' && r.kind === 'rejected')?.label).toBe('wrong_value')
+    expect(rows.find(r => r.target_type === 'shot' && r.kind === 'corrected')?.label).toBeNull()
+  })
+})

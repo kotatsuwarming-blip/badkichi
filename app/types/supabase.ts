@@ -257,6 +257,38 @@ export type Database = {
           },
         ]
       }
+      match_review_events: {
+        Row: {
+          created_at: string
+          id: string
+          kind: string
+          match_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          kind: string
+          match_id: string
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: string
+          match_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "match_review_events_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       matches: {
         Row: {
           completed_at: string | null
@@ -264,6 +296,7 @@ export type Database = {
           deleted_at: string | null
           draft_imported_at: string | null
           draft_model_version: string | null
+          draft_reviewed_at: string | null
           draft_status: string
           eval_holdout: boolean
           group_id: string
@@ -285,6 +318,7 @@ export type Database = {
           deleted_at?: string | null
           draft_imported_at?: string | null
           draft_model_version?: string | null
+          draft_reviewed_at?: string | null
           draft_status?: string
           eval_holdout?: boolean
           group_id: string
@@ -306,6 +340,7 @@ export type Database = {
           deleted_at?: string | null
           draft_imported_at?: string | null
           draft_model_version?: string | null
+          draft_reviewed_at?: string | null
           draft_status?: string
           eval_holdout?: boolean
           group_id?: string
@@ -775,13 +810,108 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      ai_draft_apply_current_value: {
+        Args: {
+          p_field: string
+          p_target_id: string
+          p_target_type: string
+          p_value: Json
+        }
+        Returns: undefined
+      }
+      ai_draft_copy_prediction: {
+        Args: {
+          p_field?: string
+          p_source_prediction_id: string
+          p_target_id: string
+          p_target_type: string
+          p_value?: Json
+        }
+        Returns: string
+      }
+      ai_draft_field_states: {
+        Args: { p_match_id: string }
+        Returns: {
+          ai_model_version: string
+          field: string
+          lead_time_ms: number
+          predicted_value: Json
+          prediction_id: string
+          resolution_id: string
+          resolution_kind: string
+          resolved_value: Json
+          score: number
+          state: string
+          target_id: string
+          target_type: string
+        }[]
+      }
+      ai_draft_work_time: {
+        Args: { p_match_id: string }
+        Returns: {
+          by_field: Json
+          by_kind: Json
+          draft_imported_at: string
+          draft_reviewed_at: string
+          elapsed_ms: number
+          resolved_count: number
+          total_lead_time_ms: number
+          unresolved_count: number
+        }[]
+      }
+      confirm_rally_drafts: {
+        Args: { p_lead_time_ms?: number; p_rally_id: string }
+        Returns: number
+      }
       create_group_with_owner: { Args: { group_name: string }; Returns: string }
+      export_eval_current_values: {
+        Args: { p_match_ids?: string[] }
+        Returns: {
+          current_value: Json
+          field: string
+          match_id: string
+          rally_id: string
+          set_number: number
+          shot_id: string
+          target_type: string
+        }[]
+      }
+      export_training_resolutions: {
+        Args: { p_exclude_no_video_consent?: boolean; p_match_ids?: string[] }
+        Returns: {
+          ai_model_version: string
+          batch_id: string
+          field: string
+          kind: string
+          label: string
+          lead_time_ms: number
+          match_id: string
+          predicted_value: Json
+          rally_id: string
+          resolved_at: string
+          resolved_value: Json
+          score: number
+          set_number: number
+          shot_id: string
+          target_id: string
+          target_type: string
+          user_id: string
+        }[]
+      }
       generate_invitation_code: {
         Args: { target_group_id: string }
         Returns: string
       }
       is_member_of: { Args: { target_group_id: string }; Returns: boolean }
       join_group_with_code: { Args: { invite_code: string }; Returns: string }
+      reject_rally_drafts: {
+        Args: { p_lead_time_ms?: number; p_rally_id: string }
+        Returns: number
+      }
+      resolve_ai_drafts: {
+        Args: { p_items: Json; p_match_id: string }
+        Returns: string[]
+      }
       stats_annotation_coverage: {
         Args: {
           p_group_id?: string
