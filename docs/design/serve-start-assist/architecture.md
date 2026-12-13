@@ -61,3 +61,38 @@ RLS: SELECT はメンバー (REQ-404)。INSERT は service role (ジョブ完了
 | tier / end_hint を `ai_predictions` の field にする | 人が確定しない項目が永久に draft として残り、統計の「未確認」と作業時間の母数を汚す |
 | 候補ファイルをそのまま Storage に置いて画面が読む | 版の検査・正規化・冪等が画面ごとに要る。DB に正規化して置けば RLS も 1 本 |
 | 候補 ID を時刻から作る (再実行で同じ候補を同一視) | 再実行は時刻が少しずれる。REQ-112 は再実行で判断を捨てて置き換える方針なので同一視は不要 |
+
+---
+
+## 提示と確定 (SSA-2、#117、2026-12-13) 🔵
+
+```
+useRallyReview (composable)              persist.ts (利用者の権限、RLS)
+  loadReviewSource ──▶ queue.ts ──▶ current ──┐  confirm / let ──▶ 1. 直前 rally の point_winner (REQ-006)
+  sets / set_player_positions / rallies       │                   2. rally 行 + shot 1 打目 (REQ-007 / 106)
+  createInitialState + applyRally (replay)    │                   3. position_overrides (REQ-108)
+  stateForNextRally (decision.ts)             │                   4. ai_draft_copy_prediction × 3 (写し)
+  leadTimeMs (ai-draft-loop)                  │                   5. resolve_ai_drafts (候補 2 + 写し 3、REQ-011)
+                                              └  reject ─────────▶ resolve_ai_drafts (候補 2 項目 rejected、REQ-105)
+                                                 undo ───────────▶ shot → override → rally を物理削除、直前の得点者を外す (REQ-010)
+review.vue: YouTube の静止画 (seek + pause) と ±1.5 秒ループ、キー操作 (NFR-201)。rule-engine と record.vue は無変更 (REQ-401 / 403)
+```
+
+| ファイル | 役割 | テスト |
+|---|---|---|
+| `app/utils/serve-assist/slot.ts` | スロット (画面の左右) ⇄ チームと左右。手前の右 = 画面右、奥の右 = 画面左。予測と検出の比較 (none / team / side) | 単体 |
+| `app/utils/serve-assist/queue.ts` | `ai_draft_field_states` の rally_candidate ⋈ 台帳の付帯情報 ⋈ 写し (source_prediction_id) → 候補の列。open / confirmed / rejected。次の候補 = 通常・open・直前の確定より後 | 単体 |
+| `app/utils/serve-assist/decision.ts` | 直前ラリーの得点者 (= 確定したサーブ側)、次のラリーの状態、1 打目の input_source、human_resolutions の行 (confirmed / corrected / rejected) | 単体 |
+| `app/utils/serve-assist/persist.ts` | 上の順序で DB に書く。取り消し。候補の列の材料を読む | 統合 (dev DB、利用者 A の権限) |
+| `app/composables/useRallyReview.ts` | セッション: 読み込み、replay、提示、判断、取り消し、修正量 (REQ-113)。`lead_time_ms` は候補を出してからの操作の列から | (画面で確認) |
+| `app/components/review/CandidateCard.vue`、`app/pages/.../review.vue` | 表示と操作。`RecordingScoreHeader` / `CourtDiagram` / `RallyHistory` / `SetSetupForm` / `VideoPane` を流用 | — |
+
+**決めたこと**
+
+- **候補の時刻は 2 つの基準を持つ。** 候補と候補への判断 (human_resolutions の rally_candidate 行) はファイル基準。`rallies.video_start_timestamp_ms` / `shots.video_timestamp_ms` と rally への写しは再生 (YouTube) 基準 = `toPlaybackMs(候補, offset_ms)`。既存の注釈・統計は再生基準しか知らないので、ここで変換を閉じる。
+- **サーブ側の既定は検出のチーム。** rule-engine は得点者を知らないと次のサーブを出せないので、「検出のチームが直前ラリーを取った」として applyRally した結果を予測として並べる (REQ-003 / 005)。人がチームを切り替えれば予測が変わる (= 直前ラリーの得点者が変わる)。左右だけ食い違えば「予測が正しい」(既定) か「検出が正しい (入替)」(applyOverride + position_overrides、REQ-108)。「抜け」の分岐は SSA-3。
+- **セットの最初とレットの直後はサーブ側を変えられない** (REQ-109 / 106)。直前ラリーの得点者が無いので、状態のサーブ側をそのまま使う。
+- **取り消しは行の物理削除だけ。** human_resolutions は追記のみなので判断の行は残る (ai-draft-loop REQ-002 / 303)。候補の列は「確定済みでも写し先の rally が消えていれば open」と見て再提示する。写し (ai_predictions の rally 行) も残り、消えた rally を指す → 学習用の書き出しでは `rally_id` の無い行として出る (ADL の書き出しは LEFT JOIN)。扱いは inbox に出した (SSA-4 か ai-draft-loop の追補)。
+- **替えのセットがあれば続きから。** 現在のセット = winner の無い最新のセット。ライブ記録で作ったラリーも replay する (排他 REQ-205 は SSA-4)。セットが無ければ既存の `RecordingSetSetupForm` で作る (REQ-114 の「静止画の上で」は SSA-4 / VU-3 と合わせて)。
+- **キー**: Enter 確定 / X サーブではない / C レット / A・B (Tab) サーブ側 / , . コマ送り 33 ms (Shift 500 ms) / R ループ再生 / S 入替 / 0 候補の時刻へ / Backspace 取り消し。`VideoPlayer` の J/K/L とは重ならない。
+- **やらなかったこと (次の周)**: 抜けの疑いと低しきい値候補 (SSA-3 #118)、セット終了・最終得点・再取り込み・ライブ記録との排他 (SSA-4 #119)、検出の枠の重ね表示 (NFR-203、候補ファイルの `box` は台帳にある)、`first_serve_ms` に最も近い候補から始める (REQ-114、video-upload の列が無い)。

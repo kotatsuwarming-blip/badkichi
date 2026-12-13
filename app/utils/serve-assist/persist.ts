@@ -1,0 +1,172 @@
+/**
+ * 候補への判断を DB に書く (serve-start-assist REQ-006 / 007 / 010 / 011 / 105 / 106 / 108)
+ *
+ * 利用者の権限 (RLS) で動く。画面の composable (useRallyReview) が呼ぶが、Vue に依存しないので統合テストが直接呼べる。
+ * 順序 (REQ-011、ai-draft-loop REQ-026):
+ *   1. 直前ラリーの得点者を確定 (rallies.point_winner)
+ *   2. rally 行 + 1 打目 (shots.shot_number = 1) を作る。レットは is_let = true・point_winner = NULL
+ *   3. (入替) position_overrides
+ *   4. 候補の予測を新しい rally に写す (ai_draft_copy_prediction、SECURITY DEFINER)。server_slot は serving_team / server_position の 2 項目に分ける
+ *   5. human_resolutions に候補 2 項目 + 写し 3 項目の判断を追記 (resolve_ai_drafts)
+ * 取り消し (REQ-010) は shot → rally を物理削除し、直前ラリーの得点者を外す。human_resolutions は追記のみなので残る
+ * (候補の列は「写し先の rally が消えた候補は open」と見るので再提示される、queue.ts)
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Database } from '../../types/supabase'
+import type { Team, GameState } from '../rule-engine/types.ts'
+import type { ReviewCandidate } from './queue.ts'
+import { buildRejectItems, buildResolutionItems, copyValuesFor, shotInputSource, type ServeDecision } from './decision.ts'
+
+type Client = SupabaseClient<Database>
+
+export interface PersistServeInput {
+  matchId: string
+  setId: string
+  rallyNumber: number
+  candidate: ReviewCandidate
+  decision: ServeDecision
+  /** rally k+1 が始まる時点の状態 (stateForNextRally の結果)。denormalize 列はここから */
+  state: GameState
+  cameraNearTeam: Team
+  /** 候補の時刻 → 再生時刻の修正量 (REQ-113)。写しの start_ms に使う */
+  offsetMs: number | null
+  /** 直前ラリー。得点者を書く対象 (無い / レット / 確定済みなら null) */
+  prevRallyId: string | null
+  prevPointWinner: Team | null
+  /** 入替 (REQ-108) の override_type。override しないなら null */
+  overrideType: 'swapped' | 'restored' | null
+  leadTimeMs: number
+}
+
+export interface PersistServeResult {
+  rallyId: string
+  shotId: string
+  overrideId: string | null
+  resolutionIds: string[]
+}
+
+export type PersistResult<T> = { ok: true, data: T } | { ok: false, step: string, error: unknown }
+
+const fail = (step: string, error: unknown): PersistResult<never> => ({ ok: false, step, error })
+
+export async function persistServeDecision(client: Client, input: PersistServeInput): Promise<PersistResult<PersistServeResult>> {
+  const { candidate: c, decision: d, state } = input
+  const isLet = d.kind === 'let'
+
+  // 1. 直前ラリーの得点者 (REQ-006)
+  if (input.prevRallyId && input.prevPointWinner && !isLet) {
+    const { error } = await client.from('rallies')
+      .update({ point_winner: input.prevPointWinner, is_point_confirmed: true })
+      .eq('id', input.prevRallyId)
+    if (error) return fail('prev_rally', error)
+  }
+
+  // 2. rally + 1 打目 (REQ-007 / 106)
+  const rallyIns = await client.from('rallies').insert({
+    set_id: input.setId,
+    rally_number: input.rallyNumber,
+    serving_team: state.servingTeam,
+    server_position: state.serverPosition,
+    server_player_id: state.server,
+    receiver_player_id: state.receiver,
+    camera_near_team: input.cameraNearTeam,
+    video_start_timestamp_ms: d.playbackMs,
+    is_let: isLet,
+    point_winner: null,
+    is_point_confirmed: isLet
+  }).select('id').single()
+  if (rallyIns.error || !rallyIns.data) return fail('rally', rallyIns.error)
+  const rallyId = rallyIns.data.id
+
+  const shotIns = await client.from('shots').insert({
+    rally_id: rallyId,
+    shot_number: 1,
+    video_timestamp_ms: d.playbackMs,
+    hit_player_id: state.server,
+    input_source: shotInputSource(d.timeMs, c.startMs)
+  }).select('id').single()
+  if (shotIns.error || !shotIns.data) return fail('shot', shotIns.error)
+  const shotId = shotIns.data.id
+
+  // 3. 入替 (REQ-108)
+  let overrideId: string | null = null
+  if (input.overrideType) {
+    const ov = await client.from('position_overrides').insert({ rally_id: rallyId, team: state.servingTeam, override_type: input.overrideType }).select('id').single()
+    if (ov.error || !ov.data) return fail('override', ov.error)
+    overrideId = ov.data.id
+  }
+
+  // 4. 写し (ai-draft-loop REQ-026)
+  const values = copyValuesFor(c, input.cameraNearTeam, input.offsetMs)
+  const copyStart = await client.rpc('ai_draft_copy_prediction', { p_source_prediction_id: c.startPredictionId, p_target_type: 'rally', p_target_id: rallyId, p_field: 'start_ms', p_value: values.startMs })
+  if (copyStart.error || !copyStart.data) return fail('copy_start', copyStart.error)
+  const copyTeam = await client.rpc('ai_draft_copy_prediction', { p_source_prediction_id: c.slotPredictionId, p_target_type: 'rally', p_target_id: rallyId, p_field: 'serving_team', p_value: values.servingTeam })
+  if (copyTeam.error || !copyTeam.data) return fail('copy_team', copyTeam.error)
+  const copySide = await client.rpc('ai_draft_copy_prediction', { p_source_prediction_id: c.slotPredictionId, p_target_type: 'rally', p_target_id: rallyId, p_field: 'server_position', p_value: values.serverPosition })
+  if (copySide.error || !copySide.data) return fail('copy_side', copySide.error)
+
+  // 5. 判断 (REQ-011)
+  const items = buildResolutionItems({
+    candidate: c,
+    decision: d,
+    actual: { team: state.servingTeam, side: state.serverPosition },
+    cameraNearTeam: input.cameraNearTeam,
+    rallyId,
+    copies: { startMs: copyStart.data, servingTeam: copyTeam.data, serverPosition: copySide.data },
+    leadTimeMs: input.leadTimeMs
+  })
+  const res = await client.rpc('resolve_ai_drafts', { p_match_id: input.matchId, p_items: items as unknown as Database['public']['Functions']['resolve_ai_drafts']['Args']['p_items'] })
+  if (res.error) return fail('resolve', res.error)
+
+  return { ok: true, data: { rallyId, shotId, overrideId, resolutionIds: res.data ?? [] } }
+}
+
+/** 「サーブではない」(REQ-105): ラリーは作らず、候補単位で rejected */
+export async function persistReject(client: Client, input: { matchId: string, candidate: ReviewCandidate, leadTimeMs: number }): Promise<PersistResult<string[]>> {
+  const items = buildRejectItems(input.candidate, input.leadTimeMs)
+  const res = await client.rpc('resolve_ai_drafts', { p_match_id: input.matchId, p_items: items as unknown as Database['public']['Functions']['resolve_ai_drafts']['Args']['p_items'] })
+  if (res.error) return fail('resolve', res.error)
+  return { ok: true, data: res.data ?? [] }
+}
+
+export interface UndoServeInput {
+  rallyId: string
+  shotId: string
+  overrideId: string | null
+  /** 得点者を外す直前ラリー (確定時に書いたなら)。無ければ null */
+  prevRallyId: string | null
+}
+
+/** 取り消し (REQ-010): shot → override → rally を物理削除、直前ラリーの得点者を未確定に戻す */
+export async function undoServe(client: Client, input: UndoServeInput): Promise<PersistResult<true>> {
+  const s = await client.from('shots').delete().eq('id', input.shotId)
+  if (s.error) return fail('shot', s.error)
+  if (input.overrideId) {
+    const o = await client.from('position_overrides').delete().eq('id', input.overrideId)
+    if (o.error) return fail('override', o.error)
+  }
+  const r = await client.from('rallies').delete().eq('id', input.rallyId)
+  if (r.error) return fail('rally', r.error)
+  if (input.prevRallyId) {
+    const p = await client.from('rallies').update({ point_winner: null, is_point_confirmed: false }).eq('id', input.prevRallyId)
+    if (p.error) return fail('prev_rally', p.error)
+  }
+  return { ok: true, data: true }
+}
+
+/** 候補の列を組む材料を読む (queue.ts の入力)。RLS でメンバーの試合だけ */
+export async function loadReviewSource(client: Client, matchId: string) {
+  const [states, imports, copies] = await Promise.all([
+    client.rpc('ai_draft_field_states', { p_match_id: matchId }),
+    client.from('rally_candidate_imports').select('id, batch_id, candidates, offset_ms, camera_near_team, source_duration_ms, counts, created_at').eq('match_id', matchId).order('created_at', { ascending: false }).limit(1),
+    client.from('ai_predictions').select('source_prediction_id, target_id').eq('match_id', matchId).eq('target_type', 'rally').not('source_prediction_id', 'is', null)
+  ])
+  if (states.error) throw states.error
+  if (imports.error) throw imports.error
+  if (copies.error) throw copies.error
+  return {
+    states: states.data ?? [],
+    latestImport: imports.data?.[0] ?? null,
+    copies: (copies.data ?? []).map(c => ({ sourcePredictionId: c.source_prediction_id as string, rallyId: c.target_id }))
+  }
+}

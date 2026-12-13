@@ -252,7 +252,8 @@
       "doubles": "Doubles"
     },
     "playerALabel": "Player A",
-    "playerBLabel": "Player B"
+    "playerBLabel": "Player B",
+    "review": "Review"
   },
   "record": {
     "back": "Back",
@@ -684,6 +685,66 @@
       "lowSample": "Low sample",
       "whiskerHint": "Thin line under each bar = 95% uncertainty range while samples are few. Long line = not conclusive yet.",
       "empty": "No shots match this range. Clear the zone selection or add annotations."
+    }
+  },
+  "review": {
+    "title": "Rally review",
+    "back": "Back",
+    "loading": "Loading…",
+    "noImport": "No analysis result (serve candidates) for this match yet.",
+    "noImportHint": "Upload the video; candidates appear here when the analysis finishes. For matches without video, use the recording screen.",
+    "setupHint": "Enter the set settings and starting positions before reviewing the first candidate.",
+    "zeroCandidates": "There are no candidates.",
+    "done": "All candidates in this set have been reviewed.",
+    "errorLoad": "Failed to load.",
+    "errorSave": "Failed to save.",
+    "counts": "{normal} normal / {low} low-threshold",
+    "lowNote": "Low-threshold candidates are shown only inside suspected gaps (next iteration).",
+    "remaining": "{n} left",
+    "candidate": {
+      "heading": "Candidate",
+      "time": "Candidate time",
+      "decisionTime": "Time to confirm",
+      "moved": "moved by {ms} ms",
+      "score": "Confidence",
+      "detected": "Detected",
+      "expected": "Predicted",
+      "serverReceiver": "{server} → {receiver}",
+      "stillHint": "Paused on a still. R loops ±1.5 s, , . step one frame (33 ms), Shift for 0.5 s."
+    },
+    "side": {
+      "left": "left",
+      "right": "right"
+    },
+    "mismatch": {
+      "side": "Side differs from the prediction. Choose “prediction is right” or, if the video shows the detected placement, “detection is right (swap)”.",
+      "team": "Serving team differs from the detection. The chosen team becomes the winner of the previous rally.",
+      "predictionRight": "Prediction is right",
+      "detectionRight": "Detection is right (swap)"
+    },
+    "servingTeam": {
+      "label": "Serving team (= winner of the previous rally)",
+      "locked": "At the start of a set or after a let the serving team is fixed."
+    },
+    "buttons": {
+      "confirm": "Confirm as serve",
+      "let": "Let",
+      "reject": "Not a serve",
+      "undo": "Undo",
+      "replay": "Loop around",
+      "still": "Back to still",
+      "prevFrame": "Previous frame",
+      "nextFrame": "Next frame",
+      "resetTime": "Reset to candidate time"
+    },
+    "keys": {
+      "legend": "Keys: Enter confirm / X not a serve / C let / A·B serving team / , . frame step / R loop / Backspace undo"
+    },
+    "offset": {
+      "needed": "The video is {sec} s longer/shorter than the analyzed file. Align this candidate to the serve frame and press “Align here”; the same offset applies to all later candidates.",
+      "align": "Align here",
+      "current": "Offset: {ms} ms",
+      "redo": "Redo"
     }
   }
 }

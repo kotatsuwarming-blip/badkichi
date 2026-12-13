@@ -1,0 +1,403 @@
+<script setup lang="ts">
+/**
+ * review.vue — ラリー確認 (serve-start-assist SSA-2 #117)。旧ライブ記録 (record.vue) は変えず、別ページ (REQ-403 / 205)。
+ * 方針:
+ *   - useMatchForRecording で match を読み YouTube プレーヤーを立てる (再生は YouTube だけ、REQ-113)
+ *   - useRallyReview がセッション (候補の列・rule-engine の状態・保存) を持つ。本ページは再生とキーだけ
+ *   - 候補を出したら静止画 (seek + pause)。R で前後 1.5 秒を繰り返し再生 (REQ-002)。, . でコマ送り (NFR-004)
+ *   - キー操作だけで 1 セット記録できる (NFR-201)。VideoPlayer の J/K/L は切る (skipKeys=false)
+ */
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import type { PlayerId } from '~/utils/rule-engine/types'
+import type { VideoSource, UseVideoPlayerReturn } from '~/types/video-playback'
+import type { BuildSetResult } from '~/utils/match-recording/build-set-input'
+import { isTextEntryTarget } from '~/utils/keyboard-target'
+import { useMatchForRecording } from '~/composables/useMatchForRecording'
+import { useVideoPlayer } from '~/composables/useVideoPlayer'
+import { useRallyReview } from '~/composables/useRallyReview'
+import { useToastErrors } from '~/composables/useToastErrors'
+
+const LOOP_HALF_MS = 1500
+const FRAME_MS = 33
+const COARSE_MS = 500
+
+const route = useRoute()
+const matchId = route.params.matchId as string
+const groupId = route.params.id as string
+const { t } = useI18n()
+const { showError } = useToastErrors()
+
+const { data: match } = useMatchForRecording(matchId)
+const isSingles = computed(() => match.value?.matchType === 'singles')
+const names = computed<Record<PlayerId, string>>(() => {
+  const map: Record<PlayerId, string> = {}
+  for (const r of match.value?.roster ?? []) map[r.playerId] = r.name
+  return map
+})
+
+// 動画 (YouTube のみ。ローカルは録画画面の責務)
+const player = shallowRef<UseVideoPlayerReturn | null>(null)
+function initPlayer(src: VideoSource) {
+  player.value = useVideoPlayer(src)
+}
+function initYouTubeIfReady(m: typeof match.value) {
+  if (m && m.videoSourceType === 'youtube' && !player.value) initPlayer({ type: 'youtube', url: m.videoSourceUrl })
+}
+watch(match, initYouTubeIfReady)
+const videoReady = computed(() => {
+  const s = player.value?.state.value.status
+  return s === 'paused' || s === 'playing' || s === 'ended'
+})
+
+const session = useRallyReview(matchId)
+const {
+  status, pending, gameState, history, cameraNearTeam, current, remaining, importCounts,
+  detected, expected, mismatch, nextState, canChooseTeam, servingTeam, playbackMs, override, currentPlaybackMs,
+  offsetMs, lengthAlign, needsOffset, canUndo, currentSet
+} = session
+
+const serverName = computed(() => {
+  const s = nextState.value?.server
+  return s ? (names.value[s] ?? s) : '-'
+})
+const receiverName = computed(() => {
+  const r = nextState.value?.receiver
+  return r ? (names.value[r] ?? r) : '-'
+})
+// 動画がロード未完了なら確定操作は無効 (REQ-202)
+const disabled = computed(() => !videoReady.value || status.value !== 'ready')
+const nextSetNumber = computed(() => (session.sets.value.reduce((m, s) => Math.max(m, s.setNumber), 0)) + 1)
+
+// ---- 再生: 静止画と前後ループ (REQ-002) ----
+const looping = ref(false)
+let loopTimer: ReturnType<typeof setInterval> | null = null
+
+function showStill(ms: number | null) {
+  const p = player.value
+  if (!p || ms == null) return
+  looping.value = false
+  p.controls.pause()
+  p.controls.seekToMs(ms)
+}
+function replayLoop() {
+  const p = player.value
+  const ms = playbackMs.value
+  if (!p || ms == null) return
+  looping.value = true
+  p.controls.seekToMs(Math.max(0, ms - LOOP_HALF_MS))
+  p.controls.setPlaybackRate(0.5)
+  p.controls.play()
+}
+function tickLoop() {
+  const p = player.value
+  const ms = playbackMs.value
+  if (!looping.value || !p || ms == null) return
+  const cur = p.controls.getCurrentTimeMs()
+  if (cur !== null && cur > ms + LOOP_HALF_MS) p.controls.seekToMs(Math.max(0, ms - LOOP_HALF_MS))
+}
+// 候補が変わったら静止画へ (NFR-001: シークだけなので 300 ms 以内)
+watch(current, () => showStill(currentPlaybackMs.value))
+watch(() => player.value?.state.value.durationMs ?? null, (d) => {
+  session.setYoutubeDuration(d)
+}, { immediate: true })
+// プレーヤーが立った後に候補が既に出ていれば静止画へ
+watch(videoReady, (ready) => {
+  if (ready) showStill(playbackMs.value)
+})
+
+function nudge(deltaMs: number) {
+  const ms = session.nudge(deltaMs)
+  showStill(ms)
+}
+function resetTime() {
+  session.resetTime()
+  showStill(playbackMs.value)
+}
+
+async function run(action: () => Promise<{ error: unknown }>) {
+  const { error } = await action()
+  if (error) showError(error)
+}
+const confirm = () => run(session.confirm)
+const confirmLet = () => run(session.confirmLet)
+const reject = () => run(session.reject)
+const undo = () => run(session.undo)
+
+async function alignHere() {
+  const cur = player.value?.controls.getCurrentTimeMs() ?? playbackMs.value
+  if (cur == null) return
+  await run(() => session.alignOffset(cur))
+  showStill(playbackMs.value)
+}
+
+async function onSetupSubmit(payload: BuildSetResult) {
+  await run(() => session.configureSet(payload.setup, payload.positions))
+}
+
+// ---- キー (NFR-201) ----
+function onKeydown(e: KeyboardEvent) {
+  if (isTextEntryTarget(e.target)) return
+  if (status.value !== 'ready') {
+    if (e.code === 'Backspace' && canUndo.value) {
+      e.preventDefault()
+      void undo()
+    }
+    return
+  }
+  const handlers: Record<string, () => void> = {
+    Enter: () => { if (!disabled.value) void confirm() },
+    KeyX: () => { if (!disabled.value) void reject() },
+    KeyC: () => { if (!disabled.value) void confirmLet() },
+    KeyA: () => session.setServingTeam('A'),
+    KeyB: () => session.setServingTeam('B'),
+    Tab: () => session.toggleServingTeam(),
+    Comma: () => nudge(e.shiftKey ? -COARSE_MS : -FRAME_MS),
+    Period: () => nudge(e.shiftKey ? COARSE_MS : FRAME_MS),
+    KeyR: () => (looping.value ? showStill(playbackMs.value) : replayLoop()),
+    KeyS: () => session.setOverride(!override.value),
+    Digit0: () => resetTime(),
+    Backspace: () => { void undo() }
+  }
+  const h = handlers[e.code]
+  if (!h) return
+  e.preventDefault()
+  h()
+}
+function onVisibility() {
+  session.visibility(document.visibilityState === 'hidden')
+}
+
+onMounted(async () => {
+  initYouTubeIfReady(match.value)
+  window.addEventListener('keydown', onKeydown, true)
+  document.addEventListener('visibilitychange', onVisibility)
+  loopTimer = setInterval(tickLoop, 100)
+  await session.load()
+  if (status.value === 'error') showError(session.error.value)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown, true)
+  document.removeEventListener('visibilitychange', onVisibility)
+  if (loopTimer !== null) clearInterval(loopTimer)
+})
+
+function onJump(ms: number) {
+  player.value?.controls.seekToMs(ms)
+}
+const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs / 1000).toFixed(1) : '0')
+</script>
+
+<template>
+  <div class="review-page">
+    <header class="review-header">
+      <UButton
+        variant="ghost"
+        icon="i-lucide-arrow-left"
+        :to="`/groups/${groupId}/matches`"
+        data-testid="back"
+      >
+        {{ t('review.back') }}
+      </UButton>
+      <span class="match-name">{{ match?.name ?? t('record.untitledMatch') }}</span>
+      <span class="title">{{ t('review.title') }}</span>
+      <span
+        v-if="importCounts"
+        class="counts"
+        data-testid="counts"
+      >{{ t('review.counts', importCounts) }}</span>
+    </header>
+
+    <p
+      v-if="status === 'loading'"
+      data-testid="loading"
+    >
+      {{ t('review.loading') }}
+    </p>
+    <UAlert
+      v-else-if="status === 'no_import'"
+      color="neutral"
+      variant="soft"
+      icon="i-lucide-info"
+      :title="t('review.noImport')"
+      :description="t('review.noImportHint')"
+      data-testid="no-import"
+    />
+    <UAlert
+      v-else-if="status === 'error'"
+      color="error"
+      variant="soft"
+      :title="t('review.errorLoad')"
+      data-testid="load-error"
+    />
+
+    <div
+      v-else
+      class="review-grid"
+    >
+      <section class="video-col">
+        <RecordingVideoPane
+          v-if="player"
+          :player="player"
+          :shot-markers="playbackMs != null ? [playbackMs] : []"
+        />
+        <UAlert
+          v-if="needsOffset && status === 'ready'"
+          color="warning"
+          variant="soft"
+          icon="i-lucide-clock"
+          :title="t('review.offset.needed', { sec: offsetSec })"
+          data-testid="offset-needed"
+        >
+          <template #actions>
+            <UButton
+              size="sm"
+              data-testid="align"
+              @click="alignHere"
+            >
+              {{ t('review.offset.align') }}
+            </UButton>
+          </template>
+        </UAlert>
+        <p
+          v-else-if="offsetMs !== null"
+          class="offset-current"
+          data-testid="offset-current"
+        >
+          {{ t('review.offset.current', { ms: offsetMs }) }}
+          <UButton
+            size="xs"
+            variant="ghost"
+            @click="alignHere"
+          >
+            {{ t('review.offset.redo') }}
+          </UButton>
+        </p>
+        <p class="keys">
+          {{ t('review.keys.legend') }}
+        </p>
+      </section>
+
+      <section class="aside-col">
+        <template v-if="status === 'needs_setup'">
+          <p data-testid="setup-hint">
+            {{ t('review.setupHint') }}
+          </p>
+          <RecordingSetSetupForm
+            :roster="match?.roster ?? []"
+            :set-number="nextSetNumber"
+            :suggested-first-serving-team="null"
+            data-testid="setup"
+            @submit="onSetupSubmit"
+          />
+        </template>
+        <template v-else-if="gameState">
+          <RecordingScoreHeader
+            :score="gameState.score"
+            :set-number="currentSet?.setNumber ?? null"
+            :server-name="serverName"
+            :receiver-name="receiverName"
+          />
+          <RecordingCourtDiagram
+            v-if="nextState"
+            :positions="nextState.positions"
+            :serving-team="nextState.servingTeam"
+            :server="nextState.server"
+            :receiver="nextState.receiver"
+            :camera-near-team="cameraNearTeam"
+            :names="names"
+            :singles="isSingles"
+            :server-position="nextState.serverPosition"
+          />
+          <ReviewCandidateCard
+            v-if="current && status === 'ready'"
+            :candidate="current"
+            :remaining="remaining"
+            :detected="detected"
+            :expected="expected"
+            :mismatch="mismatch"
+            :serving-team="servingTeam"
+            :can-choose-team="canChooseTeam"
+            :override="override"
+            :playback-ms="playbackMs"
+            :candidate-playback-ms="currentPlaybackMs"
+            :server-name="serverName"
+            :receiver-name="receiverName"
+            :names="names"
+            :pending="pending"
+            :can-undo="canUndo"
+            :disabled="disabled"
+            @confirm="confirm"
+            @let="confirmLet"
+            @reject="reject"
+            @undo="undo"
+            @replay="replayLoop"
+            @still="showStill(playbackMs)"
+            @nudge="nudge"
+            @reset-time="resetTime"
+            @update:serving-team="session.setServingTeam"
+            @update:override="session.setOverride"
+          />
+          <UAlert
+            v-else-if="status === 'done'"
+            color="success"
+            variant="soft"
+            icon="i-lucide-check"
+            :title="session.queue.value.length === 0 ? t('review.zeroCandidates') : t('review.done')"
+            data-testid="done"
+          >
+            <template
+              v-if="canUndo"
+              #actions
+            >
+              <UButton
+                size="sm"
+                variant="outline"
+                data-testid="undo-done"
+                @click="undo"
+              >
+                {{ t('review.buttons.undo') }}
+              </UButton>
+            </template>
+          </UAlert>
+          <p
+            v-if="importCounts && importCounts.low > 0"
+            class="low-note"
+          >
+            {{ t('review.lowNote') }}
+          </p>
+        </template>
+      </section>
+
+      <section
+        v-if="gameState"
+        class="history-col"
+      >
+        <RecordingRallyHistory
+          :items="history"
+          :names="names"
+          @jump="onJump"
+        />
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.review-page { display: flex; flex-direction: column; gap: 1rem; padding: 1rem; }
+.review-header { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.match-name { font-weight: 600; }
+.title { color: var(--ui-text-muted); }
+.counts { margin-left: auto; font-size: 0.875rem; color: var(--ui-text-muted); }
+.review-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+.video-col { display: flex; flex-direction: column; gap: 0.5rem; }
+.aside-col { display: flex; flex-direction: column; gap: 1rem; }
+.keys, .offset-current, .low-note { font-size: 0.75rem; color: var(--ui-text-muted); }
+@media (min-width: 1024px) {
+  .review-grid { grid-template-columns: 1.8fr 1fr; grid-template-areas: 'video aside' 'history aside'; align-items: start; }
+  .video-col { grid-area: video; }
+  .aside-col { grid-area: aside; }
+  .history-col { grid-area: history; }
+}
+</style>
