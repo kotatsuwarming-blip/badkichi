@@ -16,6 +16,19 @@ import type { Team } from '~/utils/rule-engine/types'
 // ========================================
 
 /** stats_annotation_coverage の行（試合ごと 1 行） */
+/** stats_draft_unconfirmed の行 (試合ごと 1 行)。ai-draft-loop REQ-023 / 024 (ADL-4) */
+export interface DraftUnconfirmedRow {
+  match_id: string
+  /** 行のある項目 (rally / shot) の draft の数 = 確定すればチャートに入る値 */
+  unconfirmed_fields: number
+  /** 行の無いショットの予測 (shot_candidate) の候補の数 */
+  shot_candidates: number
+  /** サーブ候補 (rally_candidate) の数 (ラリー確認がまだ) */
+  rally_candidates: number
+  /** 行のある項目で人が見た (confirmed / corrected / rejected) 数 */
+  resolved_fields: number
+}
+
 export interface AnnotationCoverageRow {
   match_id: string
   shots_total: number

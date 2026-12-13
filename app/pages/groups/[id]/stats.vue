@@ -13,6 +13,7 @@ import type { VideoSource } from '~/types/video-playback'
 import type { PairRate, PlayerRate, RallyRow, StatsRole } from '~/types/stats-dashboard'
 import { useStatsView } from '~/composables/useStatsView'
 import { useAnnotationCoverage } from '~/composables/useAnnotationCoverage'
+import { useDraftUnconfirmed } from '~/composables/useDraftUnconfirmed'
 import { useRallyFlowView } from '~/composables/useRallyFlowView'
 import { useShotStatsView } from '~/composables/useShotStatsView'
 import { usePlayers } from '~/composables/usePlayers'
@@ -45,6 +46,11 @@ const coverage = useAnnotationCoverage(() => ({
   p_group_id: groupId,
   p_match_ids: view.includedMatchIds.value
 }))
+// 未確認の下書きの件数 (ai-draft-loop REQ-023 / 024)。注釈率と同じ位置・同じスコープ
+const unconfirmed = useDraftUnconfirmed(() => ({
+  p_group_id: groupId,
+  p_match_ids: view.includedMatchIds.value
+}))
 const globalSetNumber = computed(() => view.globalFilter.value.setNumber)
 const flow = useRallyFlowView({ kind: 'group', groupId }, {
   includedMatchIds: view.includedMatchIds,
@@ -63,6 +69,7 @@ const shot = useShotStatsView({ kind: 'group', groupId }, {
 // 既定タブ（サーブ周り）が注釈データを使うため、注釈系は初期ロード。ラリー展開のみ遅延
 onMounted(() => {
   coverage.execute()
+  unconfirmed.execute()
   shot.execute()
 })
 watch(activeTab, (tab) => {
@@ -71,6 +78,7 @@ watch(activeTab, (tab) => {
 // バッジは対象試合（チェックボックス・期間）の変更に追従（shot/flow は composable 内 watch）
 watch(view.includedMatchIds, () => {
   if (coverage.loaded.value || coverage.pending.value) coverage.execute()
+  if (unconfirmed.loaded.value || unconfirmed.pending.value) unconfirmed.execute()
 })
 // Group 統計の選択肢は自チームのみ (player-profile REQ-004 改訂 2026-09-27。対戦相手は選択不可)
 const playerOptions = computed(() => (players.value ?? [])
@@ -229,6 +237,10 @@ function backToPair(): void {
     <StatsAnnotationBadge
       v-if="coverage.loaded.value"
       :summary="coverage.summary.value"
+    />
+    <StatsUnconfirmedBadge
+      v-if="unconfirmed.loaded.value && unconfirmed.hasDrafts.value"
+      :summary="unconfirmed.summary.value"
     />
 
     <StatsEmptyState v-if="view.isEmpty.value" />

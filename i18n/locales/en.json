@@ -684,6 +684,11 @@
       "lowSample": "Low sample",
       "whiskerHint": "Thin line under each bar = 95% uncertainty range while samples are few. Long line = not conclusive yet.",
       "empty": "No shots match this range. Clear the zone selection or add annotations."
+    },
+    "unconfirmed": {
+      "count": "{n} unconfirmed",
+      "candidates": "incl. {shots} shot candidates, {rallies} serve candidates",
+      "warn": "{pct}% unconfirmed. These charts lack data until drafts are reviewed."
     }
   }
 }

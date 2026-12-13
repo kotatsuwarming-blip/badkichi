@@ -17,6 +17,7 @@ import type { Team } from '~/utils/rule-engine/types'
 import { useMatchForRecording } from '~/composables/useMatchForRecording'
 import { useStatsView } from '~/composables/useStatsView'
 import { useAnnotationCoverage } from '~/composables/useAnnotationCoverage'
+import { useDraftUnconfirmed } from '~/composables/useDraftUnconfirmed'
 import { useRallyFlowView } from '~/composables/useRallyFlowView'
 import { useShotStatsView } from '~/composables/useShotStatsView'
 import { useAnalytics } from '~/composables/useAnalytics'
@@ -40,6 +41,8 @@ const view = useStatsView({ kind: 'match', matchId, groupId })
 type StatsTab = 'serve' | 'strengths' | 'rallyflow'
 const activeTab = ref<StatsTab>('serve')
 const coverage = useAnnotationCoverage(() => ({ p_match_id: matchId }))
+// 未確認の下書きの件数 (ai-draft-loop REQ-023 / 024)。注釈率と同じ位置・同じスコープ
+const unconfirmed = useDraftUnconfirmed(() => ({ p_match_id: matchId }))
 const globalSetNumber = computed(() => view.globalFilter.value.setNumber)
 const flow = useRallyFlowView({ kind: 'match', matchId, groupId }, {
   includedMatchIds: view.includedMatchIds,
@@ -56,6 +59,7 @@ const shot = useShotStatsView({ kind: 'match', matchId, groupId }, {
 // 既定タブ（サーブ周り）が注釈データを使うため、注釈系は初期ロード。ラリー展開のみ遅延
 onMounted(() => {
   coverage.execute()
+  unconfirmed.execute()
   shot.execute()
 })
 watch(activeTab, (tab) => {
@@ -221,6 +225,10 @@ function backToPair(): void {
     <StatsAnnotationBadge
       v-if="coverage.loaded.value"
       :summary="coverage.summary.value"
+    />
+    <StatsUnconfirmedBadge
+      v-if="unconfirmed.loaded.value && unconfirmed.hasDrafts.value"
+      :summary="unconfirmed.summary.value"
     />
 
     <StatsEmptyState v-if="view.isEmpty.value" />
