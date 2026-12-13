@@ -227,6 +227,16 @@ watch(error, (e) => {
               color="primary"
               variant="soft"
               size="sm"
+              icon="i-lucide-list-checks"
+              :to="`/groups/${route.params.id}/matches/${m.id}/review`"
+              :aria-label="t('matches.review')"
+              :label="t('matches.review')"
+              :data-testid="`review-${m.id}`"
+            />
+            <UButton
+              color="primary"
+              variant="soft"
+              size="sm"
               icon="i-lucide-circle-dot"
               :to="`/groups/${route.params.id}/matches/${m.id}/record`"
               :aria-label="t('matches.record')"
