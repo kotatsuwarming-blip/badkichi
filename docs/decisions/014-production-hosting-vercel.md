@@ -173,3 +173,18 @@ Nuxt は Nitro preset でホストを切り替えられる (Vercel → Cloudflar
 - Nuxt Deployment / Nitro Vercel preset: https://nuxt.com/docs/getting-started/deployment
 - Vercel + Nuxt: https://vercel.com/docs/frameworks/nuxt
 - Supabase Auth Redirect URLs: https://supabase.com/docs/guides/auth/redirect-urls
+
+## 追補 (2026-12-08): サーバー処理の秘密を Encrypted env に足す
+
+ADR-010 追補 (2026-12-08) で `server/api/**` を持つことにした。video-upload (VU-2 以降) の実装時に、次を Vercel の **Encrypted** env に登録する
+(Production と、検証に使うなら Preview に dev の値)。`.env.*` には書かない。
+
+| 変数 | 値 | 備考 |
+|---|---|---|
+| `NUXT_SUPABASE_SECRET_KEY` | prd の `sb_secret_...` | `serverSupabaseServiceRole` が読む。§3 の「登録しない」を本追補で改める |
+| `NUXT_VIDEO_S3_ENDPOINT` | R2 の S3 エンドポイント `https://<account>.r2.cloudflarestorage.com` | 公開情報だが env で持つ |
+| `NUXT_VIDEO_S3_BUCKET` | `badkichi-videos-prd` | dev は `badkichi-videos-dev` |
+| `NUXT_VIDEO_S3_ACCESS_KEY_ID` / `NUXT_VIDEO_S3_SECRET_ACCESS_KEY` | R2 の API トークン (そのバケットだけに Object Read & Write) | 秘密 |
+| `NUXT_CRON_SECRET` | ランダム文字列 | Vercel Cron → `/api/internal/videos/purge` の照合 |
+
+Vercel Cron (`vercel.json` の `crons`) は 1 日 1 回 purge を呼ぶ。Hobby プランは 1 日 1 回まで。
