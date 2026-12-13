@@ -156,4 +156,4 @@ GROUP BY m.group_id, j.stage, date_trunc('month', j.finished_at);
 -- 🔵 updated_at
 -- ========================================
 CREATE TRIGGER trg_analysis_jobs_updated_at BEFORE UPDATE ON analysis_jobs
-  FOR EACH ROW EXECUTE FUNCTION set_updated_at(); -- 既存の共通トリガ関数を使う (無ければ VU-2 と同じものを足す)
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at(); -- 既存の共通トリガ関数 (20260519060000_initial_schema.sql)
