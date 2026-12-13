@@ -12,6 +12,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 ## 0. 前提の確認
 
 - **先に `/refill-queue` を Skill として 1 回実行する** (計画係。ADR-003 追補 2026-12-06)。マージ済みの文書から未登録のタスクを起票し、open な inbox を仕分けてから板を見る。これを飛ばすと、未仕分けの inbox (blocked の補足や要件追補) を無視して古い板の先頭を取る事故が起きる。`/refill-queue` の報告 (起票・仕分け・PR) はこの周の報告に含める。
+  `/refill-queue` が**マイグレーションの失敗で止まった** (手順 0 で `blocked: <env> マイグレーション失敗` の inbox を立てた、HARNESS-4) ときは、この周もそこで止まる。報告は inbox の番号と run の URL だけ。
 - `git -C ../badkichi-dev fetch origin` を実行し、origin/main を最新にする。
 - `git -C ~/dev/badkichi pull --ff-only origin main` で主リポジトリの main も最新にする (Claude Code はこのコマンド群を主リポジトリの `.claude/commands/` から読むので、main が遅れていると古い手順で動く)。fast-forward できない (別のセッションがブランチを切り替えている) ときは触らず、報告にその旨を 1 行書く。
 - `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4 と、`docs/backlog/progress/` の**新しい順に最近の 5 件ほど** (ファイル名 `<YYYYMMDD>-<Issue 番号 | refill>.md`、1 周 1 ファイル) を読む。2026-12-06 までの履歴は `docs/backlog/progress.md` (追記しない)。
