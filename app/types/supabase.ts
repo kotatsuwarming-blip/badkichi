@@ -289,6 +289,195 @@ export type Database = {
           },
         ]
       }
+      match_video_events: {
+        Row: {
+          actor: string
+          created_at: string
+          id: string
+          kind: string
+          match_video_id: string
+          payload: Json | null
+        }
+        Insert: {
+          actor: string
+          created_at?: string
+          id?: string
+          kind: string
+          match_video_id: string
+          payload?: Json | null
+        }
+        Update: {
+          actor?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          match_video_id?: string
+          payload?: Json | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "match_video_events_match_video_id_fkey"
+            columns: ["match_video_id"]
+            isOneToOne: false
+            referencedRelation: "match_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      match_video_holds: {
+        Row: {
+          cleared_at: string | null
+          cleared_by: string | null
+          id: string
+          kind: string
+          match_video_id: string
+          note: string | null
+          set_at: string
+          set_by: string
+        }
+        Insert: {
+          cleared_at?: string | null
+          cleared_by?: string | null
+          id?: string
+          kind: string
+          match_video_id: string
+          note?: string | null
+          set_at?: string
+          set_by: string
+        }
+        Update: {
+          cleared_at?: string | null
+          cleared_by?: string | null
+          id?: string
+          kind?: string
+          match_video_id?: string
+          note?: string | null
+          set_at?: string
+          set_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "match_video_holds_match_video_id_fkey"
+            columns: ["match_video_id"]
+            isOneToOne: false
+            referencedRelation: "match_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      match_videos: {
+        Row: {
+          codec: string | null
+          consent_at: string
+          consent_terms: Json
+          content_md5: string
+          court_corners: Json | null
+          created_at: string
+          delete_reason: string | null
+          delete_scheduled_at: string | null
+          deleted_at: string | null
+          deleted_by: string | null
+          duration_ms: number
+          dvc_registered_at: string | null
+          dvc_version: string | null
+          file_name: string | null
+          first_serve_ms: number | null
+          format: string
+          fps: number
+          height: number
+          id: string
+          learning_consent_at: string | null
+          learning_consent_revoked_at: string | null
+          match_end_ms: number | null
+          match_id: string
+          rotation: number
+          size_bytes: number
+          status: string
+          storage_key: string
+          updated_at: string
+          upload_expires_at: string | null
+          upload_id: string | null
+          upload_part_size: number | null
+          width: number
+        }
+        Insert: {
+          codec?: string | null
+          consent_at: string
+          consent_terms: Json
+          content_md5: string
+          court_corners?: Json | null
+          created_at?: string
+          delete_reason?: string | null
+          delete_scheduled_at?: string | null
+          deleted_at?: string | null
+          deleted_by?: string | null
+          duration_ms: number
+          dvc_registered_at?: string | null
+          dvc_version?: string | null
+          file_name?: string | null
+          first_serve_ms?: number | null
+          format: string
+          fps: number
+          height: number
+          id?: string
+          learning_consent_at?: string | null
+          learning_consent_revoked_at?: string | null
+          match_end_ms?: number | null
+          match_id: string
+          rotation?: number
+          size_bytes: number
+          status?: string
+          storage_key: string
+          updated_at?: string
+          upload_expires_at?: string | null
+          upload_id?: string | null
+          upload_part_size?: number | null
+          width: number
+        }
+        Update: {
+          codec?: string | null
+          consent_at?: string
+          consent_terms?: Json
+          content_md5?: string
+          court_corners?: Json | null
+          created_at?: string
+          delete_reason?: string | null
+          delete_scheduled_at?: string | null
+          deleted_at?: string | null
+          deleted_by?: string | null
+          duration_ms?: number
+          dvc_registered_at?: string | null
+          dvc_version?: string | null
+          file_name?: string | null
+          first_serve_ms?: number | null
+          format?: string
+          fps?: number
+          height?: number
+          id?: string
+          learning_consent_at?: string | null
+          learning_consent_revoked_at?: string | null
+          match_end_ms?: number | null
+          match_id?: string
+          rotation?: number
+          size_bytes?: number
+          status?: string
+          storage_key?: string
+          updated_at?: string
+          upload_expires_at?: string | null
+          upload_id?: string | null
+          upload_part_size?: number | null
+          width?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "match_videos_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       matches: {
         Row: {
           completed_at: string | null
@@ -999,6 +1188,20 @@ export type Database = {
           shots_typed: number
         }[]
       }
+      stats_draft_unconfirmed: {
+        Args: {
+          p_group_id?: string
+          p_match_id?: string
+          p_match_ids?: string[]
+        }
+        Returns: {
+          match_id: string
+          rally_candidates: number
+          resolved_fields: number
+          shot_candidates: number
+          unconfirmed_fields: number
+        }[]
+      }
       stats_pair_rates: {
         Args: {
           p_group_id?: string
@@ -1271,6 +1474,48 @@ export type Database = {
       test_force_collision_invitation_code: {
         Args: { target_group_id: string }
         Returns: string
+      }
+      video_add_hold: {
+        Args: {
+          p_by: string
+          p_kind: string
+          p_match_video_id: string
+          p_note?: string
+        }
+        Returns: undefined
+      }
+      video_clear_hold: {
+        Args: {
+          p_by: string
+          p_kind: string
+          p_match_video_id: string
+          p_note?: string
+        }
+        Returns: undefined
+      }
+      video_delete_candidates: {
+        Args: never
+        Returns: {
+          match_video_id: string
+          reason: string
+        }[]
+      }
+      video_mark_deleted: {
+        Args: { p_by: string; p_match_video_id: string; p_reason: string }
+        Returns: undefined
+      }
+      video_register_dvc: {
+        Args: { p_match_video_id: string; p_version: string }
+        Returns: undefined
+      }
+      video_storage_usage: {
+        Args: { p_group_id?: string }
+        Returns: {
+          group_id: string
+          holds: Json
+          total_bytes: number
+          videos: number
+        }[]
       }
     }
     Enums: {
