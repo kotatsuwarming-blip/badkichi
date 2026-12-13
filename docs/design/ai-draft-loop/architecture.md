@@ -119,7 +119,7 @@ RLS 有効テーブルで該当ポリシーが無い操作は拒否される (ma
 
 ## 導出と書き出し (ADL-2 #113、実装済み) 🔵
 
-migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `20261208160000_ai_draft_loop_confirm_creates_shots.sql` (改訂 2026-12-08: 一括確認で shot 行を作る、却下の範囲、label) + `20261208170000_ai_draft_loop_copy_prediction_definer.sql` (写しの関数) + `20261208190000_ai_draft_loop_confirm_idempotent.sql` (写し先に確定があれば書かない = 2 回目は 0 件)。`ai_draft_copy_prediction` 以外はすべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。
+migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `20261208160000_ai_draft_loop_confirm_creates_shots.sql` (改訂 2026-12-08: 一括確認で shot 行を作る、却下の範囲、label) + `20261208170000_ai_draft_loop_copy_prediction_definer.sql` (写しの関数) + `20261208190000_ai_draft_loop_confirm_idempotent.sql` (写し先に確定があれば書かない = 2 回目は 0 件)。`ai_draft_copy_prediction` 以外はすべて SECURITY INVOKER (RLS で自 Group に絞られる。service role は全件)。`20261213100000_ai_draft_loop_export_service_role_only.sql` (作者決定 2026-12-13): `export_*` 2 本の EXECUTE を authenticated / anon から REVOKE し service_role だけに。利用者が自グループの教師データを取り出せる口を閉じる (モデルの模倣を防ぐ)。
 
 | 関数 | 要件 | 中身 |
 |---|---|---|
@@ -130,8 +130,8 @@ migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `2026120816
 | `confirm_rally_drafts(rally_id, lead_time_ms)` | REQ-005 / 016 / 026 / 008 | (1) そのラリーの shot_candidate ごとに shot 行を作り (`input_source` / `annotation_source` = ai)、候補の各項目の最新の予測を新しい shot に写し (source_prediction_id = 元候補)、写し先に確定 (draft → confirmed、事前の訂正 → corrected、項目単位の却下は値を入れない)。候補単位で却下済みなら行を作らない。(2) ラリー属性と既存ショットの draft に confirmed。lead_time はラリー属性に渡された値、ショットに 0。全部確定済みなら 0 (EDGE-005) |
 | `reject_rally_drafts(rally_id, lead_time_ms)` | REQ-005 / 003 | そのラリーの shot_candidate を候補単位で rejected (行は作らない、負例)。ラリー属性と既存ショットは空でもよい項目の draft だけ rejected で null。NOT NULL 列は触らない |
 | `ai_draft_work_time(match_id)` | REQ-018 / 031 | lead_time の合計、項目別・kind 別、確定数・未確認数、取り込み→確認完了の経過 |
-| `export_training_resolutions(match_ids, exclude_no_video_consent)` | REQ-020 / 022 / 027 | eval_holdout = false の確定 ⋈ 元予測。label: rally_candidate の却下 = not_serve、shot_candidate の却下 = no_shot (rally_id は anchor から)、値の項目の却下 = wrong_value、確認・訂正 = null。同意の引数は受けるだけ (列は video-upload #130 が足す) |
-| `export_eval_current_values(match_ids)` | REQ-021 | eval_holdout = true の試合の、確定のある (却下以外) 項目の現在の値 |
+| `export_training_resolutions(match_ids, exclude_no_video_consent)` | REQ-020 / 022 / 027 | eval_holdout = false の確定 ⋈ 元予測。label: rally_candidate の却下 = not_serve、shot_candidate の却下 = no_shot (rally_id は anchor から)、値の項目の却下 = wrong_value、確認・訂正 = null。同意の引数は受けるだけ (列は video-upload #130 が足す)。**呼べるのは service_role だけ** (利用者は 42501) |
+| `export_eval_current_values(match_ids)` | REQ-021 | eval_holdout = true の試合の、確定のある (却下以外) 項目の現在の値。**呼べるのは service_role だけ** |
 
 TS 側の純関数: `app/utils/ai-draft/derive.ts` (同じ規則の導出、統計の未確認カウント REQ-023 用)、`lead-time.ts` (REQ-016 / 017 / EDGE-002: 60 秒超の無操作とタブ非表示を除く)。
 `eval_holdout` の自動付与 (REQ-019) は取り込み側 `applyImport` (A3 #102) にある。
