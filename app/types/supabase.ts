@@ -582,6 +582,71 @@ export type Database = {
           },
         ]
       }
+      rally_candidate_imports: {
+        Row: {
+          ai_model_version: string
+          batch_id: string
+          camera_near_team: string | null
+          candidates: Json
+          counts: Json
+          created_at: string
+          file_version: number
+          id: string
+          input_hash: string
+          match_id: string
+          offset_ms: number | null
+          offset_updated_at: string | null
+          offset_updated_by: string | null
+          source_duration_ms: number
+          source_fps: number | null
+          source_video_sha256: string | null
+        }
+        Insert: {
+          ai_model_version: string
+          batch_id: string
+          camera_near_team?: string | null
+          candidates: Json
+          counts: Json
+          created_at?: string
+          file_version: number
+          id?: string
+          input_hash: string
+          match_id: string
+          offset_ms?: number | null
+          offset_updated_at?: string | null
+          offset_updated_by?: string | null
+          source_duration_ms: number
+          source_fps?: number | null
+          source_video_sha256?: string | null
+        }
+        Update: {
+          ai_model_version?: string
+          batch_id?: string
+          camera_near_team?: string | null
+          candidates?: Json
+          counts?: Json
+          created_at?: string
+          file_version?: number
+          id?: string
+          input_hash?: string
+          match_id?: string
+          offset_ms?: number | null
+          offset_updated_at?: string | null
+          offset_updated_by?: string | null
+          source_duration_ms?: number
+          source_fps?: number | null
+          source_video_sha256?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rally_candidate_imports_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       recording_gaps: {
         Row: {
           after_rally_number: number | null
@@ -911,6 +976,10 @@ export type Database = {
       resolve_ai_drafts: {
         Args: { p_items: Json; p_match_id: string }
         Returns: string[]
+      }
+      set_rally_candidate_offset: {
+        Args: { p_match_id: string; p_offset_ms: number }
+        Returns: string
       }
       stats_annotation_coverage: {
         Args: {

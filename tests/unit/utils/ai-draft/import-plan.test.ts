@@ -133,16 +133,18 @@ describe('planImport: 対象の解決', () => {
     expect(plan.skipped[0]!.reason).toContain('duplicate')
   })
 
-  it('TC-A3-08: rally_candidate の候補 ID が無ければ batch_id と並び順から決定的に作る (REQ-025)', () => {
+  it('TC-A3-08: rally_candidate は候補 ID が必須 (無い JSON は検査で弾く)。候補 ID の生成は決定的 (REQ-025)', () => {
+    const cand = candidateId('batch-1', 0)
     const j = base([
-      { target_type: 'rally_candidate', target_id: null, field: 'start_ms', value: 155770, score: 0.93 },
-      { target_type: 'rally_candidate', target_id: null, field: 'server_slot', value: 'nearR', score: 0.95 }
+      { target_type: 'rally_candidate', target_id: cand, field: 'start_ms', value: 155770, score: 0.93 },
+      { target_type: 'rally_candidate', target_id: cand, field: 'server_slot', value: { top: 'nearR', candidates: [{ value: 'nearR', score: 0.95 }, { value: 'nearL', score: 0.02 }] }, score: 0.95 }
     ])
+    expect(parseDraftJson(j).ok).toBe(true)
+    expect(parseDraftJson(base([{ target_type: 'rally_candidate', target_id: null, field: 'start_ms', value: 1, score: null }])).ok).toBe(false)
     const a = planImport(j, ctx())
-    const b = planImport(j, ctx())
     expect(a.status).toBe('ok')
-    if (a.status !== 'ok' || b.status !== 'ok') return
-    expect(a.predictions[0]!.target_id).toEqual(b.predictions[0]!.target_id)
+    if (a.status !== 'ok') return
+    expect(a.predictions.map(p => p.target_id)).toEqual([cand, cand])
     expect(a.predictions[0]!.anchor).toBeNull()
     expect(candidateId('batch-1', 0)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(candidateId('batch-1', 0)).not.toBe(candidateId('batch-1', 1))

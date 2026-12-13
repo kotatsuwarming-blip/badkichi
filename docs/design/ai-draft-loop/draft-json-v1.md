@@ -19,8 +19,8 @@
       "field": "timestamp_ms", "value": 157200, "score": 0.70 },
     { "target_type": "shot", "target_id": null, "anchor": { "rally_id": "<rally uuid>", "shot_number": 2 },
       "field": "shot_type", "value": { "top": "smash", "candidates": [ { "value": "smash", "score": 0.54 }, { "value": "drive", "score": 0.21 } ] }, "score": 0.54 },
-    { "target_type": "rally_candidate", "target_id": "<candidate uuid or null>", "field": "start_ms", "value": 155770, "score": 0.93 },
-    { "target_type": "rally_candidate", "target_id": "<same candidate uuid or null>", "field": "server_slot", "value": "nearR", "score": 0.95 }
+    { "target_type": "rally_candidate", "target_id": "<candidate uuid>", "field": "start_ms", "value": 155770, "score": 0.93 },
+    { "target_type": "rally_candidate", "target_id": "<same candidate uuid>", "field": "server_slot", "value": { "top": "nearR", "candidates": [{ "value": "nearR", "score": 0.95 }, { "value": "nearL", "score": 0.02 }] }, "score": 0.95 }
   ]
 }
 ```
@@ -39,7 +39,7 @@
 |---|---|---|---|
 | `rally` | 既存の rally の id (**必須**) | 取り込みでは作らない。ラリー行はラリー確認 (serve-start-assist REQ-007) が作る (2 段の流れ: 1 段目 = サーブ候補、2 段目 = ラリー区間が確定した後の打刻・打者・球種) | 人の確定で列に写す (下表) |
 | `shot` | 既存の shot の id、または `null` + `anchor: { rally_id, shot_number }` | anchor の shot が無ければ本体は **`shot_candidate`** として置く (行は作らない。候補 ID は宛先から決定的)。ラリーの一括確認が shot 行を作って写す (REQ-005 / 008 / 026、改訂 2026-12-08) | 人の確定で列に写す |
-| `rally_candidate` | 候補 ID (候補ファイルの `id`)。無ければ `null` → 本体が `batch_id` と並び順から決定的に uuid を作る | 行は無い (ラリー確認が確定すると rally に写す、REQ-026) | 持たない (REQ-025) |
+| `rally_candidate` | 候補 ID (**必須**)。候補ファイルの `id`、無ければ変換側 (serve-start-assist `to-draft-json.ts`) が `batch_id` と候補の並び順から決定的に作り、1 候補の全項目に同じ ID を付ける (改訂 2026-12-08: null は検査で弾く) | 行は無い (ラリー確認が確定すると rally に写す、REQ-026) | 持たない (REQ-025) |
 
 推論側は `shot_candidate` を意識しない。JSON では常に `shot` + `anchor` で送り、行の有無は本体が見る。
 
@@ -63,7 +63,7 @@
 | shot | `shot_type` | 球種の文字列、または `{ "top": 球種, "candidates": [{ value, score }, ...] }` | `shot_type` (top) |
 | shot | `hit` | `{ "x", "y" }` | `hit_x` / `hit_y` |
 | rally_candidate | `start_ms` | 整数 ms | なし |
-| rally_candidate | `server_slot` | `nearL` / `nearR` / `farL` / `farR` (画面の左右) | なし |
+| rally_candidate | `server_slot` | スロットの文字列、または `{ "top": スロット, "candidates": [{ value, score }, ...] }` (確率つき。改訂 2026-12-08) | なし |
 
 - 球種のように候補を複数出す項目は、行を分けず `candidates` に入れる (1 バッチ 1 対象 1 項目 1 行)。`top` が現在の値になる。
 - `score` は 0〜1 か `null` (不明)。
