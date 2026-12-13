@@ -186,6 +186,13 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(rows[0]).toMatchObject({ match_id: evalMatchId, target_type: 'rally', field: 'start_ms', current_value: 9100, set_number: 1 })
   })
 
+  it('TC-ADL2-10: 書き出し (export_*) は利用者 (authenticated) からは呼べない (service role だけ、作者決定 2026-12-13)', async () => {
+    const a = await userA.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    expect(a.error?.code).toBe('42501') // permission denied for function
+    const b = await userA.rpc('export_eval_current_values', { p_match_ids: [evalMatchId] })
+    expect(b.error?.code).toBe('42501')
+  })
+
   it('TC-ADL2-07: 他 Group のメンバーではない利用者は RPC で確定を書けない (RLS)', async () => {
     const users = inject('users')
     const userB = createClient(url!, anonKey!, { auth: { autoRefreshToken: false, persistSession: false } })
