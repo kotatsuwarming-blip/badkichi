@@ -57,14 +57,19 @@ jobs:
             --project-ref "${SUPABASE_PROJECT_REF}" \
             --password "${SUPABASE_DB_PASSWORD}"
 
+      # --include-all: PR のマージ順と migration の番号順は一致しない (例: 12/06 の番号の #153 が
+      # 12/08 の番号の #152 より後にマージされた 2026-12-13)。既定の db push は「remote の最後の
+      # migration より古い番号のファイル」があると拒むため、未適用のものをすべて番号順に適用する。
+      # migration は additive のみ (migration-integrity で保証) なので順序の入れ替わりは安全。
       - name: Push migrations to dev
-        run: supabase db push --linked
+        run: supabase db push --linked --include-all
 
       - name: Notify on failure (create GitHub Issue)
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          gh label create "dev-migration-failure" --color B60205 --description "dev の自動マイグレーション失敗 (migrate-dev.yml)" --force
           gh issue create \
             --title "dev マイグレーション失敗: ${{ github.sha }}" \
             --body "$(cat <<EOF
