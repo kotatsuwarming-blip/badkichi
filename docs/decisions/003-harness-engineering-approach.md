@@ -196,3 +196,18 @@ Phase 2 (Agent Teams) には入らない。既製のループ製品 (Ralph 系�
 
 考え方は append-only のログを「1 ファイルに追記」から「1 レコード 1 ファイル」に変えるだけで、書き込みの競合が構造的に消える
 (データエンジニアのアナロジー: 単一ファイルへの append ではなく、パーティション化されたイベントファイル)。
+
+## 追補 (2026-12-08): gen-types の bot コミット後に CI を起動し直す (HARNESS-3、#155)
+
+**何が起きたか**: マイグレーションを含むブランチを push すると gen-types が `app/types/supabase.ts` を github-actions[bot] 名義で
+commit-back する。GitHub は書き込み権限のない actor の `pull_request` run を承認待ち (action_required) にするので、PR の checks が
+人の承認まで止まった (PR #152 / #153 / #157、inbox #154)。実行係が API で承認するのは auto mode の分類器に止められる。
+
+**決定**: gen-types は commit-back の push の直後に `gh workflow run ci.yml --ref <branch>` で CI を起動し直す (`permissions: actions: write`、
+`GITHUB_TOKEN`)。`ci.yml` に `workflow_dispatch` を足す。手動実行扱いなので承認の対象外で、check run は同じコミットに付く。
+承認待ちの `pull_request` run はそのまま残るが、同じ名前の新しい check run が優先される。Secret の追加は要らない。
+
+**採らなかった案**: 作者の PAT (fine-grained、contents: write) で push して作者名義にする。確実だが Secret の追加と失効の管理が要る。
+承認待ちが続くようならこちらに切り替える。暫定の回避 (人のコミットを上に乗せる、空コミット) は不要になる。
+
+**人が残す点**: ルールセットの必須チェックが承認待ちの run を見てしまう場合は、必須チェックの名前を job 名で指定する (workflow_dispatch の run も同じ job 名)。

@@ -15,6 +15,12 @@ name: gen-types
 # ループ防止:
 #   commit-back は GITHUB_TOKEN で push する。GITHUB_TOKEN による push は新たな workflow を
 #   トリガしないため無限ループしない。
+#
+# CI の起動し直し (HARNESS-3、#155、ADR-003 追補 2026-12-08):
+#   commit-back のコミットは github-actions[bot] 名義で、開いている PR の pull_request run は
+#   「書き込み権限のない actor」として承認待ち (action_required) になる。そこで push の直後に
+#   ci.yml を workflow_dispatch で起動し直す (手動実行扱いで承認の対象外。check run は同じ SHA に付く)。
+#   gen-types 自身は GITHUB_TOKEN の push では再起動しないので、ループにならない。
 
 on:
   push:
@@ -33,9 +39,10 @@ jobs:
   gen-types:
     runs-on: ubuntu-latest
 
-    # commit-back のため書き込み権限を付与
+    # commit-back のため書き込み権限を付与。actions: write は ci.yml の workflow_dispatch のため (HARNESS-3)
     permissions:
       contents: write
+      actions: write
 
     steps:
       - name: Checkout (push 先ブランチを取得)
@@ -76,3 +83,11 @@ jobs:
           git add app/types/supabase.ts
           git commit -m "chore(types): regenerate supabase types from migrations [gen-types]"
           git push origin "HEAD:${{ github.ref_name }}"
+          echo "pushed=1" >> "$GITHUB_OUTPUT"
+        id: commit_back
+
+      - name: Re-run ci.yml on the pushed commit (bot の push は承認待ちになるため、HARNESS-3)
+        if: steps.commit_back.outputs.pushed == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref "${{ github.ref_name }}"

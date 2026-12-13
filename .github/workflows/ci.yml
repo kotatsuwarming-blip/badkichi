@@ -5,6 +5,9 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  # gen-types の commit-back (bot 名義の push) の後に CI を起動し直すため (HARNESS-3、#155)。
+  # 手動実行扱いなので承認待ち (action_required) にならない。check run は ref の先頭コミットに付く
+  workflow_dispatch: {}
 
 jobs:
   # ガード 1: 既存マイグレーションファイルが改変されていないか git diff (HEAD~1..HEAD) で検証
