@@ -176,8 +176,20 @@ describe.skipIf(skip)('ラリー確認の保存 (persistServeDecision / persistR
   })
 
   it('TC-010-01: 取り消し → rally 2 と shot が物理削除され、ラリー 1 の得点者が外れ、候補 2 が再提示される', async () => {
-    const u = await undoServe(userA, { rallyId: rally2.rallyId, shotId: rally2.shotId, overrideId: null, prevRallyId: rally1.rallyId })
+    const c2Before = queue.find(c => c.startMs === 30_000)!
+    const u = await undoServe(userA, { matchId, rallyId: rally2.rallyId, shotId: rally2.shotId, overrideId: null, prevRallyId: rally1.rallyId, candidate: { id: c2Before.id, startPredictionId: c2Before.startPredictionId, slotPredictionId: c2Before.slotPredictionId } })
     expect(u.ok).toBe(true)
+    // ADL-5 (#177): 判断に void が 5 行 (候補 2 + 写し 3) 追記され、候補の項目は draft に戻り、学習用の書き出しからラリー 2 の判断が消える
+    const voids = await userA.from('human_resolutions').select('target_type, field, prediction_id').eq('match_id', matchId).eq('kind', 'void')
+    expect(voids.data!.map(v => [v.target_type, v.field]).sort()).toEqual([['rally', 'server_position'], ['rally', 'serving_team'], ['rally', 'start_ms'], ['rally_candidate', 'server_slot'], ['rally_candidate', 'start_ms']].sort())
+    expect(voids.data!.every(v => v.prediction_id !== null)).toBe(true)
+    const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })
+    expect(states.data!.filter(f => f.target_id === c2Before.id).map(f => [f.field, f.state, f.resolution_id])).toEqual(expect.arrayContaining([['start_ms', 'draft', null], ['server_slot', 'draft', null]]))
+    const exported = await service.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    expect(exported.error).toBeNull()
+    expect(exported.data!.some(r => r.kind === 'void')).toBe(false)
+    expect(exported.data!.some(r => r.target_id === c2Before.id || r.target_id === rally2.rallyId)).toBe(false)
+    expect(exported.data!.some(r => r.target_id === rally1.rallyId)).toBe(true) // ラリー 1 の判断は残る
     const gone = await userA.from('rallies').select('id').eq('id', rally2.rallyId)
     expect(gone.data).toEqual([])
     const shots = await userA.from('shots').select('id').eq('rally_id', rally2.rallyId)

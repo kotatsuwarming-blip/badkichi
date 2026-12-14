@@ -92,7 +92,7 @@ review.vue: YouTube の静止画 (seek + pause) と ±1.5 秒ループ、キー�
 - **候補の時刻は 2 つの基準を持つ。** 候補と候補への判断 (human_resolutions の rally_candidate 行) はファイル基準。`rallies.video_start_timestamp_ms` / `shots.video_timestamp_ms` と rally への写しは再生 (YouTube) 基準 = `toPlaybackMs(候補, offset_ms)`。既存の注釈・統計は再生基準しか知らないので、ここで変換を閉じる。
 - **サーブ側の既定は検出のチーム。** rule-engine は得点者を知らないと次のサーブを出せないので、「検出のチームが直前ラリーを取った」として applyRally した結果を予測として並べる (REQ-003 / 005)。人がチームを切り替えれば予測が変わる (= 直前ラリーの得点者が変わる)。左右だけ食い違えば「予測が正しい」(既定) か「検出が正しい (入替)」(applyOverride + position_overrides、REQ-108)。「抜け」の分岐は SSA-3。
 - **セットの最初とレットの直後はサーブ側を変えられない** (REQ-109 / 106)。直前ラリーの得点者が無いので、状態のサーブ側をそのまま使う。
-- **取り消しは行の物理削除だけ。** human_resolutions は追記のみなので判断の行は残る (ai-draft-loop REQ-002 / 303)。候補の列は「確定済みでも写し先の rally が消えていれば open」と見て再提示する。写し (ai_predictions の rally 行) も残り、消えた rally を指す → 学習用の書き出しでは `rally_id` の無い行として出る (ADL の書き出しは LEFT JOIN)。扱いは inbox に出した (SSA-4 か ai-draft-loop の追補)。
+- **取り消しは判断に void を追記してから行を物理削除する** (改訂 2026-12-14、ADL-5 #177、inbox #168 の (a))。human_resolutions は追記のみなので判断の行は残るが、最新が void の判断は学習用の書き出しに出ず、候補は未判断 (draft) に戻って再提示される。写し (ai_predictions の rally 行) も残る。
 - **替えのセットがあれば続きから。** 現在のセット = winner の無い最新のセット。ライブ記録で作ったラリーも replay する (排他 REQ-205 は SSA-4)。セットが無ければ既存の `RecordingSetSetupForm` で作る (REQ-114 の「静止画の上で」は SSA-4 / VU-3 と合わせて)。
 - **キー**: Enter 確定 / X サーブではない / C レット / A・B (Tab) サーブ側 / , . コマ送り 33 ms (Shift 500 ms) / R ループ再生 / S 入替 / 0 候補の時刻へ / Backspace 取り消し。`VideoPlayer` の J/K/L とは重ならない。
 - **やらなかったこと (次の周)**: 抜けの疑いと低しきい値候補 (SSA-3 #118)、セット終了・最終得点・再取り込み・ライブ記録との排他 (SSA-4 #119)、検出の枠の重ね表示 (NFR-203、候補ファイルの `box` は台帳にある)、`first_serve_ms` に最も近い候補から始める (REQ-114、video-upload の列が無い)。
