@@ -94,6 +94,15 @@ export function buildResolutionItems(input: BuildResolutionInput): ResolutionIte
   ]
 }
 
+/** 手動追加 (REQ-104 / REQ-011): 候補が無いので prediction_id = null の corrected。rally の 3 項目 */
+export function buildManualItems(rallyId: string, playbackMs: number, actual: TeamSide, leadTimeMs: number): ResolutionItem[] {
+  return [
+    { prediction_id: null, target_type: 'rally', target_id: rallyId, field: 'start_ms', kind: 'corrected', value: playbackMs, lead_time_ms: leadTimeMs },
+    { prediction_id: null, target_type: 'rally', target_id: rallyId, field: 'serving_team', kind: 'corrected', value: actual.team, lead_time_ms: 0 },
+    { prediction_id: null, target_type: 'rally', target_id: rallyId, field: 'server_position', kind: 'corrected', value: actual.side, lead_time_ms: 0 }
+  ]
+}
+
 /** 「サーブではない」(REQ-105): 候補単位の却下。両項目に rejected を書く (学習用の負例は start_ms の行、ai-draft-loop REQ-027) */
 export function buildRejectItems(c: ReviewCandidate, leadTimeMs: number): Array<{ prediction_id: string, target_type: 'rally_candidate', target_id: string, field: 'start_ms' | 'server_slot', kind: 'rejected', value: null, lead_time_ms: number }> {
   return [

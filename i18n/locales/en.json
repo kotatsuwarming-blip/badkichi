@@ -704,7 +704,7 @@
     "errorLoad": "Failed to load.",
     "errorSave": "Failed to save.",
     "counts": "{normal} normal / {low} low-threshold",
-    "lowNote": "Low-threshold candidates are shown only inside suspected gaps (next iteration).",
+    "lowNote": "Low-threshold candidates are shown only inside a suspected gap (\"Find a gap\").",
     "remaining": "{n} left",
     "candidate": {
       "heading": "Candidate",
@@ -743,13 +743,64 @@
       "resetTime": "Reset to candidate time"
     },
     "keys": {
-      "legend": "Keys: Enter confirm / X not a serve / C let / A·B serving team / , . frame step / R loop / Backspace undo"
+      "legend": "Keys: Enter confirm / X not a serve / C let / A・B serving side / , . frame step / R replay / G find a gap / M serve here / N no gap / Backspace undo"
     },
     "offset": {
       "needed": "The video is {sec} s longer/shorter than the analyzed file. Align this candidate to the serve frame and press “Align here”; the same offset applies to all later candidates.",
       "align": "Align here",
       "current": "Offset: {ms} ms",
       "redo": "Redo"
+    },
+    "gap": {
+      "heading": "Suspected gap",
+      "intervalNote": "Interval position (a gap is unlikely). Interval {sec} s.",
+      "unresolved": "{n} unresolved",
+      "range": "Range {from} – {to}",
+      "find": "Find a gap",
+      "findHint": "Look for a missed rally between the previous confirmed serve and this candidate, using low-threshold candidates.",
+      "detectionRightMissing": "Detection is right (a rally is missing before this)",
+      "duplicate": {
+        "note": "Same server and same side as the previous rally: either a let or two missed rallies (serving side won twice).",
+        "let": "Let",
+        "twoMissing": "Two rallies missing?",
+        "default": "default"
+      },
+      "reason": {
+        "interval": "{sec} s since the previous confirmed serve (expected within {expected} s here)",
+        "intervalEnd": "{sec} s since the previous rally ended (expected within {expected} s here)",
+        "mismatch": "Expected {expected} / detected {detected} differ; detection judged right",
+        "duplicate": "Same setup as the previous rally, {sec} s apart (two missing?)",
+        "count": "Rally count differs. Interval {sec} s (expected within {expected} s here)"
+      },
+      "candidates": "{n} candidates in range",
+      "noCandidates": "No candidates in this range. Pause the video inside the range and press \"Serve here\".",
+      "inspect": "Review this candidate",
+      "low": "low",
+      "manual": "Serve here",
+      "manualHint": "Adds a rally at the playback position; choose the serving side (winner of the previous rally).",
+      "closeNone": "No gap (close)",
+      "deactivate": "Back to normal candidates",
+      "pinned": "Reviewing a candidate from a suspected range.",
+      "threshold": "Interval threshold (s)",
+      "status": {
+        "open": "open",
+        "closed_none": "no gap",
+        "closed_found": "resolved"
+      }
+    },
+    "count": {
+      "heading": "End of set: compare with the final score",
+      "open": "End of set (enter final score)",
+      "finalScore": "Final score",
+      "required": "Required {required} (points {points} + lets {lets})",
+      "confirmed": "Confirmed {confirmed}",
+      "ok": "Counts match.",
+      "missing": "{n} short. Ranges most likely to hold a missed rally, in order.",
+      "extra": "{n} too many. Undo an extra confirmation or check the final score.",
+      "ranges": "Ranges likely to hold a missed rally",
+      "ratio": "{ratio}× expected",
+      "openRange": "Open this range",
+      "closeHint": "Closing the set (deciding the winner) comes in the next cycle."
     }
   }
 }
