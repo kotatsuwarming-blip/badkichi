@@ -24,6 +24,23 @@ export interface ImportSummary {
 /** 評価専用の自動付与 (REQ-019 🟡): グループ内で下書きを初めて取り込んだ試合の順で 5 試合に 1 */
 export const EVAL_HOLDOUT_EVERY = 5
 
+/** 原本の学習同意 (video-upload REQ-009)。eval の判定に要る列だけ */
+export interface VideoConsentRow {
+  learning_consent_at: string | null
+  learning_consent_revoked_at: string | null
+}
+
+/**
+ * 評価専用の自動付与の判定 (REQ-019 追補 2026-12-14、純関数)。
+ * 「取り込み順で 5 試合に 1」に当たり、かつ**学習同意のある原本がある試合、または原本の無い試合**だけ true。
+ * 学習同意の無い (取り消した) 原本が 1 本でもあれば付けない (video-upload REQ-106 のトリガが例外を投げ、取り込み全体が失敗するため)。
+ * 当たらなかった分は次に送らない (評価セットの比率は多少下がってよい、作者決定 2026-12-14 inbox #170)
+ */
+export function decideEvalHoldout(draftedCountBefore: number, videos: VideoConsentRow[], every = EVAL_HOLDOUT_EVERY): boolean {
+  if ((draftedCountBefore + 1) % every !== 0) return false
+  return videos.every(v => v.learning_consent_at !== null && v.learning_consent_revoked_at === null)
+}
+
 const fail = (where: string, err: { message: string } | null) => new Error(`${where}: ${err?.message ?? 'unknown error'}`)
 
 export async function loadImportContext(client: SupabaseClient, json: DraftJsonV1): Promise<ImportContext> {
@@ -99,7 +116,10 @@ export async function applyImport(client: SupabaseClient, json: DraftJsonV1): Pr
       .eq('group_id', match.data.group_id)
       .not('draft_imported_at', 'is', null)
     if (cnt.error) throw fail('count drafted matches', cnt.error)
-    evalHoldout = ((cnt.count ?? 0) + 1) % EVAL_HOLDOUT_EVERY === 0
+    // 有効な原本の学習同意 (REQ-019 追補): 同意の無い原本があれば評価専用にしない (video-upload REQ-106 と衝突するため)
+    const videos = await client.from('match_videos').select('learning_consent_at, learning_consent_revoked_at').eq('match_id', json.match_id).is('deleted_at', null)
+    if (videos.error) throw fail('read match videos', videos.error)
+    evalHoldout = decideEvalHoldout(cnt.count ?? 0, (videos.data ?? []) as VideoConsentRow[])
   }
   const patch: Record<string, unknown> = { draft_model_version: json.ai_model_version, draft_imported_at: new Date().toISOString() }
   if (first) {
