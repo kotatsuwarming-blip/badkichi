@@ -444,6 +444,7 @@ export type Database = {
           kind: string
           match_video_id: string
           payload: Json | null
+          seq: number
         }
         Insert: {
           actor: string
@@ -452,6 +453,7 @@ export type Database = {
           kind: string
           match_video_id: string
           payload?: Json | null
+          seq?: never
         }
         Update: {
           actor?: string
@@ -460,6 +462,7 @@ export type Database = {
           kind?: string
           match_video_id?: string
           payload?: Json | null
+          seq?: never
         }
         Relationships: [
           {
