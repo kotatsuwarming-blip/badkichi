@@ -87,7 +87,7 @@ shot_candidate の候補 ID は宛先 (`rally_id` + `shot_number`) から決定�
 | match_id | uuid NOT NULL → matches ON DELETE CASCADE | 試合単位の集計 (REQ-018) と RLS の結合先 |
 | target_type / target_id / field | 同上 | |
 | value | jsonb、rejected のとき null | REQ-002。CHECK で kind と整合させる |
-| kind | text CHECK confirmed / corrected / rejected | REQ-002 |
+| kind | text CHECK confirmed / corrected / rejected / **void** (追補 2026-12-14、ADL-5 #177: 取り消し = 無効。値は null。最新が void なら draft と同じ) | REQ-002 / 003 追補 |
 | lead_time_ms | integer ≥ 0 null 可 | REQ-016 |
 | user_id | uuid NOT NULL、既定 auth.uid()、**FK なし** | 🔵 作者決定 2026-12-06: 退会しても id を消さず確定 (学習データ) をそのまま残す。正しさは INSERT 時の RLS (user_id = auth.uid()) で担保 |
 | created_at | timestamptz | |
@@ -132,7 +132,9 @@ migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `2026120816
 | `ai_draft_work_time(match_id)` | REQ-018 / 031 | lead_time の合計、項目別・kind 別、確定数・未確認数、取り込み→確認完了の経過 |
 | `export_training_resolutions(match_ids, exclude_no_video_consent)` | REQ-020 / 022 / 027 | eval_holdout = false の確定 ⋈ 元予測。label: rally_candidate の却下 = not_serve、shot_candidate の却下 = no_shot (rally_id は anchor から)、値の項目の却下 = wrong_value、確認・訂正 = null。同意の引数は受けるだけ (列は video-upload #130 が足す)。**呼べるのは service_role だけ** (利用者は 42501) |
 | `stats_draft_unconfirmed(match_id?, group_id?, match_ids?)` | REQ-023 / 024 | (ADL-4 #115、2026-12-13) 統計チャートに出す未確認の件数: 行のある項目の draft、ショット候補、サーブ候補、人が見た項目数。`stats_annotation_coverage` と同じスコープ引数。画面は `useDraftUnconfirmed` + `StatsUnconfirmedBadge` (注釈率バッジの隣、50% 超で注意) |
-| `export_eval_current_values(match_ids)` | REQ-021 | eval_holdout = true の試合の、確定のある (却下以外) 項目の現在の値。**呼べるのは service_role だけ** |
+| `export_eval_current_values(match_ids)` | REQ-021 | eval_holdout = true の試合の、**最新の判断が**却下・無効以外の項目の現在の値。**呼べるのは service_role だけ** |
+
+**無効 (void、ADL-5 #177、`20261214120000_ai_draft_loop_void_resolution.sql`)**: ラリー確認の取り消し (`undoServe`) は、候補の 2 項目と rally への写し 3 項目の判断に `void` を追記してから行を消す (手動追加は rally 3 項目、prediction_id null)。`resolve_ai_drafts` は void で現在の値を触らない。`ai_draft_field_states` は最新が void なら draft (判断の列は null) → 候補は再提示され、統計の未確認に戻る。`export_training_resolutions` は void の行と「その後に void された判断」を除く (同じ対象・項目・prediction_id で後に void があるもの)。void のあとに再確定すれば新しい判断だけが出る。
 
 TS 側の純関数: `app/utils/ai-draft/derive.ts` (同じ規則の導出、統計の未確認カウント REQ-023 用)、`lead-time.ts` (REQ-016 / 017 / EDGE-002: 60 秒超の無操作とタブ非表示を除く)。
 `eval_holdout` の自動付与 (REQ-019) は取り込み側 `applyImport` (A3 #102) にある。

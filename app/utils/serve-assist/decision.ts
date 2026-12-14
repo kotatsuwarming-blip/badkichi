@@ -94,6 +94,38 @@ export function buildResolutionItems(input: BuildResolutionInput): ResolutionIte
   ]
 }
 
+export interface VoidItem {
+  prediction_id: string | null
+  target_type: 'rally_candidate' | 'rally'
+  target_id: string
+  field: 'start_ms' | 'server_slot' | 'serving_team' | 'server_position'
+  kind: 'void'
+  value: null
+  lead_time_ms: 0
+}
+
+/**
+ * 取り消し (REQ-010) の「無効」(ai-draft-loop REQ-002 / 003 追補 2026-12-14、ADL-5): 候補の 2 項目と rally への写し 3 項目の判断に void を追記する。
+ * 候補が無い (手動追加) なら rally の 3 項目だけ、prediction_id は null。rally の写しの prediction_id は呼ぶ側が ai_predictions から引く
+ */
+export function buildVoidItems(input: {
+  candidate: { id: string, startPredictionId: string, slotPredictionId: string } | null
+  rallyId: string
+  copies: { startMs: string | null, servingTeam: string | null, serverPosition: string | null }
+}): VoidItem[] {
+  const v = (prediction_id: string | null, target_type: VoidItem['target_type'], target_id: string, field: VoidItem['field']): VoidItem =>
+    ({ prediction_id, target_type, target_id, field, kind: 'void', value: null, lead_time_ms: 0 })
+  const items: VoidItem[] = []
+  if (input.candidate) {
+    items.push(v(input.candidate.startPredictionId, 'rally_candidate', input.candidate.id, 'start_ms'))
+    items.push(v(input.candidate.slotPredictionId, 'rally_candidate', input.candidate.id, 'server_slot'))
+  }
+  items.push(v(input.copies.startMs, 'rally', input.rallyId, 'start_ms'))
+  items.push(v(input.copies.servingTeam, 'rally', input.rallyId, 'serving_team'))
+  items.push(v(input.copies.serverPosition, 'rally', input.rallyId, 'server_position'))
+  return items
+}
+
 /** 「サーブではない」(REQ-105): 候補単位の却下。両項目に rejected を書く (学習用の負例は start_ms の行、ai-draft-loop REQ-027) */
 export function buildRejectItems(c: ReviewCandidate, leadTimeMs: number): Array<{ prediction_id: string, target_type: 'rally_candidate', target_id: string, field: 'start_ms' | 'server_slot', kind: 'rejected', value: null, lead_time_ms: number }> {
   return [

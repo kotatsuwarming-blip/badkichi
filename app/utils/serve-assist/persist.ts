@@ -8,14 +8,14 @@
  *   3. (入替) position_overrides
  *   4. 候補の予測を新しい rally に写す (ai_draft_copy_prediction、SECURITY DEFINER)。server_slot は serving_team / server_position の 2 項目に分ける
  *   5. human_resolutions に候補 2 項目 + 写し 3 項目の判断を追記 (resolve_ai_drafts)
- * 取り消し (REQ-010) は shot → rally を物理削除し、直前ラリーの得点者を外す。human_resolutions は追記のみなので残る
- * (候補の列は「写し先の rally が消えた候補は open」と見るので再提示される、queue.ts)
+ * 取り消し (REQ-010) は判断に void を追記してから shot → rally を物理削除し、直前ラリーの得点者を外す (ADL-5 #177)。
+ * human_resolutions と写しは追記のみなので残るが、最新が void の判断は書き出しに出ず、候補は未判断 (draft) に戻る
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../types/supabase'
 import type { Team, GameState } from '../rule-engine/types.ts'
 import type { ReviewCandidate } from './queue.ts'
-import { buildRejectItems, buildResolutionItems, copyValuesFor, shotInputSource, type ServeDecision } from './decision.ts'
+import { buildRejectItems, buildResolutionItems, buildVoidItems, copyValuesFor, shotInputSource, type ServeDecision } from './decision.ts'
 
 type Client = SupabaseClient<Database>
 
@@ -130,15 +130,33 @@ export async function persistReject(client: Client, input: { matchId: string, ca
 }
 
 export interface UndoServeInput {
+  matchId: string
   rallyId: string
   shotId: string
   overrideId: string | null
   /** 得点者を外す直前ラリー (確定時に書いたなら)。無ければ null */
   prevRallyId: string | null
+  /** 確定した候補。手動追加 (REQ-104) なら null */
+  candidate: { id: string, startPredictionId: string, slotPredictionId: string } | null
 }
 
-/** 取り消し (REQ-010): shot → override → rally を物理削除、直前ラリーの得点者を未確定に戻す */
+/**
+ * 取り消し (REQ-010): まず判断に void を追記し (ai-draft-loop REQ-002 / 003 追補、ADL-5。学習用の書き出しから消え、候補は未判断に戻る)、
+ * shot → override → rally を物理削除、直前ラリーの得点者を未確定に戻す。human_resolutions と写し (ai_predictions) は残る (追記のみ)
+ */
 export async function undoServe(client: Client, input: UndoServeInput): Promise<PersistResult<true>> {
+  // 0. 無効 (void): rally への写しの予測 id を引き、候補 2 項目 + rally 3 項目 (手動追加は rally 3 項目、prediction_id null)
+  const copyRows = await client.from('ai_predictions').select('id, field').eq('match_id', input.matchId).eq('target_type', 'rally').eq('target_id', input.rallyId)
+  if (copyRows.error) return fail('void_copies', copyRows.error)
+  const byField = new Map((copyRows.data ?? []).map(r => [r.field, r.id]))
+  const items = buildVoidItems({
+    candidate: input.candidate,
+    rallyId: input.rallyId,
+    copies: { startMs: byField.get('start_ms') ?? null, servingTeam: byField.get('serving_team') ?? null, serverPosition: byField.get('server_position') ?? null }
+  })
+  const voided = await client.rpc('resolve_ai_drafts', { p_match_id: input.matchId, p_items: items as unknown as Database['public']['Functions']['resolve_ai_drafts']['Args']['p_items'] })
+  if (voided.error) return fail('void', voided.error)
+
   const s = await client.from('shots').delete().eq('id', input.shotId)
   if (s.error) return fail('shot', s.error)
   if (input.overrideId) {

@@ -342,7 +342,11 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     if (!step || pending.value) return { error: null }
     pending.value = true
     try {
-      const r = await undoServe(client, { rallyId: step.rallyId, shotId: step.shotId, overrideId: step.overrideId, prevRallyId: step.prevRallyId })
+      const cand = step.candidateId ? queue.value.find(q => q.id === step.candidateId) : null
+      const r = await undoServe(client, {
+        matchId, rallyId: step.rallyId, shotId: step.shotId, overrideId: step.overrideId, prevRallyId: step.prevRallyId,
+        candidate: cand ? { id: cand.id, startPredictionId: cand.startPredictionId, slotPredictionId: cand.slotPredictionId } : null
+      })
       if (!r.ok) return { error: r.error }
       undoStack.pop()
       const removed = history.value[history.value.length - 1]
