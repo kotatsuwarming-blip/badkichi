@@ -228,3 +228,37 @@ commit-back する。GitHub は書き込み権限のない actor の `pull_reque
 
 **採らなかった案**: 失敗通知の Issue (ラベル `prd-migration-failure`) だけに頼る。ラベル不在で立たなかった前例があるので、run の結論を直接見る。
 Slack 等への通知は外部サービスが増えるので当面は Issue のまま。
+
+## 追補 (2026-12-14): CI は変更されたパスに関係するジョブだけ走らせる (HARNESS-5、作者の指示)
+
+**何が起きたか**: 文書だけの PR (#169 設計、#172 補充の手順) でも `ci.yml` の全ジョブが走り、統合テスト (dev DB、約 160 秒) の
+concurrency の待ち行列で古い run が cancelled になった (#173、#174)。人は「緑になるまで」マージを待ち、実行係は rerun をしていた。
+dev への push と同じコミットの PR の run が二重に統合テストを起こしていたのも原因の一つ。
+
+**決定**: `ci.yml` の先頭に `changes` ジョブ (dorny/paths-filter) を置き、変更されたパスから各ジョブの要否を出す。
+各ジョブは `needs: changes` と `if: needs.changes.outputs.<key> == 'true'` で走るか決める (skip は check 上 success 扱い)。
+
+| ジョブ | 走る条件 |
+|---|---|
+| actionlint | `.github/workflows/**` |
+| migration-integrity | `supabase/migrations/**`、検査スクリプト |
+| db-lint | `supabase/**` |
+| security-audit | `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` |
+| lint-typecheck-test | 文書 (`docs/**`、`*.md`)、`.claude/**`、`.github/**`、`supabase/**` 以外のすべて (否定形。迷ったら走る) |
+| integration-test | `supabase/**`、`tests/integration/**`、`tests/setup/**`、`app/utils/**`、`app/types/**`、統合テストの設定、依存。**dev への push では走らない** (同じコミットの PR の run で見る) |
+
+`workflow_dispatch` (HARNESS-3 の起動し直し) は比較元が無いので全ジョブを走らせる。`ci.yml` 自体を変えたときも
+`gh workflow run ci.yml --ref <branch>` で全ジョブを 1 回通して確認する。
+
+**なぜ job 単位か**: workflow の `paths-ignore` で workflow ごと止めると、必須チェックにしたとき「待ち (expected)」のまま残って
+マージできなくなる。job の `if` なら check は skipped として付く。今のルールセット (main-protection) に必須チェックは無いが、
+将来足すときのため。
+
+**守りの原則**: 絞り込みは「走らない理由が言えるものだけ」。lint-typecheck-test は否定形 (docs 以外すべて) で、新しい種類のファイルは
+既定で走る。integration-test だけは肯定形で、統合テストが `app/` の別の場所を import するようになったら `ci.yml` の一覧に足す
+(テストの import 先は `tests/integration/**` から `app/utils/*` と `app/types/*` だけ、2026-12-14 時点)。
+データエンジニアのアナロジー: dbt の `state:modified+` と同じで、変更の下流だけ流す。ただし選択の漏れは静かに失敗するので、
+「全部流す」経路 (dispatch) を残す。
+
+**採らなかった案**: 統合テストを main の push だけにする (PR で DB の問題が見えなくなる)。`cancel-in-progress: true`
+(dev DB を共有しているので途中で止めるとテストデータが残る)。
