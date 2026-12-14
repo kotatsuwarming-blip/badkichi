@@ -4,6 +4,11 @@
 # 既存 lockfile の固定版や CI の --frozen-lockfile install には影響しない(新規解決時のみ作用)。
 minimumReleaseAge: 1440
 
+# 脆弱性アラートの間接依存は package.json の pnpm.overrides で修正版に上げている (2026-12-14、Issue #165)。
+# 親 (nuxt / @nuxt/eslint / @vue/test-utils / posthog-js / happy-dom / @nuxtjs/i18n) が修正版を
+# 自分で引くようになったら、該当の override は削除してよい。範囲つきのキー (例: "ws@>=8 <8.23.0") は
+# 脆弱な範囲だけを差し替え、別メジャーを使う依存には触らないため。
+
 ignoredBuiltDependencies:
   - '@parcel/watcher'
   - '@tailwindcss/oxide'
