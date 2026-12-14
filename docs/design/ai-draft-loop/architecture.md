@@ -131,6 +131,7 @@ migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `2026120816
 | `reject_rally_drafts(rally_id, lead_time_ms)` | REQ-005 / 003 | そのラリーの shot_candidate を候補単位で rejected (行は作らない、負例)。ラリー属性と既存ショットは空でもよい項目の draft だけ rejected で null。NOT NULL 列は触らない |
 | `ai_draft_work_time(match_id)` | REQ-018 / 031 | lead_time の合計、項目別・kind 別、確定数・未確認数、取り込み→確認完了の経過 |
 | `export_training_resolutions(match_ids, exclude_no_video_consent)` | REQ-020 / 022 / 027 | eval_holdout = false の確定 ⋈ 元予測。label: rally_candidate の却下 = not_serve、shot_candidate の却下 = no_shot (rally_id は anchor から)、値の項目の却下 = wrong_value、確認・訂正 = null。同意の引数は受けるだけ (列は video-upload #130 が足す)。**呼べるのは service_role だけ** (利用者は 42501) |
+| `stats_draft_unconfirmed(match_id?, group_id?, match_ids?)` | REQ-023 / 024 | (ADL-4 #115、2026-12-13) 統計チャートに出す未確認の件数: 行のある項目の draft、ショット候補、サーブ候補、人が見た項目数。`stats_annotation_coverage` と同じスコープ引数。画面は `useDraftUnconfirmed` + `StatsUnconfirmedBadge` (注釈率バッジの隣、50% 超で注意) |
 | `export_eval_current_values(match_ids)` | REQ-021 | eval_holdout = true の試合の、確定のある (却下以外) 項目の現在の値。**呼べるのは service_role だけ** |
 
 TS 側の純関数: `app/utils/ai-draft/derive.ts` (同じ規則の導出、統計の未確認カウント REQ-023 用)、`lead-time.ts` (REQ-016 / 017 / EDGE-002: 60 秒超の無操作とタブ非表示を除く)。

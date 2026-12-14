@@ -50,6 +50,20 @@ const coverageMock = {
   execute: coverageExecute
 }
 vi.mock('~/composables/useAnnotationCoverage', () => ({ useAnnotationCoverage: () => coverageMock }))
+const unconfirmedExecute = vi.fn()
+const unconfirmedMock = {
+  rows: ref([]),
+  summary: ref({ match_id: '', unconfirmed_fields: 0, shot_candidates: 0, rally_candidates: 0, resolved_fields: 0 }),
+  total: ref(0),
+  ratio: ref<number | null>(null),
+  warn: ref(false),
+  hasDrafts: ref(false),
+  pending: ref(false),
+  loaded: ref(false),
+  error: ref<string | null>(null),
+  execute: unconfirmedExecute
+}
+vi.mock('~/composables/useDraftUnconfirmed', () => ({ useDraftUnconfirmed: () => unconfirmedMock }))
 
 const flowExecute = vi.fn()
 const flowMock = {

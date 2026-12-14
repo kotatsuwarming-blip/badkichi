@@ -1188,6 +1188,20 @@ export type Database = {
           shots_typed: number
         }[]
       }
+      stats_draft_unconfirmed: {
+        Args: {
+          p_group_id?: string
+          p_match_id?: string
+          p_match_ids?: string[]
+        }
+        Returns: {
+          match_id: string
+          rally_candidates: number
+          resolved_fields: number
+          shot_candidates: number
+          unconfirmed_fields: number
+        }[]
+      }
       stats_pair_rates: {
         Args: {
           p_group_id?: string
