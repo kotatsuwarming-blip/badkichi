@@ -245,7 +245,7 @@ dev への push と同じコミットの PR の run が二重に統合テスト�
 | db-lint | `supabase/**` |
 | security-audit | `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` |
 | lint-typecheck-test | 文書 (`docs/**`、`*.md`)、`.claude/**`、`.github/**`、`supabase/**` 以外のすべて (否定形。迷ったら走る) |
-| integration-test | `supabase/**`、`tests/integration/**`、`tests/setup/**`、`app/utils/**`、`app/types/**`、統合テストの設定、依存。**dev への push では走らない** (同じコミットの PR の run で見る) |
+| integration-test | `supabase/**`、`tests/integration/**`、`tests/setup/**`、`app/utils/**`、`app/types/**`、統合テストの設定、依存。**dev では走らない** (push も dispatch も。同じコミットの PR の run で見る) |
 
 `workflow_dispatch` (HARNESS-3 の起動し直し) は比較元が無いので全ジョブを走らせる。`ci.yml` 自体を変えたときも
 `gh workflow run ci.yml --ref <branch>` で全ジョブを 1 回通して確認する。

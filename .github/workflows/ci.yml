@@ -238,9 +238,9 @@ jobs:
     # secret 必須のため dependabot PR ではスキップし、赤化を防ぐ。
     # bump の実質検証は他ジョブ + マージ後の push (main/dev) の本ジョブで担保される。
     # 関係するパスに変更が無ければ走らない (changes.integration)。
-    # dev への push では走らない: 同じコミットの PR の run と二重になり、concurrency の待ち行列で
-    # 古い方が cancelled になる原因だった (2026-12-13〜14)。dev へのマージは画面の確認用で、統合テストは PR と main で見る。
-    if: ${{ github.actor != 'dependabot[bot]' && needs.changes.outputs.integration == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+    # dev では走らない (push も、gen-types の commit-back 後の workflow_dispatch も): 同じコミットの PR の run と二重になり、
+    # concurrency の待ち行列で古い方が cancelled になる原因だった (2026-12-13〜14)。dev へのマージは画面の確認用で、統合テストは PR と main で見る。
+    if: ${{ github.actor != 'dependabot[bot]' && needs.changes.outputs.integration == 'true' && github.ref != 'refs/heads/dev' }}
     environment: dev
     concurrency:
       group: integration-test-dev
