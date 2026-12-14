@@ -76,9 +76,9 @@ describe.skipIf(skip)('抜けの手動追加の保存 (persistManualServe): SSA-
     const copies = await userA.from('ai_predictions').select('id').eq('target_type', 'rally').eq('target_id', r1.data.rallyId)
     expect(copies.data).toEqual([])
 
-    // 2 本目: B がサーブ (= 1 本目は B が取った) → 1 本目の得点者 B、2 本目は B の右
+    // 2 本目: B がサーブ (= 1 本目は B が取った) → 1 本目の得点者 B、B は 1 点 (奇数) なので左から
     const s1 = stateForNextRally(s0, { isLet: false, pointWinner: null }, 'B')
-    expect(s1).toMatchObject({ servingTeam: 'B', serverPosition: 'right' })
+    expect(s1).toMatchObject({ servingTeam: 'B', serverPosition: 'left', score: { teamA: 0, teamB: 1 } })
     const r2 = await persistManualServe(userA, {
       matchId, setId, rallyNumber: 2, playbackMs: 40_000, state: s1, cameraNearTeam: 'A', prevRallyId: r1.data.rallyId, prevPointWinner: 'B', leadTimeMs: 1_000
     })
