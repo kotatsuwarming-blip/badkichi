@@ -1,0 +1,148 @@
+/**
+ * 解析ジョブの台帳 — video-analysis-job REQ-001 / 002 / 006 / 101 / 102 / 106 (VAJ-2 #137)
+ *
+ * SQL 関数 (service role 専用) の薄い包みと、1 段目の入力の写しを組む純関数。Vue に依存しないので、
+ * サーバー (server/utils/analysis、VAJ-3 以降) と統合テストが同じものを呼ぶ。呼ぶ側は service role のクライアントを渡す。
+ * - createServeJob: video-upload の ready (VU-4 の onVideoReady) と再実行が呼ぶ。原本の行から入力の写しを組み、queued のジョブを 1 件作る。
+ *   同じ動画・同じ段で待機中/実行中があれば 'active_job_exists' (REQ-102)。基盤の起動 (Modal) は VAJ-3 (startServeStage) がこの後に行う
+ * - transitionJob / progressJob / sweepTimeouts: 状態遷移は SQL 関数 1 か所 (queued → running | failed、running → done | failed)
+ * - analysisUsage: 動画分析数 (done だけ、REQ-006)
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, RequestedOutput } from '../../types/video-analysis-job'
+import type { CourtCorners } from '../../types/video-upload'
+
+export const CONTRACT_VERSION = 1
+/** 最初のサーブの時刻の直前から解析を始める (REQ-104)。既定 5 秒 */
+export const SERVE_LEAD_MS = 5_000
+/** 1 段目が要求する出力 (候補ファイルと特徴量。REQ-004: 特徴量は広く保存) */
+export const SERVE_OUTPUTS: RequestedOutput[] = ['candidates', 'features']
+
+/** 入力の写しを組むのに要る原本の列 (match_videos の Row の部分型) */
+export interface ServeInputSource {
+  content_md5: string
+  duration_ms: number
+  fps: number
+  width: number
+  height: number
+  rotation: number
+  first_serve_ms: number | null
+  match_end_ms: number | null
+  court_corners: unknown
+  camera_near_team?: 'A' | 'B' | null
+}
+
+export type BuildServeInputResult
+  = { ok: true, input: AnalysisInputSnapshot, totalMs: number }
+    | { ok: false, error: 'calibration_missing' | 'segment_missing' }
+
+function isCourtCorners(v: unknown): v is CourtCorners {
+  return !!v && typeof v === 'object' && Array.isArray((v as CourtCorners).points) && (v as CourtCorners).points.length === 4
+}
+
+/**
+ * 1 段目の入力の写し (REQ-003 / 104、純関数)。区間 = max(0, first_serve_ms − 5 秒) 〜 match_end_ms (無ければ動画の末尾)。
+ * 校正 (4 隅) が無ければ calibration_missing、最初のサーブの時刻が無ければ segment_missing (どちらも ready の条件なので通常は起きない)
+ */
+export function buildServeInput(v: ServeInputSource, leadMs = SERVE_LEAD_MS): BuildServeInputResult {
+  if (!isCourtCorners(v.court_corners)) return { ok: false, error: 'calibration_missing' }
+  if (v.first_serve_ms == null) return { ok: false, error: 'segment_missing' }
+  const from = Math.max(0, v.first_serve_ms - leadMs)
+  const to = Math.min(v.duration_ms, v.match_end_ms ?? v.duration_ms)
+  if (to <= from) return { ok: false, error: 'segment_missing' }
+  const rotation = ([0, 90, 180, 270] as const).includes(v.rotation as 0 | 90 | 180 | 270) ? (v.rotation as 0 | 90 | 180 | 270) : 0
+  return {
+    ok: true,
+    totalMs: to - from,
+    input: {
+      video: { content_md5: v.content_md5, duration_ms: v.duration_ms, fps: v.fps, width: v.width, height: v.height, rotation },
+      court_corners: v.court_corners,
+      segment: { from_ms: from, to_ms: to },
+      segments: null,
+      camera_near_team: v.camera_near_team ?? null,
+      players: null,
+      features_from_job_id: null
+    }
+  }
+}
+
+export type JobError = 'active_job_exists' | 'video_not_ready' | 'video_missing' | 'calibration_missing' | 'segment_missing' | 'invalid_transition' | 'job_not_found' | 'unknown'
+export type JobResult<T> = { ok: true, data: T } | { ok: false, error: JobError, detail: unknown }
+
+/** SQL 関数の例外の文言 ('<code>: ...') から code を取り出す */
+export function jobErrorCode(error: unknown): JobError {
+  const msg = (error as { message?: string } | null)?.message ?? ''
+  const m = /^(active_job_exists|video_not_ready|video_missing|invalid_transition|job_not_found|error_kind_required)\b/.exec(msg)
+  if (!m) return 'unknown'
+  return m[1] === 'error_kind_required' ? 'invalid_transition' : (m[1] as JobError)
+}
+
+export interface CreateServeJobInput {
+  matchVideoId: string
+  /** 'video-upload' / 'user:<uid>' */
+  by: string
+  provider?: AnalysisProvider
+}
+
+/** 1 段目のジョブを queued で作る (REQ-001)。原本は service role で読む (ready の検査は SQL 関数側でも行う) */
+export async function createServeJob(client: SupabaseClient, input: CreateServeJobInput): Promise<JobResult<AnalysisJob>> {
+  const { data: video, error } = await client.from('match_videos')
+    .select('id, status, deleted_at, content_md5, duration_ms, fps, width, height, rotation, first_serve_ms, match_end_ms, court_corners')
+    .eq('id', input.matchVideoId).maybeSingle()
+  if (error) return { ok: false, error: 'unknown', detail: error }
+  if (!video) return { ok: false, error: 'video_missing', detail: null }
+  if (video.status !== 'ready' || video.deleted_at) return { ok: false, error: 'video_not_ready', detail: { status: video.status } }
+  const built = buildServeInput(video as ServeInputSource)
+  if (!built.ok) return { ok: false, error: built.error, detail: null }
+  const res = await client.rpc('analysis_job_create', {
+    p_match_video_id: input.matchVideoId,
+    p_stage: 'serve' satisfies AnalysisStage,
+    p_requested_outputs: SERVE_OUTPUTS,
+    p_input: built.input,
+    p_total_ms: built.totalMs,
+    p_provider: input.provider ?? 'modal',
+    p_created_by: input.by
+  })
+  if (res.error) return { ok: false, error: jobErrorCode(res.error), detail: res.error }
+  return { ok: true, data: res.data as AnalysisJob }
+}
+
+export type TransitionPayload = {
+  provider_call_id?: string
+  duration_ms?: number
+  error_kind?: string
+  error_detail?: string
+  outputs?: unknown
+  worker_version?: string
+  duration_sec?: number
+  gpu_sec?: number
+  cost_estimate?: number
+}
+
+export async function transitionJob(client: SupabaseClient, jobId: string, to: 'running' | 'done' | 'failed', actor: string, payload: TransitionPayload = {}): Promise<JobResult<AnalysisJob>> {
+  const res = await client.rpc('analysis_job_transition', { p_job_id: jobId, p_to: to, p_actor: actor, p_payload: payload })
+  if (res.error) return { ok: false, error: jobErrorCode(res.error), detail: res.error }
+  return { ok: true, data: res.data as AnalysisJob }
+}
+
+export async function progressJob(client: SupabaseClient, jobId: string, processedMs: number): Promise<JobResult<true>> {
+  const res = await client.rpc('analysis_job_progress', { p_job_id: jobId, p_processed_ms: Math.max(0, Math.round(processedMs)) })
+  if (res.error) return { ok: false, error: 'unknown', detail: res.error }
+  return { ok: true, data: true }
+}
+
+/** 時間切れの掃除 (REQ-106)。落としたジョブを返す (基盤の停止は呼ぶ側) */
+export async function sweepTimeouts(client: SupabaseClient): Promise<JobResult<AnalysisJob[]>> {
+  const res = await client.rpc('analysis_jobs_sweep_timeouts')
+  if (res.error) return { ok: false, error: 'unknown', detail: res.error }
+  return { ok: true, data: (res.data ?? []) as AnalysisJob[] }
+}
+
+/** 動画分析数 (REQ-006)。メンバーの権限なら自 Group 分だけ、service role なら全件 */
+export async function analysisUsage(client: SupabaseClient, groupId?: string): Promise<JobResult<AnalysisUsageRow[]>> {
+  let q = client.from('analysis_usage').select('group_id, stage, month, done_count, gpu_sec, cost_estimate')
+  if (groupId) q = q.eq('group_id', groupId)
+  const res = await q
+  if (res.error) return { ok: false, error: 'unknown', detail: res.error }
+  return { ok: true, data: (res.data ?? []) as AnalysisUsageRow[] }
+}
