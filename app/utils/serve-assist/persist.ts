@@ -15,7 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../types/supabase'
 import type { Team, GameState } from '../rule-engine/types.ts'
 import type { ReviewCandidate } from './queue.ts'
-import { buildRejectItems, buildResolutionItems, copyValuesFor, shotInputSource, type ServeDecision } from './decision.ts'
+import { buildManualItems, buildRejectItems, buildResolutionItems, copyValuesFor, shotInputSource, type ServeDecision } from './decision.ts'
 
 type Client = SupabaseClient<Database>
 
@@ -127,6 +127,64 @@ export async function persistReject(client: Client, input: { matchId: string, ca
   const res = await client.rpc('resolve_ai_drafts', { p_match_id: input.matchId, p_items: items as unknown as Database['public']['Functions']['resolve_ai_drafts']['Args']['p_items'] })
   if (res.error) return fail('resolve', res.error)
   return { ok: true, data: res.data ?? [] }
+}
+
+export interface PersistManualServeInput {
+  matchId: string
+  setId: string
+  rallyNumber: number
+  /** 再生 (YouTube) 基準のサーブ時刻 */
+  playbackMs: number
+  /** rally が始まる時点の状態 (stateForNextRally の結果) */
+  state: GameState
+  cameraNearTeam: Team
+  prevRallyId: string | null
+  prevPointWinner: Team | null
+  leadTimeMs: number
+}
+
+/**
+ * 手動追加 (REQ-104): 疑い区間に候補が無い / どれも採らないとき、再生位置をサーブとして rally + 1 打目を作る。
+ * 候補が無いので写しは無く、判断は prediction_id = null の corrected 3 行 (start_ms / serving_team / server_position、REQ-011)。
+ * 1 打目の input_source は 'manual' (REQ-007)
+ */
+export async function persistManualServe(client: Client, input: PersistManualServeInput): Promise<PersistResult<PersistServeResult>> {
+  const { state } = input
+  if (input.prevRallyId && input.prevPointWinner) {
+    const { error } = await client.from('rallies')
+      .update({ point_winner: input.prevPointWinner, is_point_confirmed: true })
+      .eq('id', input.prevRallyId)
+    if (error) return fail('prev_rally', error)
+  }
+  const rallyIns = await client.from('rallies').insert({
+    set_id: input.setId,
+    rally_number: input.rallyNumber,
+    serving_team: state.servingTeam,
+    server_position: state.serverPosition,
+    server_player_id: state.server,
+    receiver_player_id: state.receiver,
+    camera_near_team: input.cameraNearTeam,
+    video_start_timestamp_ms: input.playbackMs,
+    is_let: false,
+    point_winner: null,
+    is_point_confirmed: false
+  }).select('id').single()
+  if (rallyIns.error || !rallyIns.data) return fail('rally', rallyIns.error)
+  const rallyId = rallyIns.data.id
+
+  const shotIns = await client.from('shots').insert({
+    rally_id: rallyId,
+    shot_number: 1,
+    video_timestamp_ms: input.playbackMs,
+    hit_player_id: state.server,
+    input_source: 'manual'
+  }).select('id').single()
+  if (shotIns.error || !shotIns.data) return fail('shot', shotIns.error)
+
+  const items = buildManualItems(rallyId, input.playbackMs, { team: state.servingTeam, side: state.serverPosition }, input.leadTimeMs)
+  const res = await client.rpc('resolve_ai_drafts', { p_match_id: input.matchId, p_items: items as unknown as Database['public']['Functions']['resolve_ai_drafts']['Args']['p_items'] })
+  if (res.error) return fail('resolve', res.error)
+  return { ok: true, data: { rallyId, shotId: shotIns.data.id, overrideId: null, resolutionIds: res.data ?? [] } }
 }
 
 export interface UndoServeInput {

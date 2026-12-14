@@ -1,0 +1,215 @@
+# video-analysis-job アーキテクチャ設計
+
+**作成日**: 2026-12-13 (VAJ-1、Issue #129、`/next-task`)
+**関連要件定義**: [requirements.md](../../spec/video-analysis-job/requirements.md) / [note.md](../../spec/video-analysis-job/note.md) / [acceptance-criteria.md](../../spec/video-analysis-job/acceptance-criteria.md)
+**親**: [video-upload-analysis](../../spec/video-upload-analysis/requirements.md) (契約 1: `ready` と署名 URL、契約 3: 出力ファイル)
+**隣**: [video-upload の設計](../video-upload/architecture.md) (台帳 `match_videos`、`onVideoReady`、`issueVideoReadUrl`)、[serve-start-assist の設計](../serve-start-assist/architecture.md) (`importCandidates`、候補ファイル v1)、[ai-draft-loop の設計](../ai-draft-loop/architecture.md) (`applyImport`、下書き JSON v1)
+**上位の決定**: ADR-020 §4 L1 / §6 / §7 (推論は運営のバッチから解析ジョブへ)、ADR-010 追補 2026-12-08 (サーバー処理を持てる 3 か所の 1 つ = ジョブの起動・完了処理。5 条件に従う)、ADR-014 追補 (秘密は Encrypted env)
+
+**【信頼性レベル凡例】**:
+- 🔵 要件定義 (EARS)・ADR・既存の設計・公式ドキュメントに根拠がある
+- 🟡 上記から妥当に補完した (値や方式は実装・運用で確定。「人が判断すること」に列挙)
+- 🔴 出典のない推測
+
+---
+
+## システム概要 🔵
+
+video-upload が `ready` にした動画 1 本に対し、**解析ジョブ**を台帳 (`analysis_jobs`) に起こし、GPU を持つ**解析ワーカー** (本体の外、Python) に「動画の取得先・コート 4 隅・区間・fps と向き・要求する出力」を渡す。ワーカーは**サーブ候補ファイル** (1 段目) か**ショット層の下書き JSON** (2 段目) と**数値特徴量**を返し、本体がそれを取り込んで (SSA-1 の `importCandidates`、A3 の `applyImport`) 利用者を確認へ導く。運営が手で入る経路は無い (REQ-302 不採用)。
+
+データエンジニア向けの構造: **ジョブキューの台帳 (Postgres) + 成果物のオブジェクトストア (R2、原本と同じバケット) + 外部のバッチ実行基盤 (GPU)**。本体 (Nuxt/Vercel) は**制御面**だけを持ち、バイト (動画・特徴量) はブラウザも本体も経由しない。ワーカーは DB にもバケットの鍵にも触れず、**署名 URL とジョブ専用のトークン**だけで動く (REQ-401 / NFR-102)。
+
+## 単位の範囲 (VAJ-1 〜 VAJ-5) 🔵
+
+| タスク | 内容 | 本設計の節 |
+|---|---|---|
+| #129 VAJ-1 | 本設計 (台帳・契約 v1・2 段の流れ・基盤・起動と完了の経路・時間切れ・費用) | 全体 |
+| #137 VAJ-2 | `analysis_jobs` / `analysis_job_events` のマイグレーションと RLS、`onVideoReady` で 1 段目のジョブ作成、二重実行の防止、分析数の記録 (手動登録は不採用) | §台帳、§起動 |
+| #138 VAJ-3 | ワーカー契約 v1 の実装 (入力の組み立て・署名 URL・出力用 PUT URL・コールバック・取り込み)、失敗と時間切れ | §契約、§経路、§失敗 |
+| #139 VAJ-4 | 2 段目のジョブ (区間の確定 → 下書き JSON → ai-draft-loop) | §2 段目 |
+| #140 VAJ-5 | 進捗表示・完了通知・費用の記録・失敗の案内・運営者のジョブ一覧 | §進捗、§費用、§運営 |
+
+## アーキテクチャパターン 🔵
+
+```
+video-upload ──onVideoReady──▶ 本体 (server/api/analysis/**、service role)
+                                 │ 1. analysis_jobs に queued (二重実行は部分一意索引で拒む)
+                                 │ 2. 入力を組む: 署名 URL (issueVideoReadUrl)、4 隅、区間、fps/向き、出力用 PUT URL、ジョブトークン
+                                 │ 3. 基盤の API を叩いて起動 → provider_call_id、running
+                                 ▼
+                           解析ワーカー (GPU 基盤、~/dev/badkichi-ai のコンテナ)
+                                 │ GET 動画 (署名 URL) → 正規化 → 検出 → 出力をバケットへ PUT (署名 URL)
+                                 │ 進捗 / 完了 / 失敗 を本体のコールバックへ (ジョブトークン)
+                                 ▼
+                           本体の完了処理: 出力を読み、importCandidates (1 段目) / applyImport (2 段目)、done、分析数 +1、通知
+```
+
+- **ジョブは「入力の写し」を持つ。** 台帳の `input` に、URL と鍵以外の入力 (4 隅・区間・fps・向き・要求する出力・契約の版) をそのまま残す。再実行は同じ写しから新しいジョブを作れる (REQ-101)。
+- **ワーカーに渡すのは期限つきの URL とトークンだけ。** 動画の GET (12 時間、video-upload の `issueVideoReadUrl`)、成果物の PUT (`analysis/<job_id>/...` のキーに限定、12 時間)、コールバック用のジョブトークン (そのジョブの id にだけ効く HMAC)。DB・service role・バケットの鍵は渡さない。
+- **完了処理は本体で冪等に。** ワーカーの完了コールバックは「成果物がバケットに揃った」の合図で、本体が読み直して取り込む。取り込みの冪等性は `batch_id = ジョブ id` で消費側が保証する (SSA-1 duplicate、A3 duplicate / hash_mismatch)。コールバックが二重に来ても結果は同じ。
+- **押しと引きの両方。** 進捗と完了はワーカーからの**押し (コールバック)** を主にし、本体側は**引き (読み出し時の時間切れ判定 + 日次の掃除)** で取り残しを拾う。Vercel の Hobby プランでは Cron が 1 日 1 回なので、NFR-002 (30 秒以内の進捗) はコールバックで満たす。
+
+### コンポーネント構成
+
+| 層 | 役割 | 技術 |
+|---|---|---|
+| 台帳 (VAJ-2) | `analysis_jobs` (現在の状態)、`analysis_job_events` (追記の履歴)、分析数のビュー | Supabase Postgres、RLS は `matches.group_id` 経由 |
+| サーバー (VAJ-2〜5) | `server/api/analysis/**`: 起動・コールバック・再実行・時間切れ・一覧。`server/utils/analysis/*`: 入力の組み立て、基盤の呼び出し、完了処理 | Nitro、`serverSupabaseServiceRole`、`@aws-sdk/s3-request-presigner` (video-upload と共用) |
+| ワーカー (badkichi-ai 側、#142) | 1 コマンドで入力 JSON → 出力一式。中身は `~/dev/badkichi-ai` の検出パイプライン | Python、コンテナ (CUDA)、GPU 基盤の SDK |
+| 成果物 | 候補ファイル v1、下書き JSON v1、特徴量 (Parquet / npz)、ログ、処理時間 | 原本と同じ R2 バケットの `analysis/` 配下 |
+| 消費側 | `importCandidates` (SSA-1)、`applyImport` (A3)、ラリー確認 (SSA-2)、ai-draft-loop の確認 (ADL-3) | 既存のサーバー内関数 |
+| 画面 (VAJ-5) | 試合画面の状態・進捗・導線、失敗の案内、運営者の一覧 | Nuxt UI、`useAnalysisJobs(matchId)` (SELECT は RLS) |
+
+## 2 段の流れ 🔵
+
+| 段 | 契機 | 入力 | 出力 | 消費 |
+|---|---|---|---|---|
+| 1 段目 `serve` | video-upload の `ready` (`onVideoReady`)。再実行は利用者の操作 (REQ-101 / 103) | 動画全体のうち試合区間 (REQ-104: `first_serve_ms` の数秒前 〜 `match_end_ms` または末尾)、4 隅、fps / 向き | サーブ候補ファイル v1、特徴量 (区間全体の骨格・シャトル・射影・音) | `importCandidates` → ラリー確認 (SSA-2) |
+| 2 段目 `shots` | **セットの確定** (ラリー確認でセットを閉じた = 本数が最終得点と一致、SSA-4 REQ-009 / 203) ごとに 1 ジョブ 🟡。訂正は次のジョブにまとめる。手動の「下書きを作り直す」も同じ経路 | 確定した rally の区間の列 `{rally_id, start_ms, end_ms}` (end は次の rally の start か終了の参考値)、1 段目の特徴量の参照 (再計算を省く)、任意で「枠 → 選手」の対応 (REQ-304) | 下書き JSON v1 (`shot_candidate` + `rally` の項目)、該当区間の特徴量 | `applyImport` → ai-draft-loop の確認 (ADL-3) |
+
+**2 段目の粒度の決定 🟡 (人が判断すること 2)**: 1 ラリーごとに起こすと GPU のコールドスタート (10〜60 秒) と最低課金が 1 ラリー (平均 20 秒の映像) のたびにかかり、1 ゲーム 40 ラリーで起動が 40 回になる。試合の確認完了まで待つと、利用者はラリー確認を全部終えるまでショットの下書きを見られない。**セット単位**なら 1 試合 2〜3 回で、セットを閉じた時点で区間が確定していて、次のセットを確認している間に 2 段目が走る。訂正 (区間を動かした) は差し替え規則 (REQ-103) に従い、次のセットのジョブに「訂正分の区間」を同梱するか、確認完了時に 1 回まとめる。
+
+## 台帳 (VAJ-2) 🔵
+
+DDL は [database-schema.sql](database-schema.sql)。要点:
+
+### `analysis_jobs`
+
+| 列 | 型 | 根拠 |
+|---|---|---|
+| id, match_id → matches, match_video_id → match_videos | uuid | REQ-001 |
+| stage | `serve` / `shots` | 2 段 (REQ-107) |
+| status | `queued` / `running` / `done` / `failed` | REQ-001 / 002 |
+| requested_outputs | text[] (`candidates` / `draft` / `features`) | REQ-001 / 004 |
+| input | jsonb (`AnalysisInputSnapshot`: 4 隅・区間・fps・向き・segments・contract_version。URL とトークンは含めない) | REQ-003 / 101 (再実行の材料) |
+| contract_version, worker_version | integer, text | NFR-301 (`worker_version` は完了時にワーカーが報告) |
+| provider, provider_call_id | text | 基盤の呼び出し id (停止・照会に使う、REQ-106) |
+| progress_ms, total_ms | integer | REQ-002 / 202 |
+| started_at, finished_at, deadline_at | timestamptz | REQ-106 (`deadline_at = started_at + min(5 × 動画の長さ, 24 h)`) |
+| error_kind, error_detail | text | REQ-101: `video_unreadable` / `calibration_missing` / `internal` / `timeout` / `contract_mismatch` / `provider` / `no_candidates` (完了扱いの印は `outputs.counts`) |
+| outputs | jsonb (`AnalysisOutputManifest`: 成果物のキー・版・件数・ハッシュ) | REQ-004 / 005 |
+| duration_sec, gpu_sec, cost_estimate | integer, integer, numeric | REQ-303 (運営者だけ。列は RLS では隠せないので画面で出さない。運営者向けの一覧は service role) |
+| created_by, created_at, updated_at | | `created_by` は `video-upload` (自動) / `user:<uid>` (再実行) / `serve-start-assist` (2 段目) |
+
+- **二重実行の防止 (REQ-102)**: 部分一意索引 `(match_video_id, stage) WHERE status IN ('queued', 'running')`。INSERT が失敗したら「実行中のジョブがある」。
+- **分析数 (REQ-006)**: ビュー `analysis_usage` = Group × 月 × stage の `done` 件数 (`failed` は数えない。`no_candidates` は `done`)。billing が入ったら上限はこのビューを見る (REQ-201)。
+- **書けるのはサーバーだけ**: INSERT / UPDATE / DELETE のポリシーを置かない。SELECT はメンバー。ワーカーは DB に触らない。
+
+### `analysis_job_events` (追記のみ)
+
+`id, job_id, kind, actor, payload, created_at`。kind: `queued` / `started` / `progress` / `output_received` / `imported` / `done` / `failed` / `timeout` / `cancelled` / `retried`。進捗は 1 行ずつ足すと増えるので、**進捗は `analysis_jobs.progress_ms` の更新だけ**にし、events には `started` と `done` / `failed` と取り込みの結果だけ残す 🟡。アプリ内通知 (REQ-301) は `done` / `failed` のイベントを試合一覧で読む (VAJ-5)。
+
+## ワーカー契約 v1 (VAJ-3) 🔵
+
+詳細は [worker-contract-v1.md](worker-contract-v1.md)、型は [interfaces.ts](interfaces.ts)。要点:
+
+- **入力** (`WorkerJobInput`): `job_id`、`stage`、`contract_version: 1`、`video: { url (署名 GET、12 h), duration_ms, fps, width, height, rotation }`、`court_corners`、`segment: { from_ms, to_ms }` (1 段目) または `segments: [{ rally_id, from_ms, to_ms }]` (2 段目)、`requested_outputs`、`outputs: { put_urls: { candidates, draft, features_manifest, features_prefix, log }, prefix }` (署名 PUT)、`callback: { base_url, token }`、`players?: [{ box, player_id }]` (REQ-304、任意)、`features_from?: { manifest_url }` (2 段目が 1 段目の特徴量を再利用)。
+- **出力**: ワーカーはバケットの `analysis/<job_id>/` に `candidates.json` (候補ファイル v1)、`draft.json` (下書き JSON v1)、`features/manifest.json` + `features/*.parquet` (骨格・シャトル座標・コート射影・音の立ち上がり、抽出モデルの版つき)、`log.txt` を PUT し、完了コールバックに**マニフェスト** (`AnalysisOutputManifest`: 各ファイルのキー・sha256・大きさ・版・件数、`worker_version`、`duration_sec`、`gpu_sec`) を送る。
+- **コールバック** (`callback.base_url` + ジョブトークン): `POST /progress { processed_ms }` (30 秒に 1 回以上)、`POST /complete { manifest }`、`POST /fail { error_kind, detail }`。トークンは `HMAC(NUXT_ANALYSIS_CALLBACK_SECRET, job_id)` で、そのジョブにしか効かず、ジョブが終わると無効。
+- **正規化** (REQ-007): ワーカーの中で 1280 幅・30 fps に揃え、縦向きは `rotation` で回す。**時刻は元の動画の ms で返す** (候補ファイル v1 の `t_ms`、下書き JSON の `start_ms` / `timestamp_ms`)。
+- **選手名は渡さない・返さない** (REQ-401): 入力は `player_id` (uuid) と枠だけ、出力はスロットとチーム、`hit_player_id` は uuid。
+- **版** (NFR-301): 入力の `contract_version`、出力ごとの `version` (候補 1、下書き 1、特徴量 1)。本体が知らない版は `contract_mismatch` で失敗にする。ワーカーの版 `worker_version` (例: `badkichi-ai@2026-12-13+serve-v3`) は `ai_model_version` に写す。
+
+## 起動と完了の経路 (VAJ-3) 🔵
+
+```
+1. onVideoReady(match_video_id)  [video-upload → server/utils/analysis/start.ts]
+   ├ analysis_jobs INSERT (queued)  … 部分一意索引で二重を拒む (REQ-102)
+   ├ 入力を組む: issueVideoReadUrl (12 h)、出力用 PUT URL (analysis/<job_id>/*、12 h)、ジョブトークン
+   ├ 基盤の API を叩く (provider_call_id)、status = running、started_at、deadline_at
+   └ 失敗 (基盤が受け付けない) → failed (provider)
+2. ワーカー: GET 動画 → 解析 → PUT 成果物 → POST /complete {manifest}
+3. 本体の完了処理 [server/api/internal/analysis/jobs/:id/complete]
+   ├ トークン検証、status が running であること (そうでなければ 409 で無視 = 冪等)
+   ├ マニフェストの版を検査 (contract_mismatch なら failed)
+   ├ 成果物を読む (service role の GET)。sha256 を照合
+   ├ 1 段目: importCandidates({ matchId, batchId: job_id, file, aiModelVersion: worker_version })
+   │  2 段目: applyImport(draft json)  (batch_id = job_id、input_hash = 動画の md5 + 区間)
+   ├ status = done、outputs、duration_sec / gpu_sec / cost_estimate、finished_at、イベント done
+   └ 通知 (REQ-301): イベントを試合一覧が読む。試合画面に「ラリー確認へ」の導線 (REQ-002)
+```
+
+- **基盤の選定 🔵 (人が判断すること 1、2026-12-14 作者が Modal で決定)**: 下の表。
+  - 遅くてよい処理でも安くはならない (秒単位の従量なので、CPU で 13 時間かけるより GPU で 1 時間の方が安いか同じ)。Vercel の関数は Hobby 300 秒 / Pro 800 秒で GPU が無く、長い解析の置き場にはならない。
+  - **1 段目 (サーブ場面) は姿勢と静止の判定だけの軽い処理で分単位を狙う** (続きのラリー確認が待つ)。**2 段目 (ショット) は急がない**ので一番安い GPU (T4) と同時実行 1 で足りる。
+  - 費用の見立て: 1 時間の試合 1 本で 2 段合わせて $0.3〜0.6 の桁 (実測で更新)。Modal の無料プランの月 $30 の枠に収まる間は 0 円。
+  - 契約はワーカーの置き場所を限定しない (署名 URL とジョブトークンだけで動く) ので、検証の期間は作者の Mac をワーカーにしてもよい。本体側の変更は無い。
+- **起動は本体のサーバーから** (NFR-102)。基盤の API キーは Vercel の Encrypted env (`NUXT_ANALYSIS_PROVIDER_API_KEY`)。
+- **署名 URL の期限と 24 時間のジョブ**: 動画の GET は 12 時間。ワーカーは最初に動画を取り切る (ローカルに置く) ので、再発行の口は作らない 🟡。成果物の PUT URL も 12 時間だが、処理が長引いたときのために `POST /renew-urls` を契約に残す (VAJ-3 で必要なら実装)。
+
+### 実行基盤の候補 🟡
+
+| 候補 | 起動の形 | GPU の単価の桁 (1 時間) | 起動 (コールドスタート) | 秘密と最小権限 | 所見 |
+|---|---|---|---|---|---|
+| **Modal** (推奨) | Python の関数をデプロイ、HTTP か SDK で `spawn` → call id。Webhook 無しでも本体がコールバックを受ける形で足りる | T4 約 $0.6、A10G 約 $1.1、A100 約 $2.8 (従量、秒単位) | 数秒〜数十秒 (イメージはキャッシュ) | Secrets を関数に注入。ジョブごとの URL / トークンは入力で渡すので、関数に恒久の鍵は要らない | Python 中心で `~/dev/badkichi-ai` のコードがそのまま載る。GPU 待ちが少ない。1 ジョブの上限時間を設定できる (REQ-106 の二重の守り) |
+| RunPod Serverless | コンテナを登録、REST で `run` → id、`status` で照会、Webhook 可 | A4000 約 $0.4、A5000 約 $0.5、A100 約 $2 | 数十秒〜 (コールドスタートは Modal より揺れる) | 同上 | 安い。コンテナ運用は自前。待機中のワーカーを 0 にできる |
+| Fly.io GPU Machines | Machine を作って起動・停止 (REST)、常駐か都度 | A10 約 $1.5、L40S 約 $2.5 | Machine の起動 10〜30 秒 | 同上 | 本体の近くに置けるが、ジョブ基盤の機能 (キュー・再試行・上限時間) は自前 |
+| (比較) Vercel の関数で推論 | — | GPU 無し、実行時間の上限 | — | — | 不可 (REQ-402、ADR-014) |
+
+決定: **Modal** 🟡。理由は (1) ワーカーの中身が Python で、関数 1 つと Dockerfile 相当の定義だけで載る、(2) ジョブごとの上限時間・再試行・同時実行数を基盤側で持てる (REQ-106 の二重の守り、EDGE-201)、(3) 秒単位の従量で、常駐ゼロ。費用 (REQ-303) は Modal の call の `gpu_sec` を完了報告に含めさせ、`runtimeConfig.analysis.gpuPricePerSec` と掛ける (単価は運用で更新)。切り替えは `server/utils/analysis/provider.ts` の 1 ファイル (`startJob` / `cancelJob` / `describeJob`) に閉じ、RunPod へは同じ契約で移れる。
+
+## 失敗・時間切れ・再実行 (VAJ-3 / VAJ-5) 🔵
+
+| 事象 | 検知 | 台帳 | 利用者に見せる (NFR-201) |
+|---|---|---|---|
+| 動画が読めない / 校正が無い / 内部エラー | ワーカーの `POST /fail` | `failed` + `error_kind` | 種類と「撮り直し / 校正のやり直し / 再実行 / 運営へ連絡」 |
+| 時間切れ (REQ-106) | (a) 読み出し時 `status = running AND now() > deadline_at` → その場で `failed (timeout)` に落とす (`GET by-match` と運営者の一覧)、(b) 日次の掃除 `POST /api/internal/analysis/sweep` (Cron)、(c) 基盤側の上限時間 | `failed (timeout)`、`cancelJob(provider_call_id)` | 「時間切れ。再実行できます」 |
+| 契約の不一致 (EDGE-204) | 完了処理のマニフェスト検査 | `failed (contract_mismatch)` | 「運営が対応中」+ 運営者に通知 |
+| 候補 0 件 (REQ-105) | 完了処理 (`counts.normal = 0`) | `done` (`outputs.counts`) | 撮影条件の確認 → 撮影ガイド (BL-008) |
+| ワーカー異常終了 (EDGE-201) | 時間切れと同じ + 運営者の「手で失敗にする」(NFR-302、`POST /api/analysis/jobs/:id/fail` 運営者だけ) | `failed (internal)` | 同上 |
+| 実行中に原本が削除 (EDGE-203) | 何もしない。ワーカーは取得済みなら完走し、成果物は保存する | `done` | — |
+
+再実行 (REQ-101 / 103): `POST /api/analysis/jobs { match_video_id, stage }` (利用者、メンバー確認)。原本が `ready` でなければ 409 と再アップロードの案内 (REQ-203)。新しいジョブ id = 新しい `batch_id` なので、消費側の置き換え規則 (SSA REQ-112 / ai-draft-loop REQ-103) がそのまま効く。実行中があれば 409 (REQ-102)。
+
+## 進捗と通知 (VAJ-5) 🔵
+
+- ワーカーが `POST /progress { processed_ms }` を 30 秒に 1 回以上 (NFR-002)。本体は `progress_ms` を更新するだけ (events には残さない)。
+- 画面は `analysis_jobs` を RLS で SELECT し、Supabase Realtime (`postgres_changes` on `analysis_jobs`) で更新を受ける 🟡。Realtime が無くても 30 秒ごとの再読み込みで NFR-002 は満たす。
+- 推定の解析時間 (NFR-202) = `total_ms × 係数` (既定 1.5、`runtimeConfig.analysis.etaFactor`、実測で更新)。
+- 完了通知 (REQ-301): 試合一覧で `analysis_job_events` の `done` / `failed` のうち「まだ見ていないもの」(`seen_at` はクライアントの localStorage 🟡) をバッジで出す。試合画面には「ラリー確認へ」(1 段目) / 「注釈の確認へ」(2 段目)。
+
+## 費用と運営者 (VAJ-5) 🔵
+
+- `duration_sec` (ワーカーの実測)、`gpu_sec` (基盤の報告)、`cost_estimate = gpu_sec × 単価` を完了処理で書く (REQ-303)。
+- 運営者のジョブ一覧 (NFR-302): `GET /api/analysis/admin/jobs` (service role、呼べるのは運営者 = `runtimeConfig.analysis.operatorUserIds` 🟡)。全 Group の状態・失敗率・処理時間・費用。「実行中のまま」を手で失敗にする操作もここ。利用者の画面には費用を出さない。
+- 分析数 (REQ-006) はビュー `analysis_usage`。billing (ADR-019) が入ったら `POST /api/analysis/jobs` の冒頭で上限を見る (REQ-201)。
+
+## 保護 (NFR-101 / 102、REQ-401) 🔵
+
+- 台帳の SELECT はメンバー (RLS)。書くのはサーバーだけ。
+- ワーカーは**そのジョブの**: 動画の GET URL、`analysis/<job_id>/` への PUT URL、コールバック用トークン、しか持たない。別の試合・別の Group・選手名には届かない。
+- コールバックは `Authorization: Bearer <job token>`、本体は `job_id` から HMAC を再計算して照合。`status = running` 以外は 409。
+- 成果物は原本と同じバケットの `analysis/` 配下。利用者には URL を渡さない (本体が読んで取り込む)。特徴量は原本の削除後も残す (REQ-004。原本の hold とは独立)。
+- 秘密 (ADR-014 追補に足す): `NUXT_ANALYSIS_PROVIDER_API_KEY` (基盤)、`NUXT_ANALYSIS_CALLBACK_SECRET` (トークンの HMAC)、`NUXT_ANALYSIS_CALLBACK_BASE_URL` (ワーカーから見た本体の URL。Preview では Preview の URL)。
+
+## ADR-010 追補の 5 条件への対応 🔵
+
+| 条件 | 本設計 |
+|---|---|
+| 1. 秘密はサーバー側 runtimeConfig だけ | 上の 3 つ + video-upload の S3 の鍵。クライアントバンドルに入れない (`server/utils/analysis/**`) |
+| 2. 最初に利用者とメンバー確認、その後に service role | 利用者が呼ぶルート (再実行、一覧) は `serverSupabaseUser` → メンバー確認。内部ルート (コールバック、掃除) は利用者の代わりにジョブトークン / `x-cron-secret` を照合 |
+| 3. SSR の読みには使わない | 台帳の読みは RLS 下の composable (`useAnalysisJobs`)。サーバーは書く・署名する・基盤と話すだけ |
+| 4. SQL 関数 + RLS の二重の守り | `analysis_jobs` はクライアントから書けない。状態遷移は SQL 関数 `analysis_job_transition(job_id, to_status, ...)` に閉じ、不正な遷移 (done → running など) を関数が拒む |
+| 5. 統合テストは dev の DB とバケットで CI | ワーカーの代わりに**フェイクのワーカー** (テストが成果物を PUT し、コールバックを叩く) で起動 → 完了 → 取り込みを 1 本通す。基盤は `provider = 'fake'` で呼ばない |
+
+## 採用しなかった選択肢
+
+| 案 | 却下理由 |
+|---|---|
+| ワーカーが DB (service role) を直接更新する | ワーカーに恒久の鍵を渡すことになる (REQ-401 / NFR-102)。コールバック + ジョブトークンなら漏れてもそのジョブだけ |
+| 本体がポーリングで基盤の状態を見る (コールバック無し) | Vercel Hobby の Cron は 1 日 1 回。30 秒以内の進捗 (NFR-002) が出せない。ポーリングは掃除 (時間切れ) にだけ使う |
+| 1 ラリーごとに 2 段目を起こす | コールドスタートと最低課金が 1 ゲーム 40 回。セット単位に |
+| 試合の確認完了まで 2 段目を待つ | ラリー確認が全部終わるまでショットの下書きが見えない。セット単位なら次のセットを確認している間に走る |
+| 成果物を Supabase Storage に置く | バケットが 2 つになり、鍵も 2 組。原本と同じ R2 に `analysis/` 配下で置けば署名 URL の仕組みも同じ |
+| 候補ファイルを DB の jsonb に直接保存する | 特徴量 (数十 MB) は DB に向かない。成果物は全部バケット、DB にはマニフェストだけ |
+| 運営者が手元で作った候補の手動登録 (REQ-302) | 不採用 (作者決定 2026-12-08) |
+| 2 段目で動画を再取得して再解析する | 1 段目の特徴量 (骨格・シャトル座標) を `features_from` で渡して再利用する。原本が消えていても 2 段目が動く (REQ-004 の狙い) 🟡。再計算が要る場合 (モデルの版が変わった) は `requested_outputs` に `features` を含めて動画から |
+
+## 人が判断すること
+
+1. **実行基盤を Modal にする** (2026-12-14 決定済み。RunPod / Fly GPU との比較は上の表。単価は 2026-12 時点の桁で、契約前に確認する)。アカウント作成と API キーの発行、Vercel Encrypted env / CI Secrets への投入は作者の操作。切り替えは `provider.ts` の 1 ファイル。
+2. **2 段目はセット単位** (セットを閉じたとき)。訂正は次のジョブか確認完了時にまとめる。
+3. **コールバック方式** (ワーカー → 本体、ジョブトークン)。ワーカーは DB に触らない。
+4. **特徴量は原本の削除後も残す**、置き場は同じバケットの `analysis/<job_id>/features/`。利用者の削除要求 (video-upload REQ-010) では消さない (解析結果と同じ扱い)。消すなら別の要件。
+5. 費用の単価と推定係数は runtimeConfig の仮の値。運営者の判定は `operatorUserIds` (仮。管理者ロールが入れば置き換え)。
+6. 2 段目で 1 段目の特徴量を再利用する契約 (`features_from`) を v1 に含めた。ワーカー側 (#142) の実装の負担になるなら v1 では「動画から再解析」だけにして `features_from` を任意のまま使わない。

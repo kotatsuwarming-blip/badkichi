@@ -10,6 +10,10 @@ description: プロダクトループ L2 の計画係。マージ済みの ADR /
 
 ## 0. 読むもの
 
+- **最初に DB のマイグレーションの状態を見る** (HARNESS-4、ADR-003 追補 2026-12-13)。`gh run list --workflow migrate-prd.yml --limit 1 --json databaseId,conclusion,headSha` と `gh run list --workflow migrate-dev.yml --limit 1 --json databaseId,conclusion,headSha` を実行し、どちらかの `conclusion` が `failure` なら:
+  - 同じ run の inbox が無いことを確かめ (`gh issue list --label loop:inbox --state open --search "run <databaseId>"`)、無ければ `gh issue create --label loop:inbox --title "blocked: <prd|dev> マイグレーション失敗 (run <databaseId>)" --body "<種類: blocked / 発生元: migrate-<env>.yml / 何が起きたか: <gh run view <id> --log-failed の要点> / 試したこと: なし (DB の状態は人が確認) / 決まっていれば進める問い: 修正マイグレーションを足すか、Actions から手動で再実行するか>"` で 1 件立てる。
+  - **そこで止まる** (手順 1 以降と `/next-task` に進まない)。報告は inbox の番号と失敗した run の URL だけ。DB の状態が main と食い違ったまま次の周を回すと、マイグレーションを含む PR が積み上がり、統合テストも本番も不正確になる (2026-12-08〜13 に 3 回失敗して 5 日気づかなかった、PR #162)。
+  - `in_progress` / `queued` は失敗ではない。`cancelled` も失敗として扱う (concurrency で落ちた run は人が再実行する)。
 - `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4、§8
 - `docs/rule/story-splitting.md` (ストーリー → 単位の分割基準)
 - `docs/backlog/progress/` の最新のファイル (`*-refill.md`、または直近の周のファイルの「補充」の節) で、前回見た main のコミットを知る。無ければ `docs/backlog/progress.md` 末尾の補充の行 (2026-12-06 までの履歴)

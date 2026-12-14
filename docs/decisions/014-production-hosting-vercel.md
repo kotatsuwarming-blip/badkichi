@@ -188,3 +188,15 @@ ADR-010 追補 (2026-12-08) で `server/api/**` を持つことにした。video
 | `NUXT_CRON_SECRET` | ランダム文字列 | Vercel Cron → `/api/internal/videos/purge` の照合 |
 
 Vercel Cron (`vercel.json` の `crons`) は 1 日 1 回 purge を呼ぶ。Hobby プランは 1 日 1 回まで。
+
+### 追補 (2026-12-13): video-analysis-job の秘密
+
+VAJ-1 (#129) の設計で、解析ジョブの起動・完了処理 (ADR-010 追補の 3 か所の 1 つ) が使う秘密を足す。同じく Vercel の **Encrypted** env と CI Secrets だけ。
+
+| 変数 | 値 | 備考 |
+|---|---|---|
+| `NUXT_ANALYSIS_PROVIDER_API_KEY` | GPU 基盤 (Modal) の API トークン | ジョブの起動・停止・照会。dev / prd で別のワークスペースかトークン |
+| `NUXT_ANALYSIS_CALLBACK_SECRET` | ランダム文字列 | ワーカー → 本体のコールバックのジョブトークン (HMAC) の鍵 |
+| `NUXT_ANALYSIS_CALLBACK_BASE_URL` | 本体の URL (`https://badkichi.vercel.app`) | ワーカーから見た本体。Preview で試すときは Preview の URL |
+
+Cron は video-upload の purge と同じ `vercel.json` の `crons` に `/api/internal/analysis/sweep` (1 日 1 回) を足す。
