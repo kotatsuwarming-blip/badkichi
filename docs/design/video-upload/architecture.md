@@ -203,6 +203,12 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 D2「MVP の本番コードでは service role を使わない・server route を作らない」を改訂する ([追補 2026-12-08](../../decisions/010-supabase-ssr-csr-boundary.md))。
 許す範囲: video-upload (`server/api/videos/**`) と video-analysis-job (ジョブ完了処理)。条件: (1) 秘密は server 側 runtimeConfig だけ、(2) ルートは最初に `serverSupabaseUser` と Group メンバー確認、(3) service role はその後にだけ使う、(4) SSR のデータ取得には使わない (読みは RLS の isomorphic composable のまま)。
 
+## 実装での差分 (VU-2 #130、2026-12-13) 🔵
+
+migration `20261213120000_video_upload_match_videos.sql` は本設計の DDL を転写した。差分: `match_videos.match_id` に ON DELETE CASCADE (試合の物理削除で原本の行も消す。製品は論理削除)、`status = deleted` のとき理由と操作元を必須に、削除記録の SQL 関数 `video_mark_deleted(match_video_id, reason, by)` を追加 (サーバーはオブジェクトを消した後にこれを呼ぶ。DVC 登録済みなら `dvc_orphaned` も残す)、`video_add_hold` のイベントを「新しく付いたとき」と「削除予定を取り消したとき」に分け、`video_clear_hold` を冪等に、`video_storage_usage` の集計を直した。TS の包みは `app/utils/video-upload/holds.ts` (service role のクライアントを渡す。サーバールートは VU-4 / VU-5 で)。
+
+**注意 (inbox #170)**: `matches.eval_holdout` のトリガは、学習同意の無い原本がある試合では例外を投げる (REQ-106)。ai-draft-loop の `applyImport` が 5 試合に 1 を自動で `eval_holdout = true` にする (REQ-019) ので、取り込み側で「学習同意のある原本がある試合だけ」を選ぶ必要がある。
+
 ## 採用しなかった選択肢
 
 | 案 | 却下理由 |
