@@ -97,6 +97,153 @@ export type Database = {
           },
         ]
       }
+      analysis_job_events: {
+        Row: {
+          actor: string
+          created_at: string
+          id: string
+          job_id: string
+          kind: string
+          match_id: string
+          payload: Json | null
+          seq: number
+        }
+        Insert: {
+          actor: string
+          created_at?: string
+          id?: string
+          job_id: string
+          kind: string
+          match_id: string
+          payload?: Json | null
+          seq?: never
+        }
+        Update: {
+          actor?: string
+          created_at?: string
+          id?: string
+          job_id?: string
+          kind?: string
+          match_id?: string
+          payload?: Json | null
+          seq?: never
+        }
+        Relationships: [
+          {
+            foreignKeyName: "analysis_job_events_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "analysis_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "analysis_job_events_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      analysis_jobs: {
+        Row: {
+          contract_version: number
+          cost_estimate: number | null
+          created_at: string
+          created_by: string
+          deadline_at: string | null
+          duration_sec: number | null
+          error_detail: string | null
+          error_kind: string | null
+          finished_at: string | null
+          gpu_sec: number | null
+          id: string
+          input: Json
+          match_id: string
+          match_video_id: string
+          outputs: Json | null
+          progress_ms: number
+          provider: string
+          provider_call_id: string | null
+          requested_outputs: string[]
+          stage: string
+          started_at: string | null
+          status: string
+          total_ms: number
+          updated_at: string
+          worker_version: string | null
+        }
+        Insert: {
+          contract_version?: number
+          cost_estimate?: number | null
+          created_at?: string
+          created_by: string
+          deadline_at?: string | null
+          duration_sec?: number | null
+          error_detail?: string | null
+          error_kind?: string | null
+          finished_at?: string | null
+          gpu_sec?: number | null
+          id?: string
+          input: Json
+          match_id: string
+          match_video_id: string
+          outputs?: Json | null
+          progress_ms?: number
+          provider: string
+          provider_call_id?: string | null
+          requested_outputs: string[]
+          stage: string
+          started_at?: string | null
+          status?: string
+          total_ms: number
+          updated_at?: string
+          worker_version?: string | null
+        }
+        Update: {
+          contract_version?: number
+          cost_estimate?: number | null
+          created_at?: string
+          created_by?: string
+          deadline_at?: string | null
+          duration_sec?: number | null
+          error_detail?: string | null
+          error_kind?: string | null
+          finished_at?: string | null
+          gpu_sec?: number | null
+          id?: string
+          input?: Json
+          match_id?: string
+          match_video_id?: string
+          outputs?: Json | null
+          progress_ms?: number
+          provider?: string
+          provider_call_id?: string | null
+          requested_outputs?: string[]
+          stage?: string
+          started_at?: string | null
+          status?: string
+          total_ms?: number
+          updated_at?: string
+          worker_version?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "analysis_jobs_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "analysis_jobs_match_video_id_fkey"
+            columns: ["match_video_id"]
+            isOneToOne: false
+            referencedRelation: "match_videos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       group_invitations: {
         Row: {
           code: string
@@ -1061,7 +1208,25 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      analysis_usage: {
+        Row: {
+          cost_estimate: number | null
+          done_count: number | null
+          gpu_sec: number | null
+          group_id: string | null
+          month: string | null
+          stage: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "matches_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
       ai_draft_apply_current_value: {
@@ -1112,6 +1277,131 @@ export type Database = {
           total_lead_time_ms: number
           unresolved_count: number
         }[]
+      }
+      analysis_job_create: {
+        Args: {
+          p_created_by: string
+          p_input: Json
+          p_match_video_id: string
+          p_provider: string
+          p_requested_outputs: string[]
+          p_stage: string
+          p_total_ms: number
+        }
+        Returns: {
+          contract_version: number
+          cost_estimate: number | null
+          created_at: string
+          created_by: string
+          deadline_at: string | null
+          duration_sec: number | null
+          error_detail: string | null
+          error_kind: string | null
+          finished_at: string | null
+          gpu_sec: number | null
+          id: string
+          input: Json
+          match_id: string
+          match_video_id: string
+          outputs: Json | null
+          progress_ms: number
+          provider: string
+          provider_call_id: string | null
+          requested_outputs: string[]
+          stage: string
+          started_at: string | null
+          status: string
+          total_ms: number
+          updated_at: string
+          worker_version: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "analysis_jobs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      analysis_job_progress: {
+        Args: { p_job_id: string; p_processed_ms: number }
+        Returns: undefined
+      }
+      analysis_job_transition: {
+        Args: {
+          p_actor: string
+          p_job_id: string
+          p_payload?: Json
+          p_to: string
+        }
+        Returns: {
+          contract_version: number
+          cost_estimate: number | null
+          created_at: string
+          created_by: string
+          deadline_at: string | null
+          duration_sec: number | null
+          error_detail: string | null
+          error_kind: string | null
+          finished_at: string | null
+          gpu_sec: number | null
+          id: string
+          input: Json
+          match_id: string
+          match_video_id: string
+          outputs: Json | null
+          progress_ms: number
+          provider: string
+          provider_call_id: string | null
+          requested_outputs: string[]
+          stage: string
+          started_at: string | null
+          status: string
+          total_ms: number
+          updated_at: string
+          worker_version: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "analysis_jobs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      analysis_jobs_sweep_timeouts: {
+        Args: never
+        Returns: {
+          contract_version: number
+          cost_estimate: number | null
+          created_at: string
+          created_by: string
+          deadline_at: string | null
+          duration_sec: number | null
+          error_detail: string | null
+          error_kind: string | null
+          finished_at: string | null
+          gpu_sec: number | null
+          id: string
+          input: Json
+          match_id: string
+          match_video_id: string
+          outputs: Json | null
+          progress_ms: number
+          provider: string
+          provider_call_id: string | null
+          requested_outputs: string[]
+          stage: string
+          started_at: string | null
+          status: string
+          total_ms: number
+          updated_at: string
+          worker_version: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "analysis_jobs"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       confirm_rally_drafts: {
         Args: { p_lead_time_ms?: number; p_rally_id: string }
