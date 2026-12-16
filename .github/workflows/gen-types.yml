@@ -46,13 +46,13 @@ jobs:
 
     steps:
       - name: Checkout (push 先ブランチを取得)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # detached HEAD を避け、commit-back できるよう対象ブランチを明示
           ref: ${{ github.ref_name }}
 
       - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v3
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
         with:
           # latest 追従は禁止。v2.106.0 で gen types が TS シェルへ移植され
           # --local でも access token を要求するリグレッションが入ったため、
