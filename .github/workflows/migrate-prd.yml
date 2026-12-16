@@ -32,6 +32,8 @@ jobs:
       issues: write
 
     env:
+      # zizmor template-injection 対策: 式は env に入れてから使う
+      TRIGGERED_BY: ${{ github.actor }}
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
@@ -74,7 +76,7 @@ jobs:
 
           - Commit: ${{ github.sha }}
           - Actions run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          - Triggered by: ${{ github.actor }}
+          - Triggered by: $TRIGGERED_BY
 
           手動で原因調査し、必要に応じてロールバック / 修正マイグレーションを追加してください。
           EOF
