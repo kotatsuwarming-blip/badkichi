@@ -284,6 +284,12 @@ Issue 1 件 (「運用の準備」) にまとめ、着手の前に作者が済�
 
 action はすべて full-length SHA で固定し (Dependabot が更新 PR を出す)、ワークフローの既定の権限は `contents: read`。
 
+**決定 9: マージ前に main への追従を要求しない (merge queue は Organization 移行後に検討)。** PR が連続すると、1 本入るたびに残りが
+「main より古い」扱いになり update branch → CI やり直しが連鎖する。これを避けるため、必須チェックは PR 時点の結果でよいとし、「合わせると壊れる」
+組み合わせは main への push で走る CI (integration-test を含む) で検出してから直す (2026-12-19 作者の判断)。
+本来の解は GitHub の **merge queue** (main と合体した状態で CI を通してから入れる待ち行列) だが、個人アカウント所有のリポジトリでは使えない
+(Organization 所有の公開リポジトリなら無料)。Organization への移管 (Vercel の再接続、App の再インストールを伴う) は別の判断として保留。
+
 **作者の操作 (順に)**
 
 1. GitHub App `badkichi-loop` を作り (Webhook OFF、権限は上記、Only on this account)、badkichi だけにインストールする。秘密鍵は
@@ -291,7 +297,8 @@ action はすべて full-length SHA で固定し (Dependabot が更新 PR を出
    **ルールセットの bypass にこの App を入れない**。(2026-12-18 完了: App ID 6263941)
 2. ルールセット `main-protection` を変える: `pull_request` ルールの「承認 1 件」を外し、**required_status_checks** に `merge-gate`、
    `lint-typecheck-test (ubuntu-latest, 22)`、`integration-test`、`migration-integrity`、`actionlint`、`db-lint`、`security-audit` を入れる
-   (skip されたジョブは success 扱い)。bypass は管理者 (作者) のまま。
+   (skip されたジョブは success 扱い)。**bypass は空にする** (作者も含めて誰も素通りしない。2026-12-19 作者の判断)。
+   「最新の main への追従 (strict)」は要求しない (決定 9)。古い Branch protection rule (Settings → Branches) は重複なので削除し、ルールセット 1 層にする。
 3. Settings → General → **Allow auto-merge** を ON。
 4. Settings → Actions → General: 「GitHub と verified creators の action だけ」+ 「full-length SHA への固定を必須」。
 5. Settings → Code security: CodeQL default setup ON、Private vulnerability reporting ON、secret scanning の non-provider patterns と validity checks ON。
