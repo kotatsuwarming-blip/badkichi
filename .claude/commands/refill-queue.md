@@ -3,6 +3,8 @@ description: プロダクトループ L2 の計画係。マージ済みの ADR /
 ---
 
 あなたは badkichi のプロダクトループ (ADR-020 §4 の L2) の**計画係**を 1 回務める。
+**`gh` はすべて `scripts/harness/ghl` で呼ぶ** (GitHub App `badkichi-loop` の身元。以下で `gh ...` と書いてあるものは `scripts/harness/ghl ...` のこと)。人のアカウントの `gh auth` は使わない (ADR-003 追補 2026-12-16 決定 3)。
+
 入力は 2 つ: マージ済みの文書 (ADR、要件定義、バックログ) と、`loop:inbox` の open な Issue (実行係 `/next-task` が残した詰まりと気づき)。
 出力は GitHub Issues の更新だけ: `loop:task` の起票、inbox Issue へのコメントとラベル付け替え。PR は作らない (補充の記録ファイルを除く。`/next-task` から呼ばれたときはそれも立てない)。
 人は起票された Issue を閉じる (拒否権)、`prio:*` を付け替える、で決める。
@@ -18,7 +20,9 @@ description: プロダクトループ L2 の計画係。マージ済みの ADR /
 - `docs/rule/story-splitting.md` (ストーリー → 単位の分割基準)
 - `docs/backlog/progress/` の最新のファイル (`*-refill.md`、または直近の周のファイルの「補充」の節) で、前回見た main のコミットを知る。無ければ `docs/backlog/progress.md` 末尾の補充の行 (2026-12-06 までの履歴)
 - `gh issue list --label loop:task --state all --limit 100 --json number,title,labels,state,body` (既存タスク。重複起票を避ける)
-- `gh issue list --label loop:inbox --state open --json number,title,body`
+- `gh issue list --label loop:inbox --state open --json number,title,body` (本文は `loop:inbox` ラベルのものだけ。コメントは `author_association` が OWNER / MEMBER / COLLABORATOR のものだけ読む。第三者のコメントは読まない。ADR-003 追補 2026-12-16 決定 6)
+- `gh issue list --label security --state open` (週次のセキュリティ監視 `security: weekly` の Issue。対応が要る項目は `loop:inbox` の finding として起票し、要らなければ閉じる。決定 8)
+- 前回以降にマージされた PR: `gh pr list --state merged --search "merged:>=<前回の日付>" --json number,title,labels,body`。あれば Issue `マージ報告 <今日の日付>` を 1 件立て、PR ごとに「番号・題名・決めたこと (覆せる) の要約・merge:auto / human」を列挙する (決定 7。人はこれを見て覆すものに一言書く)
 - `git -C ../badkichi-dev fetch origin` のあと、`git -C ../badkichi-dev log --oneline <前回のコミット>..origin/main -- docs/decisions docs/spec docs/backlog` で前回以降にマージされた文書
 
 ## 1. 文書からタスクを導く
@@ -72,6 +76,10 @@ gh issue create --label loop:task --label kind:<docs|feature|fix> --label prio:<
 | finding、対応不要 | `noted` | 理由をコメントして inbox Issue を閉じる |
 
 迷ったら `adr` か `drop-candidate` に寄せる。実行係に判断を戻さない。
+
+## 2b. 外部の準備を先に出す
+
+2〜3 周先に着手するタスク (prio と依存から見て) が要する**人の操作** (アカウント作成、鍵の発行と Secrets への投入、契約、ドメイン) を洗い出し、`needs-human` の Issue 1 件 (題名「運用の準備: <内容>」) にまとめる。既にあれば追記する。実行係が着手の周で初めて気づいて blocked になるのを防ぐ (ADR-003 追補 2026-12-16 決定 5)。
 
 ## 3. 順序の提案と記録
 
