@@ -164,7 +164,8 @@ describe.skipIf(skip)('ラリー確認の保存 (persistServeDecision / persistR
       decision: { kind: 'let', timeMs: 50_000, playbackMs: 50_000, servingTeam: s1.servingTeam, override: false },
       state: s1, cameraNearTeam: 'A', offsetMs: null, prevRallyId: rally2.rallyId, prevPointWinner: null, overrideType: null, leadTimeMs: 100
     })
-    expect(r.ok).toBe(true)
+    // 失敗したときに step と error が CI のログに出るように
+    expect(r.ok ? 'ok' : `${r.step}: ${JSON.stringify(r.error)}`).toBe('ok')
     if (!r.ok) return
     const rally = await userA.from('rallies').select('is_let, point_winner, is_point_confirmed, serving_team').eq('id', r.data.rallyId).single()
     expect(rally.data).toEqual({ is_let: true, point_winner: null, is_point_confirmed: true, serving_team: 'A' })
