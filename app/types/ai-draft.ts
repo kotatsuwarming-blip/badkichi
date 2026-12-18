@@ -1,0 +1,42 @@
+/**
+ * ai-draft-loop の画面側の型 (ADL-3 #114)。設計 docs/design/ai-draft-loop/interfaces.ts の必要な部分。
+ * 予測・確定の行そのものは Supabase の生成型 (app/types/supabase.ts) を使い、ここは RPC の戻りと画面の導出だけ。
+ */
+import type { DraftState } from '~/utils/ai-draft/derive'
+
+export type DraftTargetType = 'shot' | 'rally' | 'rally_candidate' | 'shot_candidate'
+export type ResolutionKind = 'confirmed' | 'corrected' | 'rejected'
+
+/** `ai_draft_field_states(p_match_id)` の 1 行 */
+export interface FieldStateRow {
+  target_type: DraftTargetType
+  target_id: string
+  field: string
+  state: DraftState
+  prediction_id: string | null
+  predicted_value: unknown
+  score: number | null
+  ai_model_version: string | null
+  resolution_id: string | null
+  resolution_kind: ResolutionKind | null
+  resolved_value: unknown
+  lead_time_ms: number | null
+}
+
+/** shot_candidate の宛先 (ai_predictions.anchor) */
+export interface CandidateAnchor {
+  candidateId: string
+  rallyId: string
+  shotNumber: number
+}
+
+/** `resolve_ai_drafts(p_match_id, p_items)` の 1 項目 */
+export interface ResolutionInput {
+  prediction_id: string | null
+  target_type: DraftTargetType
+  target_id: string
+  field: string
+  kind: ResolutionKind
+  value: unknown
+  lead_time_ms: number | null
+}

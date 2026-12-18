@@ -13,13 +13,15 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { UseVideoPlayerReturn, VideoSource } from '~/types/video-playback'
-import type { AnnotationMode, AnnotationRally } from '~/types/shot-annotation'
+import type { AnnotationMode, AnnotationProgress, AnnotationRally } from '~/types/shot-annotation'
 import { useVideoPlayer } from '~/composables/useVideoPlayer'
 import { useAnnotationSession } from '~/composables/useAnnotationSession'
 import { useAnnotationProgress } from '~/composables/useAnnotationProgress'
 import { QUICK_REASON_KEYS, useQuickPass } from '~/composables/useQuickPass'
 import { useTypePass } from '~/composables/useTypePass'
 import { usePositionPass } from '~/composables/usePositionPass'
+import { useConfirmPass } from '~/composables/useConfirmPass'
+import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
 import { extendWindow } from '~/utils/annotation/offset'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
 
@@ -31,13 +33,32 @@ const { t } = useI18n()
 const toast = useToast()
 
 const session = useAnnotationSession(matchId)
-const { progress } = useAnnotationProgress({
+const { progress: passProgress } = useAnnotationProgress({
   rallies: session.rallies,
   shotsByRally: session.shotsByRally
 })
 const quick = useQuickPass(session)
 const typePass = useTypePass(session)
 const positionPass = usePositionPass(session)
+// 確認モード (ADL-3 #114): 予測の読みと確定は io (Supabase) 経由。動画と キーは本ページ
+const confirmPass = useConfirmPass({
+  rallies: session.rallies,
+  roster: session.roster,
+  cursor: session.cursor,
+  shotsOf: session.shotsOf,
+  goTo: session.goTo,
+  reload: session.load,
+  io: createConfirmIo(useSupabaseClient(), matchId)
+})
+/** モードバーの進捗: 3 パス + 確認 (下書きのあるラリーのうち確認済み) */
+const progress = computed<AnnotationProgress[]>(() => {
+  const c = confirmPass.progress.value
+  const nextRally = c.nextRallyId ? session.findRally(c.nextRallyId) : null
+  return [
+    ...passProgress.value,
+    { mode: 'confirm', done: c.done, total: c.total, nextCursor: nextRally ? { setId: nextRally.setId, rallyId: nextRally.id, shotId: null } : null }
+  ]
+})
 
 // ---- 動画プレーヤー (ADR-010: ブラウザ専用 API のため CSR 前提) ----
 const player = shallowRef<UseVideoPlayerReturn | null>(null)
@@ -56,7 +77,15 @@ function startMode(mode: AnnotationMode): void {
   session.setMode(mode)
   if (mode === 'quick') quick.start()
   else if (mode === 'type') typePass.start()
+  else if (mode === 'confirm') void confirmPass.load().then(() => confirmPass.start())
   else positionPass.start()
+}
+
+/** 一括却下のあと、そのラリーを既存の決まり方パスで入力し直す (REQ-012) */
+function goQuickFromConfirm(rallyId: string): void {
+  startMode('quick')
+  quick.goToRally(rallyId)
+  replayWindow()
 }
 
 /** 打点パスの現在位置へ動画を合わせる (local = 静止 / YouTube = スローループ頭) */
@@ -90,6 +119,9 @@ function jumpToRally(rally: AnnotationRally): void {
   } else if (mode === 'type') {
     typePass.goToRally(rally.id)
     seekTypeAnchor()
+  } else if (mode === 'confirm') {
+    confirmPass.goToRally(rally.id)
+    replayWindow()
   } else {
     positionPass.goToRally(rally.id)
     seekPositionAnchor()
@@ -103,6 +135,7 @@ const activeRallyId = computed(() => session.cursor.value?.rallyId ?? null)
 const baseLoopWindow = computed(() => {
   if (session.mode.value === 'quick') return quick.loopWindow.value
   if (session.mode.value === 'type') return typePass.loopWindow.value
+  if (session.mode.value === 'confirm') return confirmPass.loopWindow.value // ラリー全体 (REQ-010)
   if (session.mode.value === 'position' && session.isYoutube.value) return positionPass.loopWindow.value
   return null
 })
@@ -149,8 +182,8 @@ function tickLoop(): void {
   if (!window_ || !p) return
   const current = p.controls.getCurrentTimeMs()
   if (current === null || current <= window_.toMs) return
-  if (session.mode.value === 'quick') {
-    // 決まり方パスは通し方式: 決着窓を1回再生したら停止して入力待ち
+  if (session.mode.value === 'quick' || session.mode.value === 'confirm') {
+    // 決まり方パスと確認モードは通し方式: 窓を1回再生したら停止して入力待ち
     // (ループ再生より速い、ドッグフーディング 2026-07-29)。再視聴は「もう一度見る」
     if (p.state.value.status === 'playing') p.controls.pause()
   } else {
@@ -173,7 +206,8 @@ watch(activeLoopWindow, (window_) => {
   const p = player.value
   if (!window_ || !p) return
   p.controls.seekToMs(window_.fromMs)
-  if (session.mode.value !== 'quick') p.controls.setPlaybackRate(0.5)
+  if (session.mode.value === 'confirm') p.controls.setPlaybackRate(1)
+  else if (session.mode.value !== 'quick') p.controls.setPlaybackRate(0.5)
   p.controls.play()
 })
 
@@ -278,6 +312,11 @@ function onKeydown(event: KeyboardEvent): void {
     }
     return
   }
+  // 確認モード (ADL-3): 専用キーは他モードで使っていないもの (REQ-015)。項目の訂正キーは焦点の項目だけが解釈する
+  if (session.mode.value === 'confirm') {
+    if (onConfirmKeydown(event)) event.preventDefault()
+    return
+  }
   const key = codeToKey(event.code)
   if (key === null) return
   // 種別パス: 種別キー → (3打目以降) 1/2 で打者 (キーボード専用、2026-08-03 再設計)
@@ -315,6 +354,55 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+/** 確認モードのキー。処理したら true (preventDefault する) */
+function onConfirmKeydown(event: KeyboardEvent): boolean {
+  confirmPass.noteActivity()
+  switch (event.code) {
+    case 'Enter':
+      void confirmPass.confirmCurrent()
+      return true
+    case 'KeyX':
+      void confirmPass.rejectCurrent()
+      return true
+    case 'ArrowDown':
+      confirmPass.focusNext()
+      return true
+    case 'ArrowUp':
+      confirmPass.focusPrev()
+      return true
+    case 'Tab':
+      confirmPass.focusNextLow()
+      return true
+    case 'KeyN':
+      confirmPass.nextRally()
+      replayWindow()
+      return true
+    case 'KeyB':
+      confirmPass.prevRally()
+      replayWindow()
+      return true
+    case 'ArrowLeft':
+    case 'ArrowRight': {
+      const f = confirmPass.focused.value
+      if (!f || (f.field !== 'timestamp_ms' && f.field !== 'start_ms')) return false
+      const frames = (event.code === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 10 : 1)
+      confirmPass.stepFrame(frames)
+      const ms = confirmPass.pendingMs.value
+      if (ms !== null) seekAndPause(ms)
+      return true
+    }
+    case 'KeyF':
+      void confirmPass.commitFrame()
+      return true
+    default: {
+      const key = codeToKey(event.code)
+      if (key === null) return false
+      void confirmPass.inputKey(key)
+      return true
+    }
+  }
+}
+
 /**
  * 取り消し + 位置復元 (2026-08-03): session.undoLast はデータとカーソルを戻すが、
  * 各パスの内部位置は戻らず「歯抜けのまま次のショット入力」になっていた。
@@ -346,11 +434,17 @@ watch(session.saveError, (error) => {
 /** ?mode= でパスへ直接入れる (試合一覧からの分岐導線用。既定はクイック) */
 function initialMode(): AnnotationMode {
   const q = route.query.mode
-  return q === 'type' || q === 'position' || q === 'quick' ? q : 'quick'
+  return q === 'type' || q === 'position' || q === 'quick' || q === 'confirm' ? q : 'quick'
+}
+
+/** タブの表示切り替えは無操作として lead_time から除く (EDGE-002) */
+function onVisibilityChange(): void {
+  confirmPass.setHidden(document.hidden)
 }
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   loopTimer = setInterval(tickLoop, 100)
   await session.load()
   const match = session.match.value
@@ -362,6 +456,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (loopTimer !== null) clearInterval(loopTimer)
 })
 </script>
@@ -502,6 +597,12 @@ onBeforeUnmount(() => {
             @insert-shot="onInsertShot"
             @delete-shot="onDeleteShot"
             @jump-shot="onJumpShotType"
+          />
+          <AnnotationConfirmPassPanel
+            v-else-if="session.mode.value === 'confirm'"
+            :confirm="confirmPass"
+            :roster="session.roster.value"
+            @go-quick="goQuickFromConfirm"
           />
           <AnnotationPositionPassPanel
             v-else

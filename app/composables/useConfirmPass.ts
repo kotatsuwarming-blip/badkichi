@@ -1,0 +1,380 @@
+/**
+ * 【機能概要】: 確認モード (ADL-3 #114、ai-draft-loop REQ-010 〜 017) のモード composable。
+ *   ラリー単位で予測 (ai_draft_field_states) を見せ、1 キーで一括確認 (confirm_rally_drafts)、1 操作で一括却下
+ *   (reject_rally_drafts)、焦点の項目をキー / フレーム送り / コート図で訂正 (resolve_ai_drafts の corrected)。
+ *   作業時間 lead_time_ms は「ラリー (または項目) が操作対象になってから」で、60 秒超の無操作とタブ非表示を除く (lead-time.ts)。
+ * 【実装方針】: 他のパスと同じく session の構造的部分型を deps に受ける。DB との往復は deps の関数 (io) に閉じ込め、
+ *   純関数 (utils/ai-draft/confirm.ts) で導出する。動画のループ窓は page の責務。
+ */
+import { computed, ref, shallowRef } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
+import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
+import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
+import {
+  buildRallyDrafts, confirmProgress, DEFAULT_LOW_CONFIDENCE, findField, focusTargets, keyToCorrection,
+  nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
+} from '~/utils/ai-draft/confirm'
+import type { DraftField, FocusTarget, RallyDraft } from '~/utils/ai-draft/confirm'
+import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
+import type { LeadTimeEvent } from '~/utils/ai-draft/lead-time'
+
+/** DB との往復 (page が Supabase client で実装。テストでは差し替え) */
+export interface ConfirmPassIo {
+  fetchStates: () => Promise<FieldStateRow[]>
+  fetchAnchors: () => Promise<CandidateAnchor[]>
+  confirmRally: (rallyId: string, leadTimeMs: number) => Promise<number>
+  rejectRally: (rallyId: string, leadTimeMs: number) => Promise<number>
+  resolve: (items: ResolutionInput[]) => Promise<void>
+}
+
+export interface ConfirmPassDeps {
+  rallies: Ref<AnnotationRally[]>
+  roster: Ref<AnnotationRosterEntry[]>
+  cursor: Ref<AnnotationCursor | null>
+  shotsOf: (rallyId: string) => AnnotationShot[]
+  goTo: (cursor: AnnotationCursor) => void
+  /** 確定の後に rallies / shots を読み直す (一括確認で shot 行が増える) */
+  reload: () => Promise<void>
+  io: ConfirmPassIo
+  /** 時計 (テスト用)。既定 Date.now */
+  now?: () => number
+}
+
+export interface UseConfirmPassReturn {
+  pending: Ref<boolean>
+  error: Ref<string | null>
+  loaded: Ref<boolean>
+  hasDrafts: ComputedRef<boolean>
+  drafts: ComputedRef<Map<string, RallyDraft>>
+  currentRally: ComputedRef<AnnotationRally | null>
+  currentDraft: ComputedRef<RallyDraft | null>
+  targets: ComputedRef<FocusTarget[]>
+  focusIndex: Ref<number>
+  focused: ComputedRef<FocusTarget | null>
+  focusedField: ComputedRef<DraftField | null>
+  /** 焦点が打球時刻のとき、フレーム送り中の値 (未確定) */
+  pendingMs: Ref<number | null>
+  lowThreshold: Ref<number>
+  idleThresholdMs: Ref<number>
+  setLowThreshold: (v: number) => void
+  setIdleThresholdSec: (sec: number) => void
+  /** 操作対象になってからの経過 (表示用、ms) */
+  elapsedMs: ComputedRef<number>
+  /** ラリー全体のループ窓 (開始 → 終了。終了が無ければ最後のショット + 3 秒) */
+  loopWindow: ComputedRef<LoopWindow | null>
+  progress: ComputedRef<{ done: number, total: number, nextRallyId: string | null }>
+  justRejected: Ref<boolean>
+  load: () => Promise<void>
+  start: () => void
+  goToRally: (rallyId: string) => void
+  nextRally: () => void
+  prevRally: () => void
+  focusNext: () => void
+  focusPrev: () => void
+  focusNextLow: () => void
+  focusAt: (index: number) => void
+  confirmCurrent: () => Promise<void>
+  rejectCurrent: () => Promise<void>
+  /** 焦点の項目へのキー入力。処理したら true */
+  inputKey: (key: string) => Promise<boolean>
+  stepFrame: (frames: number) => void
+  commitFrame: () => Promise<void>
+  selectPoint: (point: CourtPoint) => Promise<void>
+  /** 任意の操作 (無操作の判定に使う) */
+  noteActivity: () => void
+  /** タブの表示切り替え (EDGE-002) */
+  setHidden: (hidden: boolean) => void
+  /** 現在の値 (session の行) を表示用に */
+  currentValueOf: (target: FocusTarget) => string | number | null
+}
+
+export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
+  const now = deps.now ?? (() => Date.now())
+  const pending = ref(false)
+  const error = ref<string | null>(null)
+  const loaded = ref(false)
+  const rows = shallowRef<FieldStateRow[]>([])
+  const anchors = shallowRef<CandidateAnchor[]>([])
+  const lowThreshold = ref(DEFAULT_LOW_CONFIDENCE)
+  const idleThresholdMs = ref(DEFAULT_IDLE_THRESHOLD_MS)
+  function setLowThreshold(v: number): void {
+    lowThreshold.value = Math.min(1, Math.max(0, Number.isFinite(v) ? v : DEFAULT_LOW_CONFIDENCE))
+  }
+  function setIdleThresholdSec(sec: number): void {
+    idleThresholdMs.value = Math.max(5, Number.isFinite(sec) && sec > 0 ? sec : 60) * 1000
+  }
+  const index = ref(-1)
+  const focusIndex = ref(0)
+  const pendingMs = ref<number | null>(null)
+  const justRejected = ref(false)
+  const tick = ref(0) // elapsedMs の再計算用
+
+  // ---- 作業時間 (REQ-016 / 017 / EDGE-002) ----
+  let events: LeadTimeEvent[] = []
+  let rallyFocusAt = 0
+  let fieldFocusAt = 0
+  let hidden = false
+
+  function resetClock(): void {
+    const t = now()
+    events = [{ t, kind: 'focus' }]
+    if (hidden) events.push({ t, kind: 'hidden' })
+    rallyFocusAt = t
+    fieldFocusAt = t
+  }
+  function noteActivity(): void {
+    events.push({ t: now(), kind: 'activity' })
+    tick.value++
+  }
+  function setHidden(h: boolean): void {
+    hidden = h
+    events.push({ t: now(), kind: h ? 'hidden' : 'visible' })
+  }
+  function leadSince(t0: number): number {
+    const opts = { idleThresholdMs: idleThresholdMs.value }
+    const sub: LeadTimeEvent[] = [{ t: t0, kind: 'focus' }, ...events.filter(e => e.t > t0 && e.kind !== 'focus')]
+    return leadTimeMs(sub, now(), opts)
+  }
+  const elapsedMs = computed(() => {
+    void tick.value
+    return rallyFocusAt ? leadSince(rallyFocusAt) : 0
+  })
+
+  // ---- 導出 ----
+  const allShots = computed(() => deps.rallies.value.flatMap(r => deps.shotsOf(r.id)))
+  const drafts = computed(() => buildRallyDrafts(
+    rows.value, anchors.value,
+    allShots.value.map(s => ({ id: s.id, rallyId: s.rallyId, shotNumber: s.shotNumber })),
+    lowThreshold.value
+  ))
+  const hasDrafts = computed(() => drafts.value.size > 0)
+  const order = computed(() => deps.rallies.value.map(r => r.id))
+  const currentRally = computed(() => deps.rallies.value[index.value] ?? null)
+  const currentDraft = computed(() => (currentRally.value ? drafts.value.get(currentRally.value.id) ?? null : null))
+  const targets = computed(() => focusTargets(currentDraft.value))
+  const focused = computed(() => targets.value[focusIndex.value] ?? null)
+  const focusedField = computed(() => findField(currentDraft.value, focused.value))
+  const progress = computed(() => confirmProgress(order.value, drafts.value))
+
+  const loopWindow = computed<LoopWindow | null>(() => {
+    const rally = currentRally.value
+    if (!rally) return null
+    const d = currentDraft.value
+    const predicted = (field: string): number | null => {
+      const v = d?.rallyFields.find(f => f.field === field)
+      const s = v ? scalarOf(v.resolved ?? v.predicted) : null
+      return typeof s === 'number' ? s : null
+    }
+    const from = rally.videoStartTimestampMs ?? predicted('start_ms')
+    if (from === null) return null
+    const shots = deps.shotsOf(rally.id)
+    const lastShot = shots.map(s => s.annotatedTimestampMs ?? s.videoTimestampMs).filter((v): v is number => v !== null).pop()
+    const to = predicted('end_ms') ?? (lastShot !== undefined ? lastShot + 3000 : from + 15000)
+    return { fromMs: Math.max(0, from), toMs: Math.max(from + 1000, to) }
+  })
+
+  // ---- 読み込み ----
+  async function load(): Promise<void> {
+    pending.value = true
+    error.value = null
+    try {
+      const [s, a] = await Promise.all([deps.io.fetchStates(), deps.io.fetchAnchors()])
+      rows.value = s
+      anchors.value = a
+      loaded.value = true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      pending.value = false
+    }
+  }
+
+  // ---- 巡回 ----
+  function syncCursor(): void {
+    const rally = currentRally.value
+    if (!rally) return
+    const f = focused.value
+    const shotId = f && f.targetType === 'shot' ? f.targetId : null
+    deps.goTo({ setId: rally.setId, rallyId: rally.id, shotId })
+  }
+  function setIndex(i: number): void {
+    index.value = i
+    focusIndex.value = 0
+    pendingMs.value = null
+    justRejected.value = false
+    resetClock()
+    syncCursor()
+  }
+  /** 最初の未確認ラリーから (無ければ先頭) */
+  function start(): void {
+    const next = nextUnconfirmedRallyId(order.value, drafts.value, -1)
+    const i = next ? order.value.indexOf(next) : (order.value.length > 0 ? 0 : -1)
+    setIndex(i)
+  }
+  function goToRally(rallyId: string): void {
+    const i = order.value.indexOf(rallyId)
+    if (i !== -1) setIndex(i)
+  }
+  function moveToNextUnconfirmed(): void {
+    const next = nextUnconfirmedRallyId(order.value, drafts.value, index.value)
+    if (next) goToRally(next)
+    else nextRally()
+  }
+  function nextRally(): void {
+    if (index.value < order.value.length - 1) setIndex(index.value + 1)
+  }
+  function prevRally(): void {
+    if (index.value > 0) setIndex(index.value - 1)
+  }
+  function focusAt(i: number): void {
+    if (i < 0 || i >= targets.value.length) return
+    focusIndex.value = i
+    pendingMs.value = null
+    fieldFocusAt = now()
+    noteActivity()
+    syncCursor()
+  }
+  function focusNext(): void {
+    focusAt(Math.min(targets.value.length - 1, focusIndex.value + 1))
+  }
+  function focusPrev(): void {
+    focusAt(Math.max(0, focusIndex.value - 1))
+  }
+  function focusNextLow(): void {
+    const i = nextLowIndex(currentDraft.value, targets.value, focusIndex.value)
+    if (i !== null) focusAt(i)
+  }
+
+  // ---- 確定 ----
+  async function run(op: () => Promise<void>): Promise<void> {
+    pending.value = true
+    error.value = null
+    try {
+      await op()
+      await Promise.all([deps.reload(), load()])
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      pending.value = false
+    }
+  }
+
+  /** 1 キーの一括確認 (REQ-011)。全部確定済みなら 0 件で移動だけ (EDGE-005) */
+  async function confirmCurrent(): Promise<void> {
+    const rally = currentRally.value
+    if (!rally || !currentDraft.value) return
+    const lead = leadSince(rallyFocusAt)
+    await run(async () => {
+      await deps.io.confirmRally(rally.id, lead)
+    })
+    if (!error.value) moveToNextUnconfirmed()
+  }
+
+  /** 1 操作の一括却下 (REQ-012)。その場に留まり、既存パスへの導線を出す */
+  async function rejectCurrent(): Promise<void> {
+    const rally = currentRally.value
+    if (!rally || !currentDraft.value) return
+    const lead = leadSince(rallyFocusAt)
+    await run(async () => {
+      await deps.io.rejectRally(rally.id, lead)
+    })
+    if (!error.value) justRejected.value = true
+  }
+
+  /** 焦点の項目に corrected を 1 件書く (REQ-013: 訂正の確定は 1 操作)。lead_time は項目が焦点になってから */
+  async function correctFocused(value: unknown): Promise<void> {
+    const f = focusedField.value
+    const t = focused.value
+    if (!f || !t) return
+    const lead = leadSince(fieldFocusAt)
+    const item: ResolutionInput = {
+      prediction_id: f.predictionId,
+      target_type: t.targetType,
+      target_id: t.targetId,
+      field: t.field,
+      kind: 'corrected',
+      value,
+      lead_time_ms: lead
+    }
+    const keep = focusIndex.value
+    await run(async () => {
+      await deps.io.resolve([item])
+    })
+    if (!error.value) {
+      focusAt(Math.min(keep + 1, Math.max(0, targets.value.length - 1)))
+    }
+  }
+
+  async function inputKey(key: string): Promise<boolean> {
+    const rally = currentRally.value
+    const t = focused.value
+    if (!rally || !t) return false
+    const c = keyToCorrection(t, key, { roster: deps.roster.value, servingTeam: rally.servingTeam })
+    if (!c) return false
+    noteActivity()
+    await correctFocused(c.value)
+    return true
+  }
+
+  function currentValueOf(target: FocusTarget): string | number | null {
+    const rally = currentRally.value
+    if (!rally) return null
+    if (target.targetType === 'rally') {
+      switch (target.field) {
+        case 'start_ms': return rally.videoStartTimestampMs
+        case 'serving_team': return rally.servingTeam
+        case 'server_player_id': return rally.serverPlayerId
+        case 'end_reason': return rally.endReason
+        case 'land': return rally.landX !== null && rally.landY !== null ? `(${rally.landX.toFixed(2)}, ${rally.landY.toFixed(2)})` : null
+        default: return null
+      }
+    }
+    if (target.targetType === 'shot') {
+      const shot = deps.shotsOf(rally.id).find(s => s.id === target.targetId)
+      if (!shot) return null
+      switch (target.field) {
+        case 'timestamp_ms': return shot.annotatedTimestampMs ?? shot.videoTimestampMs
+        case 'hit_player_id': return shot.hitPlayerId
+        case 'shot_type': return shot.shotType
+        case 'hit': return shot.hitX !== null && shot.hitY !== null ? `(${shot.hitX.toFixed(2)}, ${shot.hitY.toFixed(2)})` : null
+        default: return null
+      }
+    }
+    return null // 候補は行が無い
+  }
+
+  /** フレーム送り: 焦点が打球時刻 (または開始時刻) のときだけ */
+  function stepFrame(frames: number): void {
+    const t = focused.value
+    const f = focusedField.value
+    if (!t || !f || (t.field !== 'timestamp_ms' && t.field !== 'start_ms')) return
+    const base = pendingMs.value ?? (() => {
+      const cur = currentValueOf(t)
+      if (typeof cur === 'number') return cur
+      const p = scalarOf(f.resolved ?? f.predicted)
+      return typeof p === 'number' ? p : 0
+    })()
+    pendingMs.value = stepFrames(base, frames)
+    noteActivity()
+  }
+  async function commitFrame(): Promise<void> {
+    if (pendingMs.value === null) return
+    const v = pendingMs.value
+    pendingMs.value = null
+    await correctFocused(v)
+  }
+  /** コート図のタップ: 焦点が打点 / 落下点のときだけ */
+  async function selectPoint(point: CourtPoint): Promise<void> {
+    const t = focused.value
+    if (!t || (t.field !== 'hit' && t.field !== 'land')) return
+    noteActivity()
+    await correctFocused({ x: point.x, y: point.y })
+  }
+
+  return {
+    pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, targets, focusIndex, focused, focusedField,
+    pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
+    load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
+    confirmCurrent, rejectCurrent, inputKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
+  }
+}

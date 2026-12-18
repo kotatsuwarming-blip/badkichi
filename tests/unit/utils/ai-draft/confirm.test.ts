@@ -1,0 +1,110 @@
+/**
+ * 確認モードの純関数 (ADL-3 #114、REQ-011 / 013 / 014、EDGE-003 / 005)。境界値と分岐だけ。
+ */
+import { describe, expect, it } from 'vitest'
+import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
+import type { AnnotationRosterEntry } from '~/types/shot-annotation'
+import {
+  buildRallyDrafts, confirmProgress, focusTargets, isLowConfidence, keyToCorrection,
+  nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
+} from '~/utils/ai-draft/confirm'
+
+function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
+  return {
+    state: 'draft', prediction_id: `p-${over.target_id}-${over.field}`, predicted_value: 'x', score: 0.9, ai_model_version: 'v1',
+    resolution_id: null, resolution_kind: null, resolved_value: null, lead_time_ms: null, ...over
+  }
+}
+
+const shots = [
+  { id: 's1', rallyId: 'r1', shotNumber: 1 },
+  { id: 's2', rallyId: 'r1', shotNumber: 2 },
+  { id: 's9', rallyId: 'r2', shotNumber: 1 }
+]
+const anchors: CandidateAnchor[] = [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3 }]
+const rows: FieldStateRow[] = [
+  row({ target_type: 'shot', target_id: 's2', field: 'shot_type', score: 0.5 }), // 低確信度
+  row({ target_type: 'rally', target_id: 'r1', field: 'end_reason', state: 'confirmed', resolution_kind: 'confirmed' }),
+  row({ target_type: 'rally', target_id: 'r1', field: 'start_ms', predicted_value: 1000 }),
+  row({ target_type: 'shot', target_id: 's1', field: 'shot_type' }),
+  row({ target_type: 'shot_candidate', target_id: 'c3', field: 'timestamp_ms', score: null }), // 不明 → 低 (EDGE-003)
+  row({ target_type: 'shot_candidate', target_id: 'c3', field: 'shot_type' }),
+  row({ target_type: 'shot', target_id: 'gone', field: 'shot_type' }), // 削除済み → 無視
+  row({ target_type: 'rally_candidate', target_id: 'rc', field: 'start_ms' }) // 対象外
+]
+
+describe('isLowConfidence', () => {
+  it('閾値未満と null が低い。閾値ちょうどは低くない', () => {
+    expect(isLowConfidence(0.59)).toBe(true)
+    expect(isLowConfidence(0.6)).toBe(false)
+    expect(isLowConfidence(null)).toBe(true)
+    expect(isLowConfidence(0.7, 0.8)).toBe(true)
+  })
+})
+
+describe('buildRallyDrafts', () => {
+  const drafts = buildRallyDrafts(rows, anchors, shots)
+
+  it('ラリー属性は表示順、ショットは打順 (候補を混ぜる)、未確認と低確信度を数える', () => {
+    const d = drafts.get('r1')!
+    expect(d.rallyFields.map(f => f.field)).toEqual(['start_ms', 'end_reason'])
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2', 'candidate:3'])
+    expect(d.unconfirmed).toBe(5) // confirmed の end_reason を除く
+    expect(d.low).toBe(2) // s2.shot_type (0.5) と c3.timestamp_ms (null)
+    expect(drafts.has('r2')).toBe(false) // 行が無いラリーは出ない
+    expect(drafts.has('rc')).toBe(false)
+  })
+
+  it('巡回順と低確信度への移動 (末尾から先頭へ回る)', () => {
+    const d = drafts.get('r1')!
+    const targets = focusTargets(d)
+    expect(targets.map(t => `${t.shotNumber ?? 'R'}.${t.field}`)).toEqual(['R.start_ms', 'R.end_reason', '1.shot_type', '2.shot_type', '3.timestamp_ms', '3.shot_type'])
+    expect(nextLowIndex(d, targets, -1)).toBe(3)
+    expect(nextLowIndex(d, targets, 3)).toBe(4)
+    expect(nextLowIndex(d, targets, 4)).toBe(3) // 回る
+    expect(nextLowIndex(null, targets, 0)).toBeNull()
+  })
+})
+
+describe('nextUnconfirmedRallyId / confirmProgress', () => {
+  const drafts = buildRallyDrafts([
+    row({ target_type: 'rally', target_id: 'r1', field: 'end_reason', state: 'confirmed' }),
+    row({ target_type: 'rally', target_id: 'r3', field: 'end_reason' })
+  ], [], [])
+  const order = ['r1', 'r2', 'r3']
+
+  it('後ろを見て、無ければ先頭から。全部確認済みなら null (EDGE-005 の移動だけ)', () => {
+    expect(nextUnconfirmedRallyId(order, drafts, 0)).toBe('r3')
+    expect(nextUnconfirmedRallyId(order, drafts, 2)).toBe('r3') // 自分しか残っていなければ自分
+    expect(nextUnconfirmedRallyId(order, new Map(), 0)).toBeNull()
+    expect(confirmProgress(order, drafts)).toEqual({ done: 1, total: 2, nextRallyId: 'r3' })
+  })
+})
+
+describe('keyToCorrection', () => {
+  const roster: AnnotationRosterEntry[] = [
+    { playerId: 'A1', name: 'a1', team: 'A' }, { playerId: 'A2', name: 'a2', team: 'A' },
+    { playerId: 'B1', name: 'b1', team: 'B' }, { playerId: 'B2', name: 'b2', team: 'B' }
+  ]
+  const ctx = { roster, servingTeam: 'A' as const }
+
+  it('種別は打順で割当が変わる (1 打目はサーブ三択)。打者は 1/2 で偶奇のチームから。決まり方は 1〜6', () => {
+    expect(keyToCorrection({ targetType: 'shot', targetId: 's', field: 'shot_type', shotNumber: 1 }, 's', ctx)).toEqual({ value: 'serve_short' })
+    expect(keyToCorrection({ targetType: 'shot', targetId: 's', field: 'shot_type', shotNumber: 1 }, '2', ctx)).toBeNull()
+    expect(keyToCorrection({ targetType: 'shot', targetId: 's', field: 'shot_type', shotNumber: 2 }, '2', ctx)).toEqual({ value: 'smash' })
+    expect(keyToCorrection({ targetType: 'shot', targetId: 's', field: 'hit_player_id', shotNumber: 2 }, '2', ctx)).toEqual({ value: 'B2' })
+    expect(keyToCorrection({ targetType: 'shot', targetId: 's', field: 'hit_player_id', shotNumber: 3 }, '3', ctx)).toBeNull()
+    expect(keyToCorrection({ targetType: 'rally', targetId: 'r', field: 'end_reason', shotNumber: null }, '2', ctx)).toEqual({ value: 'net' })
+    expect(keyToCorrection({ targetType: 'rally', targetId: 'r', field: 'start_ms', shotNumber: null }, '2', ctx)).toBeNull()
+  })
+})
+
+describe('stepFrames / scalarOf', () => {
+  it('1 フレーム = 1000/30 ms、0 未満にならない。予測値の表示は top / 座標を畳む', () => {
+    expect(stepFrames(1000, 1)).toBe(1033)
+    expect(stepFrames(10, -1)).toBe(0)
+    expect(scalarOf({ top: 'smash', candidates: [] })).toBe('smash')
+    expect(scalarOf({ x: 0.5, y: 0.25 })).toBe('(0.50, 0.25)')
+    expect(scalarOf(null)).toBeNull()
+  })
+})

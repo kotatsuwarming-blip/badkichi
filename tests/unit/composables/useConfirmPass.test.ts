@@ -1,0 +1,141 @@
+/**
+ * useConfirmPass 単体テスト (ADL-3 #114)。io をモックし、巡回・一括確認で次の未確認へ・訂正の 1 操作・lead_time を検証。
+ * REQ-011 / 012 / 013 / 016、EDGE-005。境界値と分岐だけ。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { useConfirmPass } from '~/composables/useConfirmPass'
+import type { ConfirmPassDeps, ConfirmPassIo } from '~/composables/useConfirmPass'
+import type { FieldStateRow } from '~/types/ai-draft'
+import type { AnnotationCursor, AnnotationRally, AnnotationShot } from '~/types/shot-annotation'
+
+function rally(id: string, rallyNumber: number): AnnotationRally {
+  return {
+    id, setId: 's1', setNumber: 1, rallyNumber, servingTeam: 'A', serverPlayerId: 'A1', receiverPlayerId: 'B1',
+    pointWinner: 'A', isPointConfirmed: true, videoStartTimestampMs: rallyNumber * 10_000, endReason: null, landX: null, landY: null, outDirection: null
+  }
+}
+function shot(id: string, rallyId: string, shotNumber: number): AnnotationShot {
+  return { id, rallyId, shotNumber, videoTimestampMs: 1000, annotatedTimestampMs: null, annotatedTimestampPrecision: null, shotType: null, hand: null, hitPlayerId: null, hitX: null, hitY: null }
+}
+function row(target_type: FieldStateRow['target_type'], target_id: string, field: string, over: Partial<FieldStateRow> = {}): FieldStateRow {
+  return { target_type, target_id, field, state: 'draft', prediction_id: `p-${target_id}-${field}`, predicted_value: 'smash', score: 0.9, ai_model_version: 'v1', resolution_id: null, resolution_kind: null, resolved_value: null, lead_time_ms: null, ...over }
+}
+
+function setup(rowsRef: { rows: FieldStateRow[] }) {
+  let clock = 1_000_000
+  const io: ConfirmPassIo = {
+    fetchStates: vi.fn(async () => rowsRef.rows),
+    fetchAnchors: vi.fn(async () => []),
+    confirmRally: vi.fn(async () => 1),
+    rejectRally: vi.fn(async () => 1),
+    resolve: vi.fn(async () => {})
+  }
+  const rallies = ref([rally('r1', 1), rally('r2', 2), rally('r3', 3)])
+  const shots = new Map([['r1', [shot('s1', 'r1', 1), shot('s2', 'r1', 2)]], ['r3', [shot('s9', 'r3', 1)]]])
+  const cursor = ref<AnnotationCursor | null>(null)
+  const deps: ConfirmPassDeps = {
+    rallies,
+    roster: ref([{ playerId: 'A1', name: 'a1', team: 'A' }, { playerId: 'A2', name: 'a2', team: 'A' }, { playerId: 'B1', name: 'b1', team: 'B' }, { playerId: 'B2', name: 'b2', team: 'B' }]),
+    cursor,
+    shotsOf: id => shots.get(id) ?? [],
+    goTo: c => (cursor.value = c),
+    reload: vi.fn(async () => {}),
+    io,
+    now: () => clock
+  }
+  const pass = useConfirmPass(deps)
+  return { pass, io, deps, cursor, tick: (ms: number) => (clock += ms) }
+}
+
+describe('useConfirmPass', () => {
+  it('最初の未確認ラリーから始まり、一括確認で lead_time を渡して次の未確認へ移る (REQ-011 / 016)。全部確認済みなら移動だけ (EDGE-005)', async () => {
+    const state = { rows: [
+      row('rally', 'r1', 'end_reason', { state: 'confirmed', resolution_kind: 'confirmed' }),
+      row('shot', 's1', 'shot_type'),
+      row('shot', 's9', 'shot_type')
+    ] }
+    const { pass, io, tick, cursor } = setup(state)
+    await pass.load()
+    pass.start()
+    expect(pass.currentRally.value?.id).toBe('r1') // r1 は s1 が未確認
+    expect(pass.progress.value).toEqual({ done: 0, total: 2, nextRallyId: 'r1' })
+    expect(cursor.value?.rallyId).toBe('r1')
+
+    tick(3000)
+    state.rows = state.rows.map(r => (r.target_id === 's1' ? { ...r, state: 'confirmed' as const } : r))
+    await pass.confirmCurrent()
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 3000)
+    expect(pass.currentRally.value?.id).toBe('r3') // r2 は下書きが無いので飛ばす
+
+    tick(1000)
+    state.rows = state.rows.map(r => ({ ...r, state: 'confirmed' as const }))
+    await pass.confirmCurrent()
+    expect(io.confirmRally).toHaveBeenLastCalledWith('r3', 1000)
+    expect(pass.progress.value.done).toBe(2)
+    expect(pass.currentRally.value?.id).toBe('r3') // 次が無ければ末尾に留まる
+  })
+
+  it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
+    const state = { rows: [row('shot', 's1', 'shot_type')] }
+    const { pass, io, tick } = setup(state)
+    await pass.load()
+    pass.start()
+    tick(2000)
+    pass.noteActivity()
+    tick(90_000) // 休憩
+    pass.noteActivity()
+    tick(500)
+    await pass.confirmCurrent()
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 2500)
+  })
+
+  it('焦点の項目へのキーは corrected 1 件 (項目が焦点になってからの時間) で、次の項目へ進む。該当しないキーは無視 (REQ-013)', async () => {
+    const state = { rows: [row('shot', 's1', 'shot_type'), row('shot', 's2', 'shot_type'), row('shot', 's2', 'hit_player_id', { predicted_value: 'A1' })] }
+    const { pass, io, tick } = setup(state)
+    await pass.load()
+    pass.start()
+    expect(pass.targets.value.map(t => `${t.shotNumber}.${t.field}`)).toEqual(['1.shot_type', '2.hit_player_id', '2.shot_type'])
+    tick(1000)
+    pass.focusNext() // 2.hit_player_id
+    tick(700)
+    expect(await pass.inputKey('9')).toBe(false) // 打者は 1/2 だけ
+    expect(await pass.inputKey('2')).toBe(true) // 2 打目 = レシーブ側 B の 2 人目
+    expect(io.resolve).toHaveBeenCalledWith([{
+      prediction_id: 'p-s2-hit_player_id', target_type: 'shot', target_id: 's2', field: 'hit_player_id', kind: 'corrected', value: 'B2', lead_time_ms: 700
+    }])
+    expect(pass.focused.value?.field).toBe('shot_type')
+    expect(await pass.inputKey('2')).toBe(true) // smash
+    expect(io.resolve).toHaveBeenLastCalledWith([expect.objectContaining({ target_id: 's2', field: 'shot_type', value: 'smash' })])
+  })
+
+  it('一括却下はその場に留まり、導線のフラグを立てる (REQ-012)。io の失敗は error に入り移動しない', async () => {
+    const state = { rows: [row('shot', 's1', 'shot_type'), row('shot', 's9', 'shot_type')] }
+    const { pass, io } = setup(state)
+    await pass.load()
+    pass.start()
+    await pass.rejectCurrent()
+    expect(io.rejectRally).toHaveBeenCalledWith('r1', 0)
+    expect(pass.justRejected.value).toBe(true)
+    expect(pass.currentRally.value?.id).toBe('r1')
+
+    vi.mocked(io.confirmRally).mockRejectedValueOnce(new Error('boom'))
+    await pass.confirmCurrent()
+    expect(pass.error.value).toBe('boom')
+    expect(pass.currentRally.value?.id).toBe('r1')
+  })
+
+  it('フレーム送りは時刻の項目だけ。確定で corrected を書く', async () => {
+    const state = { rows: [row('shot', 's1', 'timestamp_ms', { predicted_value: 1000 }), row('shot', 's1', 'shot_type')] }
+    const { pass, io } = setup(state)
+    await pass.load()
+    pass.start()
+    pass.stepFrame(3)
+    expect(pass.pendingMs.value).toBe(1100)
+    await pass.commitFrame()
+    expect(io.resolve).toHaveBeenCalledWith([expect.objectContaining({ field: 'timestamp_ms', value: 1100, kind: 'corrected' })])
+    expect(pass.pendingMs.value).toBeNull()
+    pass.stepFrame(1) // 焦点は shot_type に進んだので何も起きない
+    expect(pass.pendingMs.value).toBeNull()
+  })
+})
