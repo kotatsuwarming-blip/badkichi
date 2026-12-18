@@ -23,7 +23,7 @@ export function useMatches() {
     //   するため players 側に deleted_at フィルタをかけない (EDGE-007)。
     const { data, error } = await client
       .from('matches')
-      .select('id, name, match_date, match_type, created_at, video_source_type, video_source_url, completed_at, ta1:players!matches_group_id_team_a_player1_id_fkey(id, name), ta2:players!matches_group_id_team_a_player2_id_fkey(id, name), tb1:players!matches_group_id_team_b_player1_id_fkey(id, name), tb2:players!matches_group_id_team_b_player2_id_fkey(id, name), sets(winner, deleted_at)')
+      .select('id, name, match_date, match_type, created_at, video_source_type, video_source_url, completed_at, ta1:players!matches_group_id_team_a_player1_id_fkey(id, name), ta2:players!matches_group_id_team_a_player2_id_fkey(id, name), tb1:players!matches_group_id_team_b_player1_id_fkey(id, name), tb2:players!matches_group_id_team_b_player2_id_fkey(id, name), sets(winner, deleted_at), rally_candidate_imports(id)')
       .eq('group_id', gid)
       .is('deleted_at', null)
       .order('match_date', { ascending: false })
@@ -52,7 +52,8 @@ export function useMatches() {
         videoSourceUrl: row.video_source_url,
         recordingStatus,
         setsWonA,
-        setsWonB
+        setsWonB,
+        hasCandidates: (row.rally_candidate_imports ?? []).length > 0
       }
     })
   })
