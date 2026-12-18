@@ -1,0 +1,116 @@
+# セキュリティの週次監視 (HARNESS-6、ADR-003 追補 2026-12-16)
+# 月曜 00:00 UTC (09:00 JST)。Supabase の Security Advisors (dev / prd)、GitHub のアラート数、action の SHA 固定を見て、
+# Issue「security: weekly <日付>」(ラベル security) に書く。問題が無くても 1 本作る (見た証拠)。実行係は補充のときに読む。
+name: security-weekly
+
+on:
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  supabase-advisors:
+    name: supabase advisors (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, prd]
+    environment: ${{ matrix.env }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Management API: GET /v1/projects/{ref}/advisors/security (SUPABASE_ACCESS_TOKEN に advisors の読み取りが要る)
+      - name: Fetch security advisors
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          ENV_NAME: ${{ matrix.env }}
+        run: |
+          if ! curl -sS -f -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/advisors/security" -o advisors.json; then
+            echo '{"lints":[],"error":"fetch failed"}' > advisors.json
+            echo "::warning::advisors の取得に失敗 ($ENV_NAME)"
+          fi
+          node scripts/harness/advisors-summary.mjs advisors.json "$ENV_NAME" > "advisors-$ENV_NAME.md"
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: advisors-${{ matrix.env }}
+          path: advisors-${{ matrix.env }}.md
+
+  github-alerts:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Count alerts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "### GitHub のアラート"
+            cs=$(gh api "repos/$REPO/code-scanning/alerts?state=open&per_page=100" --jq 'length' 2>/dev/null || echo "n/a (CodeQL 未設定か権限なし)")
+            ss=$(gh api "repos/$REPO/secret-scanning/alerts?state=open&per_page=100" --jq 'length' 2>/dev/null || echo "n/a (権限なし)")
+            echo "- code scanning (open): $cs"
+            echo "- secret scanning (open): $ss"
+            echo "- Dependabot (open): GITHUB_TOKEN では読めない。Settings → Security で確認 (CI の security-audit が high 以上で止める)"
+          } > alerts.md
+      - name: Check action pins (full-length SHA)
+        run: |
+          {
+            echo "### action の固定"
+            if grep -rnoE "uses: [^ @]+@[^ ]+" .github/workflows/*.yml | grep -vE "@[0-9a-f]{40}" ; then
+              echo "- 上の行が SHA 固定になっていない"
+            else
+              echo "- すべて full-length SHA で固定されている"
+            fi
+          } > pins.md
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-alerts
+          path: |
+            alerts.md
+            pins.md
+
+  report:
+    needs: [supabase-advisors, github-alerts]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: parts
+      - name: Create issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          d=$(date -u +%Y-%m-%d)
+          {
+            echo "週次のセキュリティ監視 (HARNESS-6)。run: $RUN_URL"
+            echo
+            cat parts/*/*.md 2>/dev/null || echo "(結果の取得に失敗)"
+            echo
+            echo "---"
+            echo "対応が要るものは loop:inbox の finding として起票し、要らなければこの Issue を閉じる (実行係が補充のときに読む)。"
+          } > body.md
+          gh label create security --color 5319E7 --description "セキュリティの監視・対応" --force >/dev/null 2>&1 || true
+          gh issue create --repo "$REPO" --label security --title "security: weekly $d" --body-file body.md
