@@ -1,0 +1,242 @@
+/**
+ * 確認モード (ADL-3 #114、ai-draft-loop REQ-010 〜 015) の純関数。
+ *
+ * `ai_draft_field_states` の行をラリーごとにまとめ (ラリー属性 / 既存ショット / 行の無いショット候補)、
+ * 確信度の低い項目 (REQ-014、null は「不明」で低い扱い EDGE-003)、次の未確認ラリー (REQ-011)、
+ * 項目の巡回順とキーからの訂正値 (REQ-013) を導く。composable (useConfirmPass) はこれらを組み合わせるだけ。
+ */
+import type { CandidateAnchor, DraftTargetType, FieldStateRow } from '~/types/ai-draft'
+import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
+import type { DraftState } from './derive'
+import { keyToShotType } from '~/utils/annotation/taxonomy'
+
+export const DEFAULT_LOW_CONFIDENCE = 0.6
+export const FRAME_MS = 1000 / 30
+
+/** 画面に出す順 (ラリー属性 → ショット列)。ここに無い項目は末尾 */
+export const RALLY_FIELD_ORDER = ['start_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land', 'end_ms'] as const
+export const SHOT_FIELD_ORDER = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit'] as const
+
+/** 決まり方のキー (クイックパスと同じ割当。REQ-015: 既存配置と衝突させない) */
+export const END_REASON_KEYS: ReadonlyArray<[string, EndReason]> = [
+  ['1', 'floor'], ['2', 'net'], ['3', 'not_over'], ['4', 'body'], ['5', 'service_fault'], ['6', 'unknown']
+]
+
+export interface DraftField {
+  targetType: Extract<DraftTargetType, 'rally' | 'shot' | 'shot_candidate'>
+  targetId: string
+  field: string
+  state: DraftState
+  predictionId: string | null
+  predicted: unknown
+  resolved: unknown
+  score: number | null
+  /** 確信度が閾値未満、または不明 (EDGE-003) */
+  low: boolean
+}
+
+export interface DraftShotGroup {
+  /** shot = 行がある / candidate = 行の無いショット候補 (一括確認で行が作られる) */
+  kind: 'shot' | 'candidate'
+  targetId: string
+  shotNumber: number
+  fields: DraftField[]
+}
+
+export interface RallyDraft {
+  rallyId: string
+  rallyFields: DraftField[]
+  shots: DraftShotGroup[]
+  /** state = draft の項目数 (ラリー属性 + ショット + 候補) */
+  unconfirmed: number
+  /** 確信度の低い未確認の項目数 */
+  low: number
+}
+
+/** 巡回の 1 マス (ArrowUp / Down で移動する単位) */
+export interface FocusTarget {
+  targetType: DraftField['targetType']
+  targetId: string
+  field: string
+  /** 候補・ショットの打順。ラリー属性は null */
+  shotNumber: number | null
+}
+
+export function isLowConfidence(score: number | null | undefined, threshold = DEFAULT_LOW_CONFIDENCE): boolean {
+  return score === null || score === undefined || Number.isNaN(score) || score < threshold
+}
+
+function orderOf(list: readonly string[], field: string): number {
+  const i = list.indexOf(field)
+  return i === -1 ? list.length : i
+}
+
+function toField(row: FieldStateRow, threshold: number): DraftField {
+  return {
+    targetType: row.target_type as DraftField['targetType'],
+    targetId: row.target_id,
+    field: row.field,
+    state: row.state,
+    predictionId: row.prediction_id,
+    predicted: row.predicted_value,
+    resolved: row.resolved_value,
+    score: row.score,
+    low: row.state === 'draft' && isLowConfidence(row.score, threshold)
+  }
+}
+
+/**
+ * 行をラリーごとにまとめる。rally_candidate (ラリー行の無い候補) はラリー確認 (serve-start-assist) の対象なのでここでは扱わない。
+ * 行の無いショット候補は anchor でラリーに紐づけ、打順でショット列に混ぜる。
+ */
+export function buildRallyDrafts(
+  rows: FieldStateRow[],
+  anchors: CandidateAnchor[],
+  shots: Array<{ id: string, rallyId: string, shotNumber: number }>,
+  threshold = DEFAULT_LOW_CONFIDENCE
+): Map<string, RallyDraft> {
+  const anchorOf = new Map(anchors.map(a => [a.candidateId, a]))
+  const shotOf = new Map(shots.map(s => [s.id, s]))
+  // 一括確認で shot 行が作られても、候補 (shot_candidate) の行は draft のまま残る (確定は写し先に書く、REQ-026)。
+  // 宛先に行があれば候補は済んだものとして出さない (出すと未確認が 0 にならず、同じラリーに留まる)
+  const shotAt = new Set(shots.map(s => `${s.rallyId}:${s.shotNumber}`))
+  const out = new Map<string, RallyDraft>()
+  const ensure = (rallyId: string): RallyDraft => {
+    let d = out.get(rallyId)
+    if (!d) {
+      d = { rallyId, rallyFields: [], shots: [], unconfirmed: 0, low: 0 }
+      out.set(rallyId, d)
+    }
+    return d
+  }
+  const groupOf = (d: RallyDraft, kind: DraftShotGroup['kind'], targetId: string, shotNumber: number): DraftShotGroup => {
+    let g = d.shots.find(s => s.targetId === targetId)
+    if (!g) {
+      g = { kind, targetId, shotNumber, fields: [] }
+      d.shots.push(g)
+    }
+    return g
+  }
+  for (const row of rows) {
+    if (row.target_type === 'rally') {
+      ensure(row.target_id).rallyFields.push(toField(row, threshold))
+    } else if (row.target_type === 'shot') {
+      const shot = shotOf.get(row.target_id)
+      if (!shot) continue // 削除済みのショット (EDGE-001 相当)
+      groupOf(ensure(shot.rallyId), 'shot', shot.id, shot.shotNumber).fields.push(toField(row, threshold))
+    } else if (row.target_type === 'shot_candidate') {
+      const a = anchorOf.get(row.target_id)
+      if (!a || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
+      groupOf(ensure(a.rallyId), 'candidate', a.candidateId, a.shotNumber).fields.push(toField(row, threshold))
+    }
+  }
+  for (const d of out.values()) {
+    d.rallyFields.sort((x, y) => orderOf(RALLY_FIELD_ORDER, x.field) - orderOf(RALLY_FIELD_ORDER, y.field))
+    d.shots.sort((x, y) => x.shotNumber - y.shotNumber || (x.kind === 'shot' ? -1 : 1))
+    for (const g of d.shots) g.fields.sort((x, y) => orderOf(SHOT_FIELD_ORDER, x.field) - orderOf(SHOT_FIELD_ORDER, y.field))
+    const all = [...d.rallyFields, ...d.shots.flatMap(g => g.fields)]
+    d.unconfirmed = all.filter(f => f.state === 'draft').length
+    d.low = all.filter(f => f.low).length
+  }
+  return out
+}
+
+/** 巡回順: ラリー属性 → ショット (打順) の項目 */
+export function focusTargets(draft: RallyDraft | null): FocusTarget[] {
+  if (!draft) return []
+  return [
+    ...draft.rallyFields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: null })),
+    ...draft.shots.flatMap(g => g.fields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
+  ]
+}
+
+export function findField(draft: RallyDraft | null, target: FocusTarget | null): DraftField | null {
+  if (!draft || !target) return null
+  const pool = target.targetType === 'rally' ? draft.rallyFields : draft.shots.find(g => g.targetId === target.targetId)?.fields ?? []
+  return pool.find(f => f.field === target.field) ?? null
+}
+
+/** from の次 (末尾なら先頭へ回る) の確信度の低い項目。無ければ null (REQ-014) */
+export function nextLowIndex(draft: RallyDraft | null, targets: FocusTarget[], from: number): number | null {
+  if (!draft || targets.length === 0) return null
+  for (let step = 1; step <= targets.length; step++) {
+    const i = (from + step) % targets.length
+    const f = findField(draft, targets[i] ?? null)
+    if (f?.low) return i
+  }
+  return null
+}
+
+/**
+ * 次の未確認ラリー (REQ-011): from より後ろを順に見て、無ければ先頭から from の手前まで。
+ * 下書きの無いラリーは飛ばす。全部確認済みなら null。
+ */
+export function nextUnconfirmedRallyId(order: string[], drafts: Map<string, RallyDraft>, from: number): string | null {
+  const n = order.length
+  for (let step = 1; step <= n; step++) {
+    const id = order[(from + step) % n]
+    if (!id) continue
+    const d = drafts.get(id)
+    if (d && d.unconfirmed > 0) return id
+  }
+  return null
+}
+
+/** モードバーの進捗: 下書きのあるラリーのうち、未確認が 0 のもの */
+export function confirmProgress(order: string[], drafts: Map<string, RallyDraft>): { done: number, total: number, nextRallyId: string | null } {
+  const withDraft = order.filter(id => drafts.has(id))
+  const done = withDraft.filter(id => (drafts.get(id)?.unconfirmed ?? 0) === 0).length
+  return { done, total: withDraft.length, nextRallyId: nextUnconfirmedRallyId(order, drafts, -1) }
+}
+
+/** 候補の名前 (打者の二択は打順の偶奇で決まる: 奇数打 = サーブ側) */
+export function hitterCandidates(roster: AnnotationRosterEntry[], servingTeam: 'A' | 'B', shotNumber: number): AnnotationRosterEntry[] {
+  const team = shotNumber % 2 === 1 ? servingTeam : (servingTeam === 'A' ? 'B' : 'A')
+  return roster.filter(p => p.team === team)
+}
+
+export interface KeyContext {
+  roster: AnnotationRosterEntry[]
+  servingTeam: 'A' | 'B'
+}
+
+/**
+ * 焦点の項目に対するキー入力を訂正値に変える (REQ-013: 種別と打者はキー)。該当しなければ null。
+ * - shot_type: 種別パスと同じ割当 (1 打目はサーブ三択)
+ * - hit_player_id: 1 / 2 で二択
+ * - end_reason: クイックパスと同じ 1〜6
+ */
+export function keyToCorrection(target: FocusTarget, key: string, ctx: KeyContext): { value: ShotType | EndReason | string } | null {
+  if (target.field === 'shot_type' && target.shotNumber !== null) {
+    const t = keyToShotType(key, target.shotNumber)
+    return t ? { value: t } : null
+  }
+  if (target.field === 'hit_player_id' && target.shotNumber !== null) {
+    const idx = key === '1' ? 0 : key === '2' ? 1 : null
+    if (idx === null) return null
+    const p = hitterCandidates(ctx.roster, ctx.servingTeam, target.shotNumber)[idx]
+    return p ? { value: p.playerId } : null
+  }
+  if (target.field === 'end_reason') {
+    const r = END_REASON_KEYS.find(([k]) => k === key)?.[1]
+    return r ? { value: r } : null
+  }
+  return null
+}
+
+/** フレーム送り (30 fps 固定の近似。REQ-013「時刻はフレーム送り」) */
+export function stepFrames(ms: number, frames: number): number {
+  return Math.max(0, Math.round(ms + frames * FRAME_MS))
+}
+
+/** 予測値の表示用 (shot_type は { top } 形式も来る。設計 draft-json-v1) */
+export function scalarOf(value: unknown): string | number | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'number' || typeof value === 'string') return value
+  if (typeof value === 'object') {
+    const v = value as Record<string, unknown>
+    if (typeof v.top === 'string') return v.top
+    if (typeof v.x === 'number' && typeof v.y === 'number') return `(${v.x.toFixed(2)}, ${v.y.toFixed(2)})`
+  }
+  return String(value)
+}
