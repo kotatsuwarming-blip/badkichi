@@ -35,9 +35,11 @@ describe('planCloseSet (REQ-203 / 009)', () => {
     expect(planCloseSet({ finalScore: { teamA: 21, teamB: 15 }, count: count0, last: rally(36, { isLet: true, isPointConfirmed: true }), scoreBefore: { teamA: 20, teamB: 15 }, config })).toEqual({ ok: false, reason: 'last_is_let' })
     expect(planCloseSet({ finalScore: { teamA: 21, teamB: 15 }, count: count0, last, scoreBefore: { teamA: 19, teamB: 15 }, config })).toEqual({ ok: false, reason: 'winner_unknown' })
   })
-  it('最後のラリーの得点者が既に入っていれば勝者だけ書く', () => {
+  it('最後のラリーの得点者が既に入っていれば勝者だけ書く。確定済みの得点と最終得点が違えば閉じない', () => {
     expect(planCloseSet({ finalScore: { teamA: 21, teamB: 15 }, count: count0, last: rally(36, { pointWinner: 'A', isPointConfirmed: true }), scoreBefore: { teamA: 21, teamB: 15 }, config }))
       .toEqual({ ok: true, plan: { lastWinner: null, setWinner: 'A' } })
+    expect(planCloseSet({ finalScore: { teamA: 21, teamB: 15 }, count: count0, last: rally(36, { pointWinner: 'A', isPointConfirmed: true }), scoreBefore: { teamA: 20, teamB: 16 }, config }))
+      .toEqual({ ok: false, reason: 'score_mismatch' })
   })
 })
 

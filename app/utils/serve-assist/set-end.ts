@@ -22,7 +22,7 @@ export function lastRallyWinner(finalScore: Score, scoreBefore: Score): Team | n
   return null
 }
 
-export type CloseSetBlock = 'no_final_score' | 'count_mismatch' | 'no_rally' | 'last_is_let' | 'winner_unknown' | 'score_not_final'
+export type CloseSetBlock = 'no_final_score' | 'count_mismatch' | 'no_rally' | 'last_is_let' | 'winner_unknown' | 'score_not_final' | 'score_mismatch'
 
 export interface CloseSetPlan {
   /** 最後のラリーに書く得点者 (既に確定済みなら null) */
@@ -48,8 +48,9 @@ export function planCloseSet(input: {
   const setWinner = determineSetWinner(finalScore, input.config)
   if (!setWinner) return { ok: false, reason: 'score_not_final' }
   if (last.isPointConfirmed) {
-    // 最後のラリーが確定済み (レット終わりは有り得ないので、得点者が既に入っている場合)
+    // 最後のラリーが確定済み (得点者が既に入っている場合)。全ラリーを適用した得点が最終得点と一致しなければ閉じない
     if (last.isLet) return { ok: false, reason: 'last_is_let' }
+    if (input.scoreBefore.teamA !== finalScore.teamA || input.scoreBefore.teamB !== finalScore.teamB) return { ok: false, reason: 'score_mismatch' }
     return { ok: true, plan: { lastWinner: null, setWinner } }
   }
   if (last.isLet) return { ok: false, reason: 'last_is_let' }

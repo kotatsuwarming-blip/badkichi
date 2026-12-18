@@ -98,8 +98,9 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   const liveRallies = ref<RallyHistoryItem[]>([])
   /** 再取り込みで判断が古い (REQ-112)。人が「やり直す / 続ける」を選ぶまで立つ */
   const stale = ref(false)
-  /** 続けてチーム違いの候補が出た回数 (EDGE-108) */
+  /** 続けてチーム違いの候補が出た回数 (EDGE-108)。同じ候補の再提示では数えない */
   const teamMismatchStreak = ref(0)
+  let lastCountedCandidateId: string | null = null
   const closedWinner = ref<Team | null>(null)
 
   // ---- 導出 ----
@@ -213,12 +214,13 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     importCounts.value = imp ? (imp.counts as { normal: number, low: number }) : null
     if (imp?.camera_near_team && !cameraNearTeam.value) cameraNearTeam.value = imp.camera_near_team as Team
     copiesCount = src.copies.length
-    resolvedRallyIds = new Set(src.states.filter(r => r.target_type === 'rally').map(r => r.target_id))
+    resolvedRallyIds = new Set(src.reviewedRallyIds)
     queue.value = buildCandidateQueue({
       states: src.states,
       meta: (imp?.candidates as unknown as CandidateMeta[] | null) ?? null,
       copies: src.copies,
-      liveRallyIds: rallyIds.values()
+      // 試合全体 (全セット) の生きている rally。現在のセットだけだと、前のセットで確定した候補が open に戻って再提示される
+      liveRallyIds: new Set([...src.matchRallyIds, ...rallyIds.values()])
     })
     return !!imp
   }
@@ -333,7 +335,8 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     override.value = false
     events = [{ t: now(), kind: 'focus' }]
     // 最初の候補が続けてチーム違いなら、カメラの手前チームの設定を疑う (EDGE-108)。一致が出たら数え直す
-    if (c && detected.value) {
+    if (c && detected.value && c.id !== lastCountedCandidateId) {
+      lastCountedCandidateId = c.id
       if (mismatch.value === 'team') teamMismatchStreak.value += 1
       else if (mismatch.value === 'none') teamMismatchStreak.value = 0
     }
@@ -619,7 +622,8 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   async function closeSet(): Promise<{ error: unknown }> {
     const plan = closePlan.value
     const set = currentSet.value
-    if (!plan.ok || !set || pending.value) return { error: plan.ok ? null : plan.reason }
+    // 閉じられない理由は画面 (CountCheck) が出すので、ここではエラーにしない
+    if (!plan.ok || !set || pending.value) return { error: null }
     pending.value = true
     try {
       const last = prevRally.value
@@ -643,6 +647,10 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   }
   /** 次のセットへ (REQ-203 の導線): セット設定の入力に進む。候補の列は試合単位なので続きが提示される */
   function startNextSet(): void {
+    // 次のセットは両チームがエンドを替えるので、カメラの手前チームは前のセットの開始時の逆を既定にする (V で直せる)
+    const prevStart = currentSet.value?.cameraNearTeamAtStart ?? cameraNearTeam.value
+    if (prevStart) cameraNearTeam.value = prevStart === 'A' ? 'B' : 'A'
+    lastCountedCandidateId = null
     currentSet.value = null
     gameState.value = null
     history.value = []

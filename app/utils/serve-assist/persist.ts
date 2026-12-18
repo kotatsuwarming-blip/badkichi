@@ -232,18 +232,28 @@ export async function undoServe(client: Client, input: UndoServeInput): Promise<
 
 /** 候補の列を組む材料を読む (queue.ts の入力)。RLS でメンバーの試合だけ */
 export async function loadReviewSource(client: Client, matchId: string) {
-  const [states, imports, copies] = await Promise.all([
+  const [states, imports, copies, liveRallies, reviewed] = await Promise.all([
     client.rpc('ai_draft_field_states', { p_match_id: matchId }),
     client.from('rally_candidate_imports').select('id, batch_id, candidates, offset_ms, camera_near_team, source_duration_ms, counts, created_at').eq('match_id', matchId).order('created_at', { ascending: false }).limit(1),
-    client.from('ai_predictions').select('source_prediction_id, target_id').eq('match_id', matchId).eq('target_type', 'rally').not('source_prediction_id', 'is', null)
+    client.from('ai_predictions').select('source_prediction_id, target_id').eq('match_id', matchId).eq('target_type', 'rally').not('source_prediction_id', 'is', null),
+    // 試合全体の生きている rally (全セット)。前のセットで確定した候補を confirmed のままにする (SSA-4: セットをまたいで再提示しない)
+    client.from('rallies').select('id, sets!inner(match_id)').eq('sets.match_id', matchId).is('deleted_at', null),
+    // ラリー確認が作ったラリーには serving_team の判断が必ずある (候補の写し、または手動追加の corrected)。無いラリーはライブ記録 (REQ-205)
+    client.from('human_resolutions').select('target_id').eq('match_id', matchId).eq('target_type', 'rally').eq('field', 'serving_team')
   ])
   if (states.error) throw states.error
   if (imports.error) throw imports.error
   if (copies.error) throw copies.error
+  if (liveRallies.error) throw liveRallies.error
+  if (reviewed.error) throw reviewed.error
   return {
     states: states.data ?? [],
     latestImport: imports.data?.[0] ?? null,
-    copies: (copies.data ?? []).map(c => ({ sourcePredictionId: c.source_prediction_id as string, rallyId: c.target_id }))
+    copies: (copies.data ?? []).map(c => ({ sourcePredictionId: c.source_prediction_id as string, rallyId: c.target_id })),
+    /** 試合全体の生きている rally id */
+    matchRallyIds: (liveRallies.data ?? []).map(r => r.id),
+    /** ラリー確認の判断がある rally id */
+    reviewedRallyIds: [...new Set((reviewed.data ?? []).map(r => r.target_id))]
   }
 }
 

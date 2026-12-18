@@ -809,7 +809,8 @@
         "no_rally": "There are no rallies.",
         "last_is_let": "The last rally is a let. Undo it and review again.",
         "winner_unknown": "The final score is not exactly one point above the confirmed score. Check the final score or the confirmations.",
-        "score_not_final": "This final score does not finish the set (check target points / deuce)."
+        "score_not_final": "This final score does not finish the set (check target points / deuce).",
+        "score_mismatch": "The final score does not match the score counted from the confirmed rallies. Check the final score or each rally's winner."
       }
     },
     "setClosed": "Set {n} closed (winner: {winner}). Enter the next set's settings to continue with the remaining candidates.",
