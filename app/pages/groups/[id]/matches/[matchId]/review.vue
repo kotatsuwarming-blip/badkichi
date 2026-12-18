@@ -8,6 +8,9 @@
  *   - キー操作だけで 1 セット記録できる (NFR-201)。VideoPlayer の J/K/L は切る (skipKeys=false)
  *   - 抜けの検知 (SSA-3 #118): G 抜けを探す (疑い区間と低しきい値候補) / M ここをサーブにする (手動追加) / N 抜けなし。
  *     セット終了の「最終得点との突き合わせ」は右の列 (REQ-009 / 111)
+ *   - セット終了・排他・再取り込み (SSA-4 #119): 本数が一致したら「セットを閉じる」(REQ-203 / 110) → 次のセットの設定へ。
+ *     ライブ記録済みのセットは開かない (REQ-205)。再取り込みは「やり直す / 続ける」を人が選ぶ (REQ-112)。V コートチェンジ (EDGE-106)。
+ *     最初の候補が続けてチーム違いなら手前チームの設定を疑う (EDGE-108)。候補 0 件は手動追加だけで記録 (EDGE-202)
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -61,7 +64,8 @@ const {
   detected, expected, mismatch, nextState, canChooseTeam, servingTeam, playbackMs, override, currentPlaybackMs,
   offsetMs, lengthAlign, needsOffset, canUndo, currentSet,
   gap, intervalNote, currentSuspicion, duplicate, unresolved, activeSuspicion, rangeCandidates, pinned, gapSettings,
-  finalScore, count, gapRanges
+  finalScore, count, gapRanges,
+  closePlan, closedWinner, stale, liveRallies, cameraSuspect, zeroCandidates
 } = session
 
 const serverName = computed(() => {
@@ -89,6 +93,14 @@ async function manualHere() {
   if (cur == null) return
   await run(() => session.addManualServe(cur))
 }
+// ---- セット終了・再取り込み・コートチェンジ (SSA-4) ----
+const closeSet = () => run(session.closeSet)
+const redoSet = () => run(session.redoSetForReimport)
+function courtChange() {
+  session.toggleCourtChange()
+}
+/** 手動追加は候補の提示中 (ready) と候補が尽きた後 (done。候補 0 件を含む) で使える */
+const canManual = computed(() => videoReady.value && (status.value === 'ready' || status.value === 'done') && !!gameState.value)
 function closeNone() {
   if (activeSuspicion.value) session.closeSuspicionNone(activeSuspicion.value.id)
 }
@@ -167,6 +179,9 @@ function onKeydown(e: KeyboardEvent) {
     if (e.code === 'Backspace' && canUndo.value) {
       e.preventDefault()
       void undo()
+    } else if (e.code === 'KeyM' && status.value === 'done' && canManual.value) {
+      e.preventDefault()
+      void manualHere()
     }
     return
   }
@@ -182,8 +197,9 @@ function onKeydown(e: KeyboardEvent) {
     KeyR: () => (looping.value ? showStill(playbackMs.value) : replayLoop()),
     KeyS: () => session.setOverride(!override.value),
     KeyG: () => findGap(),
-    KeyM: () => { if (activeSuspicion.value && !disabled.value) void manualHere() },
+    KeyM: () => { if ((activeSuspicion.value || zeroCandidates.value) && canManual.value) void manualHere() },
     KeyN: () => closeNone(),
+    KeyV: () => courtChange(),
     Digit0: () => resetTime(),
     Backspace: () => { void undo() }
   }
@@ -307,7 +323,46 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
       </section>
 
       <section class="aside-col">
-        <template v-if="status === 'needs_setup'">
+        <!-- ライブ記録で記録済み (REQ-205、TC-205-01): 開かない -->
+        <UAlert
+          v-if="status === 'live_recorded'"
+          color="warning"
+          variant="soft"
+          icon="i-lucide-shield-alert"
+          :title="t('review.liveRecorded.title', { n: liveRallies.length })"
+          :description="t('review.liveRecorded.hint')"
+          data-testid="live-recorded"
+        >
+          <template #actions>
+            <UButton
+              size="sm"
+              variant="outline"
+              :to="`/groups/${groupId}/matches/${matchId}/record`"
+            >
+              {{ t('review.liveRecorded.goRecord') }}
+            </UButton>
+          </template>
+        </UAlert>
+        <!-- セットを閉じた (REQ-203): 次のセットへ -->
+        <UAlert
+          v-else-if="status === 'set_closed'"
+          color="success"
+          variant="soft"
+          icon="i-lucide-flag-triangle-right"
+          :title="t('review.setClosed', { n: currentSet?.setNumber ?? '', winner: closedWinner ? t(`record.team.${closedWinner}`) : '' })"
+          data-testid="set-closed"
+        >
+          <template #actions>
+            <UButton
+              size="sm"
+              data-testid="next-set"
+              @click="session.startNextSet()"
+            >
+              {{ t('review.nextSet') }}
+            </UButton>
+          </template>
+        </UAlert>
+        <template v-else-if="status === 'needs_setup'">
           <p data-testid="setup-hint">
             {{ t('review.setupHint') }}
           </p>
@@ -320,6 +375,55 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
           />
         </template>
         <template v-else-if="gameState">
+          <!-- 再取り込み (REQ-112、TC-112-01): 記録を始めた後に候補が置き換わった -->
+          <UAlert
+            v-if="stale"
+            color="warning"
+            variant="soft"
+            icon="i-lucide-refresh-cw"
+            :title="t('review.reimport.title')"
+            :description="t('review.reimport.hint')"
+            data-testid="reimport"
+          >
+            <template #actions>
+              <UButton
+                size="sm"
+                color="warning"
+                :disabled="pending"
+                data-testid="reimport-redo"
+                @click="redoSet"
+              >
+                {{ t('review.reimport.redo') }}
+              </UButton>
+              <UButton
+                size="sm"
+                variant="ghost"
+                data-testid="reimport-keep"
+                @click="session.keepJudgments()"
+              >
+                {{ t('review.reimport.keep') }}
+              </UButton>
+            </template>
+          </UAlert>
+          <!-- カメラの手前チームの設定を疑う (EDGE-108、TC-108-E01) -->
+          <UAlert
+            v-if="cameraSuspect"
+            color="warning"
+            variant="soft"
+            icon="i-lucide-camera"
+            :title="t('review.camera.suspect')"
+            data-testid="camera-suspect"
+          >
+            <template #actions>
+              <UButton
+                size="sm"
+                data-testid="camera-flip"
+                @click="courtChange"
+              >
+                {{ t('review.camera.flip') }}
+              </UButton>
+            </template>
+          </UAlert>
           <RecordingScoreHeader
             :score="gameState.score"
             :set-number="currentSet?.setNumber ?? null"
@@ -375,17 +479,25 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
           />
           <UAlert
             v-else-if="status === 'done'"
-            color="success"
+            :color="zeroCandidates ? 'warning' : 'success'"
             variant="soft"
-            icon="i-lucide-check"
-            :title="session.queue.value.length === 0 ? t('review.zeroCandidates') : t('review.done')"
+            :icon="zeroCandidates ? 'i-lucide-alert-triangle' : 'i-lucide-check'"
+            :title="zeroCandidates ? t('review.zeroCandidates') : t('review.done')"
+            :description="zeroCandidates ? t('review.zeroHint') : undefined"
             data-testid="done"
           >
-            <template
-              v-if="canUndo"
-              #actions
-            >
+            <template #actions>
+              <!-- 候補 0 件 (EDGE-202) や候補が尽きた後も手動追加で記録できる (REQ-104) -->
               <UButton
+                size="sm"
+                :disabled="!canManual || pending"
+                data-testid="manual-done"
+                @click="manualHere"
+              >
+                {{ t('review.manualHere') }} (M)
+              </UButton>
+              <UButton
+                v-if="canUndo"
                 size="sm"
                 variant="outline"
                 data-testid="undo-done"
@@ -432,14 +544,28 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
             >
               {{ t('review.count.open') }}
             </UButton>
+            <!-- コートチェンジ (EDGE-106、TC-106-E01): 以降の検出スロット → チームの変換を反転 -->
+            <UButton
+              size="xs"
+              variant="outline"
+              icon="i-lucide-arrow-left-right"
+              data-testid="court-change"
+              :title="t('review.camera.current', { team: cameraNearTeam ? t(`record.team.${cameraNearTeam}`) : '-' })"
+              @click="courtChange"
+            >
+              {{ t('review.camera.courtChange') }} (V)
+            </UButton>
           </div>
           <ReviewCountCheck
             v-if="showCount"
             :final-score="finalScore"
             :count="count"
             :ranges="gapRanges"
+            :close-plan="closePlan"
+            :pending="pending"
             @update:final-score="session.setFinalScore"
             @open-range="session.openRange"
+            @close-set="closeSet"
           />
           <p
             v-if="importCounts && importCounts.low > 0"

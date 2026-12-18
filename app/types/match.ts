@@ -33,6 +33,8 @@ export interface MatchListItem {
   recordingStatus: 'none' | 'recording' | 'done'
   setsWonA: number
   setsWonB: number
+  /** 解析結果 (サーブ候補) があるか。あればラリー確認を既定の導線にし、ライブ記録は控えめに出す (serve-start-assist REQ-205) */
+  hasCandidates: boolean
 }
 
 /** 作成入力。group_id は composable が useCurrentGroup から付与。REQ-002 系。 */
