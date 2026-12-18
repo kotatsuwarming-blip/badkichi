@@ -254,8 +254,11 @@ Slack 等への通知は外部サービスが増えるので当面は Issue の�
 PR を開くときに自分で判定してラベルを付ける。迷ったら `merge:human`。
 
 **決定 3: 自動マージの仕組み。** `merge:auto` の PR は実行係が `gh pr merge --auto --merge` を付け、必須チェックが緑になった時点でマージされる。
-これが安全に成り立つための前提 (作者の操作、後述): 実行係は**管理者ではない別のアカウント (machine user)** で動き、ルールセットは
-「PR 必須 + 必須チェック + 直接 push 禁止」で、承認の必須は外す。`merge:human` の PR は作者がマージする (1 日 1 回まとめてよい)。
+これが安全に成り立つための前提 (作者の操作、後述): 実行係は**管理者ではない別の身元 (GitHub App `badkichi-loop`)** で動き、ルールセットは
+「PR 必須 + 必須チェック + 直接 push 禁止」で、承認の必須は外す。App はサービスプリンシパルに当たる: 人のアカウントを作らず、
+権限はリポジトリ 1 個の項目単位 (Contents / Pull requests / Issues / Workflows / Actions / Metadata)、トークンは 1 時間で切れる installation token を
+秘密鍵 (macOS キーチェーンにだけ置く) から都度発行する (`scripts/harness/gh-app-token.sh`)。実行係は `gh` を `scripts/harness/ghl` 経由で呼ぶ。
+git の push は従来通り作者の SSH 鍵 (コミットの署名も作者のまま)。PR の作者が bot になるので、`merge:human` の PR を人が「承認」できるようになる。`merge:human` の PR は作者がマージする (1 日 1 回まとめてよい)。
 
 **決定 4: 依存先の PR が開いていても進む (stacked PR)。** 依存先の Issue が closed でなくても、その PR が open で CI 緑なら、その枝から
 切って実装してよい。PR の base は依存先の枝にし、依存先がマージされたら base を main に付け替える (`gh pr edit --base main`)。マージの順番は
@@ -283,7 +286,9 @@ action はすべて full-length SHA で固定し (Dependabot が更新 PR を出
 
 **作者の操作 (順に)**
 
-1. 実行係用の GitHub アカウント (machine user) を作り、リポジトリに **Write** で招待する。実行係の `gh auth login` はそのアカウントで。
+1. GitHub App `badkichi-loop` を作り (Webhook OFF、権限は上記、Only on this account)、badkichi だけにインストールする。秘密鍵は
+   `security add-generic-password -a badkichi-loop -s badkichi-gh-app-key -U -w "$(cat <pem>)"` でキーチェーンへ入れ、PEM は削除する。
+   **ルールセットの bypass にこの App を入れない**。(2026-12-18 完了: App ID 6263941)
 2. ルールセット `main-protection` を変える: `pull_request` ルールの「承認 1 件」を外し、**required_status_checks** に `merge-gate`、
    `lint-typecheck-test (ubuntu-latest, 22)`、`integration-test`、`migration-integrity`、`actionlint`、`db-lint`、`security-audit` を入れる
    (skip されたジョブは success 扱い)。bypass は管理者 (作者) のまま。
@@ -294,5 +299,6 @@ action はすべて full-length SHA で固定し (Dependabot が更新 PR を出
 
 **採らなかった案**: 文書・CI・テストだけ自動で機能は人がマージ (依存の停止は解消しない)、1 日 1 回まとめて人がマージ (速度は変わらない)、
 承認を実行係が自分で付ける (同じアカウントでは承認にならず、GitHub の分類器にも止められる)。
+実行係を人のアカウント (machine user) にする (長命の PAT と 2FA を管理する手間、規約上は 1 人 1 体のグレー、権限がリポジトリ単位の役割でしか絞れない。GitHub App なら項目単位で 1 時間トークン)。
 データエンジニアのアナロジー: パイプラインのデプロイを「人の承認」から「テストとポリシーチェックが通れば自動」に変え、人はダッシュボード
 (マージ報告) で事後に見る。止める条件はコードで書く。

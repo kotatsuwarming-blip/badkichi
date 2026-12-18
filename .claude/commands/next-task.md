@@ -7,6 +7,8 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 **出口は 2 つだけ**: (a) PR が開いた、(b) 詰まったので `loop:inbox` の Issue を立てて止まった。
 計画はしない: タスクの Issue を立てない、ADR の要否を判断しない、詰まりの扱いを決めない。それは `/refill-queue` (L2) の仕事。
 
+**`gh` はすべて `scripts/harness/ghl` で呼ぶ** (GitHub App `badkichi-loop` の身元。以下で `gh ...` と書いてあるものは `scripts/harness/ghl ...` のこと)。人のアカウントの `gh auth` は使わない (ADR-003 追補 2026-12-16 決定 3)。
+
 キューは **GitHub Issues**。`gh issue list --label loop:task --state open` が板。順序はラベル `prio:1` > `prio:2` > `prio:3`、同じ prio は番号の小さい (古い) 順。
 
 ## 0. 前提の確認

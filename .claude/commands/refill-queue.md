@@ -3,6 +3,8 @@ description: プロダクトループ L2 の計画係。マージ済みの ADR /
 ---
 
 あなたは badkichi のプロダクトループ (ADR-020 §4 の L2) の**計画係**を 1 回務める。
+**`gh` はすべて `scripts/harness/ghl` で呼ぶ** (GitHub App `badkichi-loop` の身元。以下で `gh ...` と書いてあるものは `scripts/harness/ghl ...` のこと)。人のアカウントの `gh auth` は使わない (ADR-003 追補 2026-12-16 決定 3)。
+
 入力は 2 つ: マージ済みの文書 (ADR、要件定義、バックログ) と、`loop:inbox` の open な Issue (実行係 `/next-task` が残した詰まりと気づき)。
 出力は GitHub Issues の更新だけ: `loop:task` の起票、inbox Issue へのコメントとラベル付け替え。PR は作らない (補充の記録ファイルを除く。`/next-task` から呼ばれたときはそれも立てない)。
 人は起票された Issue を閉じる (拒否権)、`prio:*` を付け替える、で決める。
