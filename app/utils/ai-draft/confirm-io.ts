@@ -10,22 +10,35 @@ import type { ConfirmPassIo } from '~/composables/useConfirmPass'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyClient = SupabaseClient<any, any, any>
 
+/** PostgREST は 1 回の応答を 1000 行で切る (max_rows)。1 試合の項目は数千行になるのでページで読む */
+const PAGE = 1000
+
+async function readAll<T>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null, error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await fetchPage(from, from + PAGE - 1)
+    if (error) throw new Error(error.message)
+    const rows = data ?? []
+    out.push(...rows)
+    if (rows.length < PAGE) return out
+  }
+}
+
 export function createConfirmIo(client: AnyClient, matchId: string): ConfirmPassIo {
   return {
     async fetchStates() {
-      const { data, error } = await client.rpc('ai_draft_field_states', { p_match_id: matchId })
-      if (error) throw new Error(error.message)
-      return (data ?? []) as FieldStateRow[]
+      return readAll<FieldStateRow>((from, to) => client.rpc('ai_draft_field_states', { p_match_id: matchId }).order('target_id').order('field').range(from, to))
     },
     async fetchAnchors() {
-      const { data, error } = await client
+      const data = await readAll<{ target_id: string, anchor: { rally_id?: string, shot_number?: number } | null }>((from, to) => client
         .from('ai_predictions')
         .select('target_id, anchor')
         .eq('match_id', matchId)
         .eq('target_type', 'shot_candidate')
-      if (error) throw new Error(error.message)
+        .order('id')
+        .range(from, to))
       const seen = new Map<string, CandidateAnchor>()
-      for (const row of (data ?? []) as Array<{ target_id: string, anchor: { rally_id?: string, shot_number?: number } | null }>) {
+      for (const row of data) {
         if (seen.has(row.target_id) || !row.anchor?.rally_id || typeof row.anchor.shot_number !== 'number') continue
         seen.set(row.target_id, { candidateId: row.target_id, rallyId: row.anchor.rally_id, shotNumber: row.anchor.shot_number })
       }

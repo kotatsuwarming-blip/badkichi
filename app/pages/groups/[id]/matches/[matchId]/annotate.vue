@@ -77,8 +77,11 @@ function startMode(mode: AnnotationMode): void {
   session.setMode(mode)
   if (mode === 'quick') quick.start()
   else if (mode === 'type') typePass.start()
-  else if (mode === 'confirm') void confirmPass.load().then(() => confirmPass.start())
-  else positionPass.start()
+  else if (mode === 'confirm') {
+    void confirmPass.load().then(() => {
+      if (session.mode.value === 'confirm') confirmPass.start() // 読み込み中に別モードへ移ったらカーソルを動かさない
+    })
+  } else positionPass.start()
 }
 
 /** 一括却下のあと、そのラリーを既存の決まり方パスで入力し直す (REQ-012) */
@@ -299,6 +302,8 @@ function codeToKey(code: string): string | null {
 function onKeydown(event: KeyboardEvent): void {
   if (isTextEntryTarget(event.target)) return
   if (event.key === 'Backspace') {
+    // 確認モードの確定は追記のみで取り消せない。他モードの直前の patch を誤って戻さないよう、確認モードでは無効
+    if (session.mode.value === 'confirm') return
     event.preventDefault()
     undoAndReposition()
     return
@@ -356,6 +361,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 /** 確認モードのキー。処理したら true (preventDefault する) */
 function onConfirmKeydown(event: KeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false // ブラウザのショートカットは通す
   confirmPass.noteActivity()
   switch (event.code) {
     case 'Enter':
@@ -396,7 +402,7 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
       return true
     default: {
       const key = codeToKey(event.code)
-      if (key === null) return false
+      if (key === null || !confirmPass.peekKey(key)) return false // 焦点の項目の訂正にならないキーは止めない
       void confirmPass.inputKey(key)
       return true
     }
@@ -495,9 +501,9 @@ onBeforeUnmount(() => {
       @resume="startMode"
     />
 
-    <!-- 読込中 -->
+    <!-- 読込中 (初回だけ。確定後の読み直しでは動画とパネルを外さない = 再生位置を保つ) -->
     <div
-      v-if="session.pending.value"
+      v-if="session.pending.value && !session.hasRallies.value"
       class="py-8 text-center text-sm text-neutral-500"
     >
       {{ t('annotation.loading') }}

@@ -77,6 +77,8 @@ export interface UseConfirmPassReturn {
   rejectCurrent: () => Promise<void>
   /** 焦点の項目へのキー入力。処理したら true */
   inputKey: (key: string) => Promise<boolean>
+  /** そのキーが焦点の項目の訂正になるか (同期。preventDefault の判定用) */
+  peekKey: (key: string) => boolean
   stepFrame: (frames: number) => void
   commitFrame: () => Promise<void>
   selectPoint: (point: CourtPoint) => Promise<void>
@@ -130,9 +132,21 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     hidden = h
     events.push({ t: now(), kind: h ? 'hidden' : 'visible' })
   }
+  /** t0 の時点でタブが非表示だったか (直近の hidden / visible を見る) */
+  function hiddenAt(t0: number): boolean {
+    let h = false
+    for (const e of events) {
+      if (e.t > t0) break
+      if (e.kind === 'hidden') h = true
+      if (e.kind === 'visible') h = false
+    }
+    return h
+  }
   function leadSince(t0: number): number {
     const opts = { idleThresholdMs: idleThresholdMs.value }
-    const sub: LeadTimeEvent[] = [{ t: t0, kind: 'focus' }, ...events.filter(e => e.t > t0 && e.kind !== 'focus')]
+    const sub: LeadTimeEvent[] = [{ t: t0, kind: 'focus' }]
+    if (hiddenAt(t0)) sub.push({ t: t0, kind: 'hidden' })
+    sub.push(...events.filter(e => e.t > t0 && e.kind !== 'focus'))
     return leadTimeMs(sub, now(), opts)
   }
   const elapsedMs = computed(() => {
@@ -305,6 +319,12 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     }
   }
 
+  function peekKey(key: string): boolean {
+    const rally = currentRally.value
+    const t = focused.value
+    if (!rally || !t) return false
+    return keyToCorrection(t, key, { roster: deps.roster.value, servingTeam: rally.servingTeam }) !== null
+  }
   async function inputKey(key: string): Promise<boolean> {
     const rally = currentRally.value
     const t = focused.value
@@ -375,6 +395,6 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, targets, focusIndex, focused, focusedField,
     pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
     load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
-    confirmCurrent, rejectCurrent, inputKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
+    confirmCurrent, rejectCurrent, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
   }
 }

@@ -55,6 +55,13 @@ describe('buildRallyDrafts', () => {
     expect(drafts.has('rc')).toBe(false)
   })
 
+  it('宛先に shot 行ができた候補は出さない (一括確認の後、候補の行は draft のまま残るため)', () => {
+    const after = buildRallyDrafts(rows, anchors, [...shots, { id: 's3', rallyId: 'r1', shotNumber: 3 }])
+    const d = after.get('r1')!
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2'])
+    expect(d.unconfirmed).toBe(3)
+  })
+
   it('巡回順と低確信度への移動 (末尾から先頭へ回る)', () => {
     const d = drafts.get('r1')!
     const targets = focusTargets(d)

@@ -97,6 +97,9 @@ export function buildRallyDrafts(
 ): Map<string, RallyDraft> {
   const anchorOf = new Map(anchors.map(a => [a.candidateId, a]))
   const shotOf = new Map(shots.map(s => [s.id, s]))
+  // 一括確認で shot 行が作られても、候補 (shot_candidate) の行は draft のまま残る (確定は写し先に書く、REQ-026)。
+  // 宛先に行があれば候補は済んだものとして出さない (出すと未確認が 0 にならず、同じラリーに留まる)
+  const shotAt = new Set(shots.map(s => `${s.rallyId}:${s.shotNumber}`))
   const out = new Map<string, RallyDraft>()
   const ensure = (rallyId: string): RallyDraft => {
     let d = out.get(rallyId)
@@ -123,7 +126,7 @@ export function buildRallyDrafts(
       groupOf(ensure(shot.rallyId), 'shot', shot.id, shot.shotNumber).fields.push(toField(row, threshold))
     } else if (row.target_type === 'shot_candidate') {
       const a = anchorOf.get(row.target_id)
-      if (!a) continue
+      if (!a || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
       groupOf(ensure(a.rallyId), 'candidate', a.candidateId, a.shotNumber).fields.push(toField(row, threshold))
     }
   }

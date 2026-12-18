@@ -21,8 +21,10 @@ const emit = defineEmits<{
   goQuick: [rallyId: string]
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const showKeys = ref(false)
+/** 項目名。訳が無い項目 (将来の field) はそのまま出す */
+const fieldLabel = (field: string): string => (te(`annotation.confirm.field.${field}`) ? t(`annotation.confirm.field.${field}`) : field)
 
 const nameOf = computed(() => new Map(props.roster.map(p => [p.playerId, p.name])))
 
@@ -221,7 +223,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
               :data-testid="`field-${f.targetId}-${f.field}`"
               @click="confirm.focusAt(indexOfTarget({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: group.shotNumber }))"
             >
-              <span class="w-20 shrink-0 text-xs opacity-70">{{ t(`annotation.confirm.field.${f.field}`) }}</span>
+              <span class="w-20 shrink-0 text-xs opacity-70">{{ fieldLabel(f.field) }}</span>
               <span class="flex-1 truncate">
                 <span class="opacity-60">{{ t('annotation.confirm.current') }}:</span>
                 {{ display(confirm.currentValueOf({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: group.shotNumber }), f.field) }}

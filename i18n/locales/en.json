@@ -598,7 +598,7 @@
         "frame": "← → / F: step hit time by frame / commit",
         "type": "Shot-type keys, 1/2, 1–6: correct the focused field",
         "video": "Space / J / K / L: video (play, back 10 s, pause, forward 10 s)",
-        "undo": "Backspace: undo last edit (same as other modes; confirmations are append-only and cannot be undone)"
+        "undo": "Backspace: disabled in review mode (confirmations are append-only; undo belongs to the other modes)"
       },
       "error": "Saving the review failed",
       "leadTime": "{s} s elapsed"
