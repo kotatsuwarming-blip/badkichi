@@ -253,7 +253,8 @@
     },
     "playerALabel": "Player A",
     "playerBLabel": "Player B",
-    "review": "Review"
+    "review": "Review",
+    "recordFallback": "Live recording (for matches without video)"
   },
   "record": {
     "back": "Back",
@@ -807,7 +808,7 @@
       "resetTime": "Reset to candidate time"
     },
     "keys": {
-      "legend": "Keys: Enter confirm / X not a serve / C let / A・B serving side / , . frame step / R replay / G find a gap / M serve here / N no gap / Backspace undo"
+      "legend": "Keys: Enter confirm / X not a serve / C let / A・B serving side / , . frame step / R replay / G find a gap / M serve here / N no gap / V court change / Backspace undo"
     },
     "offset": {
       "needed": "The video is {sec} s longer/shorter than the analyzed file. Align this candidate to the serve frame and press “Align here”; the same offset applies to all later candidates.",
@@ -864,7 +865,39 @@
       "ranges": "Ranges likely to hold a missed rally",
       "ratio": "{ratio}× expected",
       "openRange": "Open this range",
-      "closeHint": "Closing the set (deciding the winner) comes in the next cycle."
-    }
+      "closeHint": "When the counts match, close the set to fix the last rally's winner and the set winner.",
+      "close": "Close the set (decide the winner)",
+      "cannot": {
+        "no_final_score": "Enter the final score.",
+        "count_mismatch": "The rally count does not match.",
+        "no_rally": "There are no rallies.",
+        "last_is_let": "The last rally is a let. Undo it and review again.",
+        "winner_unknown": "The final score is not exactly one point above the confirmed score. Check the final score or the confirmations.",
+        "score_not_final": "This final score does not finish the set (check target points / deuce).",
+        "score_mismatch": "The final score does not match the score counted from the confirmed rallies. Check the final score or each rally's winner."
+      }
+    },
+    "setClosed": "Set {n} closed (winner: {winner}). Enter the next set's settings to continue with the remaining candidates.",
+    "nextSet": "Next set",
+    "liveRecorded": {
+      "title": "This set was recorded with live recording ({n} rallies).",
+      "hint": "Record with either rally review or live recording, not both. Continue in live recording, or remove its rallies before using rally review.",
+      "goRecord": "Go to live recording"
+    },
+    "reimport": {
+      "title": "New candidates from a re-run analysis have arrived.",
+      "hint": "This set was started with the previous candidates. To review with the new ones, discard every rally of this set and start over (the judgment log is kept).",
+      "redo": "Redo this set",
+      "keep": "Keep going"
+    },
+    "camera": {
+      "suspect": "The first candidates keep disagreeing on the team. The camera's near-team setting may be reversed.",
+      "flip": "Swap near and far",
+      "courtChange": "Court change (swap near and far)",
+      "current": "Near: {team}"
+    },
+    "zeroHint": "There are no candidates, so every rally is added manually. Pause the video at the serve and press \"Serve here\".",
+    "manualHere": "Serve here",
+    "setDecided": "This set is already decided. Continue with the next set's candidates."
   }
 }

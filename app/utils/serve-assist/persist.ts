@@ -232,17 +232,67 @@ export async function undoServe(client: Client, input: UndoServeInput): Promise<
 
 /** 候補の列を組む材料を読む (queue.ts の入力)。RLS でメンバーの試合だけ */
 export async function loadReviewSource(client: Client, matchId: string) {
-  const [states, imports, copies] = await Promise.all([
+  const [states, imports, copies, liveRallies, reviewed] = await Promise.all([
     client.rpc('ai_draft_field_states', { p_match_id: matchId }),
     client.from('rally_candidate_imports').select('id, batch_id, candidates, offset_ms, camera_near_team, source_duration_ms, counts, created_at').eq('match_id', matchId).order('created_at', { ascending: false }).limit(1),
-    client.from('ai_predictions').select('source_prediction_id, target_id').eq('match_id', matchId).eq('target_type', 'rally').not('source_prediction_id', 'is', null)
+    client.from('ai_predictions').select('source_prediction_id, target_id').eq('match_id', matchId).eq('target_type', 'rally').not('source_prediction_id', 'is', null),
+    // 試合全体の生きている rally (全セット)。前のセットで確定した候補を confirmed のままにする (SSA-4: セットをまたいで再提示しない)
+    client.from('rallies').select('id, sets!inner(match_id)').eq('sets.match_id', matchId).is('deleted_at', null),
+    // ラリー確認が作ったラリーには serving_team の判断が必ずある (候補の写し、または手動追加の corrected)。無いラリーはライブ記録 (REQ-205)
+    client.from('human_resolutions').select('target_id').eq('match_id', matchId).eq('target_type', 'rally').eq('field', 'serving_team')
   ])
   if (states.error) throw states.error
   if (imports.error) throw imports.error
   if (copies.error) throw copies.error
+  if (liveRallies.error) throw liveRallies.error
+  if (reviewed.error) throw reviewed.error
   return {
     states: states.data ?? [],
     latestImport: imports.data?.[0] ?? null,
-    copies: (copies.data ?? []).map(c => ({ sourcePredictionId: c.source_prediction_id as string, rallyId: c.target_id }))
+    copies: (copies.data ?? []).map(c => ({ sourcePredictionId: c.source_prediction_id as string, rallyId: c.target_id })),
+    /** 試合全体の生きている rally id */
+    matchRallyIds: (liveRallies.data ?? []).map(r => r.id),
+    /** ラリー確認の判断がある rally id */
+    reviewedRallyIds: [...new Set((reviewed.data ?? []).map(r => r.target_id))]
   }
+}
+
+// ---- セット終了・再取り込み (SSA-4 #119) ----
+
+export interface CloseSetInput {
+  setId: string
+  /** 最後のラリー (得点者が未確定なら書く。REQ-110) */
+  lastRallyId: string | null
+  lastWinner: Team | null
+  setWinner: Team
+}
+
+/** セットを閉じる (REQ-203 / 110): 最後のラリーの得点者と、sets.winner。既存の列だけ (additive の変更なし) */
+export async function closeSet(client: Client, input: CloseSetInput): Promise<PersistResult<true>> {
+  if (input.lastRallyId && input.lastWinner) {
+    const r = await client.from('rallies').update({ point_winner: input.lastWinner, is_point_confirmed: true }).eq('id', input.lastRallyId)
+    if (r.error) return fail('last_rally', r.error)
+  }
+  const s = await client.from('sets').update({ winner: input.setWinner }).eq('id', input.setId)
+  if (s.error) return fail('set', s.error)
+  return { ok: true, data: true }
+}
+
+/**
+ * 再取り込みでセットの記録をやり直す (REQ-112): そのセットのラリー・ショット・入替を論理削除 (deleted_at)。
+ * 判断 (human_resolutions) と予測は追記のみなので残る。候補の列は写し先のラリーが消えるので open に戻る (queue.ts)
+ */
+export async function archiveSetRallies(client: Client, input: { setId: string }): Promise<PersistResult<{ rallies: number }>> {
+  const now = new Date().toISOString()
+  const ids = await client.from('rallies').select('id').eq('set_id', input.setId).is('deleted_at', null)
+  if (ids.error) return fail('select', ids.error)
+  const rallyIds = (ids.data ?? []).map(r => r.id)
+  if (rallyIds.length === 0) return { ok: true, data: { rallies: 0 } }
+  const sh = await client.from('shots').update({ deleted_at: now }).in('rally_id', rallyIds).is('deleted_at', null)
+  if (sh.error) return fail('shots', sh.error)
+  const ov = await client.from('position_overrides').update({ deleted_at: now }).in('rally_id', rallyIds).is('deleted_at', null)
+  if (ov.error) return fail('overrides', ov.error)
+  const ra = await client.from('rallies').update({ deleted_at: now }).in('id', rallyIds)
+  if (ra.error) return fail('rallies', ra.error)
+  return { ok: true, data: { rallies: rallyIds.length } }
 }
