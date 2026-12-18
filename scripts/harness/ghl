@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# gh を GitHub App (badkichi-loop) の身元で実行する。実行係はこれを gh の代わりに使う。
+#   scripts/harness/ghl pr create --base main --head <branch> ...
+# 人のアカウントの gh (gh auth) には触らない。
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+GH_TOKEN=$("$here/gh-app-token.sh") exec gh "$@"
