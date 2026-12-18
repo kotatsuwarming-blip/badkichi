@@ -94,7 +94,7 @@ describe.skipIf(skip)('原本の台帳と保持の理由 (match_videos / holds):
     expect((await addHold(service, videoId, 'correction', 'ai-draft-loop', 'corrected again')).ok).toBe(true)
     const cancelled = await service.from('match_videos').select('delete_scheduled_at').eq('id', videoId).single()
     expect(cancelled.data!.delete_scheduled_at).toBeNull()
-    const kinds = (await service.from('match_video_events').select('kind').eq('match_video_id', videoId).order('created_at')).data!.map(e => e.kind)
+    const kinds = (await service.from('match_video_events').select('kind').eq('match_video_id', videoId).order('seq')).data!.map(e => e.kind)
     expect(kinds).toEqual(['hold_set', 'hold_cleared', 'delete_scheduled', 'hold_set', 'delete_cancelled'])
 
     const before = (await service.from('match_video_events').select('id', { count: 'exact', head: true }).eq('match_video_id', videoId)).count
@@ -133,7 +133,7 @@ describe.skipIf(skip)('原本の台帳と保持の理由 (match_videos / holds):
     const v = await service.from('match_videos').select('status, delete_reason, deleted_by, deleted_at').eq('id', videoId).single()
     expect(v.data).toMatchObject({ status: 'deleted', delete_reason: 'user_request', deleted_by: `user:${users.userA.id}` })
     expect(v.data!.deleted_at).not.toBeNull()
-    const kinds = (await service.from('match_video_events').select('kind').eq('match_video_id', videoId).order('created_at')).data!.map(e => e.kind)
+    const kinds = (await service.from('match_video_events').select('kind').eq('match_video_id', videoId).order('seq')).data!.map(e => e.kind)
     expect(kinds.slice(-2)).toEqual(['deleted', 'dvc_orphaned'])
     expect((await markDeleted(service, videoId, 'no_hold', 'purge')).ok).toBe(true)
     const again = await service.from('match_videos').select('delete_reason').eq('id', videoId).single()
