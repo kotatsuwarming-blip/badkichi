@@ -54,7 +54,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 ## 4. 出口 (a): PR と後始末
 
 - `gh pr create --base main --head <branch>` で PR を開く (stacked なら `--base <依存先の枝>`)。本文は `.github/pull_request_template.md` の項目をすべて埋める。「起点」は `/next-task`、「完了条件」は Issue 本文の完了条件をそのまま写す。**本文に `Closes #<Issue 番号>` を必ず書く** (マージで Issue が自動で閉じる = 完了)。
-- **マージのラベルを付ける** (決定 2): 5 条件をすべて満たすなら `merge:auto`、1 つでも外れれば `merge:human` (理由を本文の「マージ」に 1 行)。機械で見える信号 (`scripts/harness/merge-gate.mjs`、CI の `merge-gate`) と自己申告 ((b) 🟡🔴 を推測で埋めた、(c) 受け入れ条件に無い画面・操作、(d) 体験を変える既定値) の両方で判定する。迷ったら `merge:human`。
+- **マージのラベルを付ける** (決定 2): 5 条件をすべて満たすなら `merge:auto`、1 つでも外れれば `merge:human` (理由を本文の「マージ」に 1 行)。機械で見える信号 (`scripts/harness/merge-gate.mjs`、CI の `merge-gate`) と自己申告 ((b) 🟡🔴 を推測で埋めた、(c) 受け入れ条件に無い画面・操作、(d) 体験を変える既定値) の両方で判定する。**自己申告 (b)〜(d) で `merge:human` にするのは、既に利用者が使っている機能の挙動を変えるときだけ** (決定 10)。まだ誰も使えない新機能の中の既定値は `merge:auto` にして「決めたこと (覆せる)」に書く。機械の信号で迷ったら `merge:human`。
   `gh pr edit <n> --add-label merge:auto` → `gh pr merge <n> --auto --merge` (必須チェックが緑になった時点でマージされる。`merge:human` は人がマージ)。
 - **完了の判定は「PR が開いた」という事実だけ**。自分の判断で完了と書かない。Issue は閉じない (マージで閉じる)。
 - 作業中に気づいたこと (別の不具合、文書の矛盾、改善の種) は、1 件ずつ `loop:inbox` の Issue を立てる:
