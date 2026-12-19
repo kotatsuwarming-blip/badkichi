@@ -200,7 +200,8 @@ jobs:
   lint-typecheck-test:
     runs-on: ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # job 単位で skip すると check 名が `lint-typecheck-test` になり (matrix が展開されない)、ルールセットの必須チェック
+    # `lint-typecheck-test (ubuntu-latest, 22)` と一致せずマージできない。ステップ単位で skip して名前を保つ (2026-12-19)。
 
     strategy:
       matrix:
@@ -209,30 +210,38 @@ jobs:
 
     steps:
       - name: Checkout
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install pnpm
+        if: needs.changes.outputs.code == 'true'
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
 
       - name: Install node
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
 
       - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Lint
+        if: needs.changes.outputs.code == 'true'
         run: pnpm run lint
 
       - name: Typecheck
+        if: needs.changes.outputs.code == 'true'
         run: pnpm run typecheck
 
       - name: Test
+        if: needs.changes.outputs.code == 'true'
         run: pnpm run test
 
       - name: i18n key parity check
+        if: needs.changes.outputs.code == 'true'
         run: pnpm run i18n:check
 
   # 統合テスト: dev DB に対して RLS / RPC の境界値テストを実行
