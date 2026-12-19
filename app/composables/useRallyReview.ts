@@ -7,16 +7,23 @@
  * - 保存は persist.ts (利用者の権限、RLS)。判断は human_resolutions に lead_time_ms つき (REQ-011)
  * - 既存のライブ記録 (useRecordingSession) は変えない (REQ-403)。セット設定・立ち位置は同じテーブルを読む (REQ-109 / 114)
  * - 動画の時刻: 候補はファイル基準、再生は YouTube 基準。修正量 offset_ms (REQ-113) で変換する (offset.ts)
+ * - 抜けの検知 (SSA-3 #118): gaps.ts の純関数で 3 つの網 (食い違い / 間隔 / 本数) を出し、疑い (Suspicion) はセッション内に持つ (REQ-204)。
+ *   疑い区間では低しきい値の候補を提示し (REQ-103)、無ければ手動追加 (REQ-104)。最終得点との突き合わせ (REQ-009 / 111) はセット終了の操作で
  */
 import { computed, ref, shallowRef } from 'vue'
 import type { Database } from '~/types/supabase'
-import type { Team, GameState } from '~/utils/rule-engine/types'
+import type { Team, GameState, Score } from '~/utils/rule-engine/types'
 import { createInitialState, applyRally, applyOverride } from '~/utils/rule-engine'
 import type { RallyHistoryItem, SetSummary, SetPositionInput, SetSetupInput } from '~/types/match-recording'
 import { buildCandidateQueue, nextCandidate, remainingCount, type ReviewCandidate } from '~/utils/serve-assist/queue'
 import { slotToTeamSide, compareServe, type TeamSide, type ServeMismatch } from '~/utils/serve-assist/slot'
 import { previousPointWinner, stateForNextRally, type ServeDecision } from '~/utils/serve-assist/decision'
-import { persistServeDecision, persistReject, undoServe, loadReviewSource } from '~/utils/serve-assist/persist'
+import { persistServeDecision, persistReject, persistManualServe, undoServe, loadReviewSource } from '~/utils/serve-assist/persist'
+import {
+  DEFAULT_GAP_SETTINGS, gapPosition, measureGap, exceedsGap, intervalSuspicion, mismatchSuspicion, duplicateSetup, duplicateSuspicion,
+  countCheck, rankGaps, candidatesIn, addSuspicion, setSuspicionStatus, closeSuspicionsCovering, openSuspicionAt, suspicionId,
+  type GapSettings, type GapMeasure, type Suspicion, type RankedGap, type RallyGapSource
+} from '~/utils/serve-assist/gaps'
 import { toPlaybackMs, lengthAlignment, offsetFromAlignment } from '~/utils/serve-assist/offset'
 import { leadTimeMs as computeLeadTime, type LeadTimeEvent } from '~/utils/ai-draft/lead-time'
 import { decideOverrideType } from '~/utils/match-recording/decide-override-type'
@@ -33,7 +40,8 @@ interface UndoStep {
   prevRallyId: string | null
   prevState: GameState
   prevHistory: RallyHistoryItem[]
-  candidateId: string
+  /** 手動追加 (REQ-104) は候補を持たない */
+  candidateId: string | null
 }
 
 export interface UseRallyReviewOptions {
@@ -73,6 +81,14 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   const undoStack: UndoStep[] = []
   const canUndo = computed(() => undoStack.length > 0)
 
+  // 抜けの検知 (SSA-3)
+  const gapSettings = ref<GapSettings>({ ...DEFAULT_GAP_SETTINGS })
+  const suspicions = ref<Suspicion[]>([])
+  const activeSuspicionId = ref<string | null>(null)
+  /** 疑い区間から選んだ候補 (低しきい値を含む) を通常の列の代わりに提示する */
+  const pinnedCandidateId = ref<string | null>(null)
+  const finalScore = ref<Score | null>(null)
+
   // ---- 導出 ----
   const lastConfirmedPlaybackMs = computed(() => {
     const withVideo = history.value.filter(h => h.videoStartTimestampMs != null)
@@ -80,7 +96,8 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   })
   /** 候補の時刻基準 (ファイル) での「直前の確定サーブ」 */
   const afterMs = computed(() => lastConfirmedPlaybackMs.value == null ? null : lastConfirmedPlaybackMs.value - (offsetMs.value ?? 0))
-  const current = computed(() => nextCandidate(queue.value, afterMs.value))
+  const pinned = computed(() => pinnedCandidateId.value ? (queue.value.find(c => c.id === pinnedCandidateId.value && c.status === 'open') ?? null) : null)
+  const current = computed(() => pinned.value ?? nextCandidate(queue.value, afterMs.value))
   const remaining = computed(() => remainingCount(queue.value, afterMs.value))
   const prevRally = computed(() => history.value.length ? history.value[history.value.length - 1]! : null)
 
@@ -104,6 +121,61 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   const needsOffset = computed(() => lengthAlign.value !== null && !lengthAlign.value.aligned && offsetMs.value === null)
 
   const currentPlaybackMs = computed(() => current.value ? toPlaybackMs(current.value.startMs, offsetMs.value) : null)
+
+  // ---- 抜けの検知 (REQ-101 / 102 / 107、gaps.ts) ----
+  /** rally id → 候補の終了の参考値 (再生基準)。確定済みの候補の付帯情報から */
+  function endHintOfRally(rallyId: string | undefined): number | null {
+    if (!rallyId) return null
+    const c = queue.value.find(q => q.rallyId === rallyId)
+    return c?.endHintMs != null ? toPlaybackMs(c.endHintMs, offsetMs.value) : null
+  }
+  /** 直前ラリーが終わった時点の得点 (確定したサーブ側を得点者として進めた結果)。幅で見るので ±1 のぶれは許す */
+  const scoreAfterPrev = computed<Score | null>(() => nextState.value?.score ?? gameState.value?.score ?? null)
+  const gap = computed<GapMeasure | null>(() => {
+    const prev = prevRally.value
+    const cand = currentPlaybackMs.value
+    if (!prev || prev.videoStartTimestampMs == null || cand == null || !currentSet.value || !scoreAfterPrev.value) return null
+    return measureGap({
+      prevServeMs: prev.videoStartTimestampMs,
+      prevEndMs: endHintOfRally(rallyIds.get(prev.rallyNumber)),
+      nextMs: cand,
+      position: gapPosition(scoreAfterPrev.value, currentSet.value.targetPoints, gapSettings.value),
+      settings: gapSettings.value
+    })
+  })
+  /** インターバルの位置で、しきい値は超えていない → 注記だけ (REQ-102) */
+  const intervalNote = computed(() => !!gap.value && gap.value.position === 'interval' && !exceedsGap(gap.value))
+  /** この候補の手前の区間に open な疑いがあるか */
+  const currentSuspicion = computed(() => prevRally.value ? openSuspicionAt(suspicions.value, prevRally.value.rallyNumber) : null)
+  /** 同じ構え (REQ-107) */
+  const duplicate = computed(() => {
+    const prev = prevRally.value
+    const det = detected.value
+    const st = gameState.value
+    if (!prev || !det || !st) return null
+    const team = det.team === 'A' ? st.positions.teamA : st.positions.teamB
+    return duplicateSetup({ servingTeam: prev.servingTeam, serverPlayerId: prev.serverPlayerId, isLet: prev.isLet }, det, team, gap.value)
+  })
+  const activeSuspicion = computed(() => activeSuspicionId.value ? (suspicions.value.find(s => s.id === activeSuspicionId.value) ?? null) : null)
+  /** 疑い区間の中の候補 (低しきい値を含む、REQ-103) */
+  const rangeCandidates = computed(() => activeSuspicion.value ? candidatesIn(queue.value, activeSuspicion.value.fromMs, activeSuspicion.value.toMs, offsetMs.value) : [])
+  const unresolved = computed(() => suspicions.value.filter(s => s.status === 'open'))
+
+  // ---- 最終得点との突き合わせ (REQ-009 / 111) ----
+  const count = computed(() => finalScore.value ? countCheck(finalScore.value, history.value) : null)
+  const gapSources = computed<RallyGapSource[]>(() => {
+    const score = { teamA: 0, teamB: 0 }
+    return history.value.map((h) => {
+      if (h.pointWinner === 'A') score.teamA++
+      if (h.pointWinner === 'B') score.teamB++
+      return { rallyNumber: h.rallyNumber, startMs: h.videoStartTimestampMs, endMs: endHintOfRally(rallyIds.get(h.rallyNumber)), scoreAfter: { ...score } }
+    })
+  })
+  /** 差の本数だけ、抜けの可能性が高い区間 (未解決の疑いが先頭) */
+  const gapRanges = computed<RankedGap[]>(() => {
+    if (!count.value || count.value.diff <= 0 || !currentSet.value) return []
+    return rankGaps({ rallies: gapSources.value, targetPoints: currentSet.value.targetPoints, suspicions: suspicions.value, settings: gapSettings.value }).slice(0, count.value.diff)
+  })
 
   // ---- 読み込み ----
   /** @returns 取り込みがあるか (無ければ no_import) */
@@ -222,6 +294,13 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     playbackMs.value = currentPlaybackMs.value
     override.value = false
     events = [{ t: now(), kind: 'focus' }]
+    // 間隔の疑い (REQ-102) は候補を出した時点で自動に足す。疑い区間から選んだ候補では足さない
+    const g = gap.value
+    const prev = prevRally.value
+    if (g && prev && !pinned.value) {
+      const sus = intervalSuspicion(g, prev.rallyNumber)
+      if (sus) suspicions.value = addSuspicion(suspicions.value, sus)
+    }
   }
   function activity(): void {
     events.push({ t: now(), kind: 'activity' })
@@ -309,8 +388,7 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       gameState.value = next
       queue.value = queue.value.map(q => q.id === c.id ? { ...q, status: 'confirmed', rallyId: r.data.rallyId } : q)
       undoStack.push({ rallyId: r.data.rallyId, shotId: r.data.shotId, overrideId: r.data.overrideId, prevRallyId, prevState, prevHistory, candidateId: c.id })
-      status.value = current.value ? 'ready' : 'done'
-      startCandidate()
+      afterConfirmed(d.playbackMs)
       return { error: null }
     } finally {
       pending.value = false
@@ -328,6 +406,7 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       const r = await persistReject(client, { matchId, candidate: c, leadTimeMs: computeLeadTime(events, now()) })
       if (!r.ok) return { error: r.error }
       queue.value = queue.value.map(q => q.id === c.id ? { ...q, status: 'rejected' } : q)
+      pinnedCandidateId.value = null
       status.value = current.value ? 'ready' : 'done'
       startCandidate()
       return { error: null }
@@ -349,9 +428,136 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       if (removed) rallyIds.delete(removed.rallyNumber)
       history.value = step.prevHistory
       gameState.value = step.prevState
-      queue.value = queue.value.map(q => q.id === step.candidateId ? { ...q, status: 'open', rallyId: null } : q)
+      if (step.candidateId) queue.value = queue.value.map(q => q.id === step.candidateId ? { ...q, status: 'open', rallyId: null } : q)
+      pinnedCandidateId.value = null
       status.value = current.value ? 'ready' : 'done'
       startCandidate()
+      return { error: null }
+    } finally {
+      pending.value = false
+    }
+  }
+
+  /** 確定のあと: 区間に入った疑いを解決にし、疑い区間の候補の固定を外し、次の候補へ */
+  function afterConfirmed(confirmedPlaybackMs: number): void {
+    suspicions.value = closeSuspicionsCovering(suspicions.value, confirmedPlaybackMs)
+    if (activeSuspicion.value && activeSuspicion.value.status !== 'open') activeSuspicionId.value = null
+    pinnedCandidateId.value = null
+    status.value = current.value ? 'ready' : 'done'
+    startCandidate()
+  }
+
+  // ---- 抜けの疑い (REQ-101 / 103 / 104 / 107 / 204) ----
+  function setGapThresholdSec(sec: number): void {
+    const ms = Math.max(5, Math.round(sec)) * 1000
+    gapSettings.value = { ...gapSettings.value, normalMs: ms, normalEndMs: Math.max(5_000, ms - 5_000) }
+  }
+  function activateSuspicion(id: string | null): void {
+    activeSuspicionId.value = id
+    activity()
+  }
+  /**
+   * 「抜けを探す」(REQ-101 の (b) / 間隔の疑いを開く): この候補の手前の区間の疑いを開く。
+   * 食い違いがあれば mismatch の疑いを足す。無ければ間隔の疑い (既にあればそれ) か、間隔の疑いが無くても区間を見られるよう interval で足す
+   */
+  function findGap(label: (ts: TeamSide) => string): void {
+    const g = gap.value
+    const prev = prevRally.value
+    if (!g || !prev) return
+    const open = openSuspicionAt(suspicions.value, prev.rallyNumber)
+    if (open) {
+      activateSuspicion(open.id)
+      return
+    }
+    const sus = (mismatch.value !== 'none' && expected.value && detected.value)
+      ? mismatchSuspicion(g, prev.rallyNumber, expected.value, detected.value, label)
+      : intervalSuspicion(g, prev.rallyNumber, true)!
+    suspicions.value = addSuspicion(suspicions.value, sus)
+    activateSuspicion(sus.id)
+  }
+  /** 「2 本抜けの疑い」(REQ-107) */
+  function chooseTwoMissing(): void {
+    const g = gap.value
+    const prev = prevRally.value
+    if (!g || !prev) return
+    const sus = duplicateSuspicion(g, prev.rallyNumber)
+    suspicions.value = addSuspicion(suspicions.value, sus)
+    activateSuspicion(sus.id)
+  }
+  /** 「抜けなし」で閉じる (EDGE-102)。本数の突き合わせで再提示しない */
+  function closeSuspicionNone(id: string): void {
+    suspicions.value = setSuspicionStatus(suspicions.value, id, 'closed_none')
+    if (activeSuspicionId.value === id) activeSuspicionId.value = null
+    if (pinned.value) pinnedCandidateId.value = null
+    startCandidate()
+  }
+  /** 疑い区間の候補 (低しきい値) を提示する (REQ-103)。確定・却下は通常と同じ経路 */
+  function inspectCandidate(id: string): void {
+    const c = queue.value.find(q => q.id === id && q.status === 'open')
+    if (!c) return
+    pinnedCandidateId.value = id
+    startCandidate()
+  }
+  function unpinCandidate(): void {
+    pinnedCandidateId.value = null
+    startCandidate()
+  }
+  /** 本数の突き合わせの区間を開く (REQ-111)。疑いが無ければ count の疑いとして足す */
+  function openRange(g: RankedGap): void {
+    if (g.suspicionId) {
+      activateSuspicion(g.suspicionId)
+      return
+    }
+    const sus: Suspicion = {
+      id: suspicionId('count', g.afterRallyNumber), kind: 'count', fromMs: g.fromMs, toMs: g.toMs, afterRallyNumber: g.afterRallyNumber,
+      reason: { key: 'review.gap.reason.count', params: { sec: Math.round(g.measure.gapMs / 1000), expected: Math.round(g.measure.expectedMs / 1000) } },
+      status: 'open'
+    }
+    suspicions.value = addSuspicion(suspicions.value, sus)
+    activateSuspicion(sus.id)
+  }
+  function setFinalScore(score: Score | null): void {
+    finalScore.value = score
+    activity()
+  }
+
+  /**
+   * 手動追加 (REQ-104): 再生位置をサーブとしてラリーを作る。サーブ側は servingTeam (直前ラリーの得点者)。
+   * 疑い区間の中に入れる前提だが、区間の外でも拒まない (人が決める)
+   */
+  async function addManualServe(atPlaybackMs: number): Promise<{ error: unknown }> {
+    const state = gameState.value
+    const team = servingTeam.value ?? state?.servingTeam ?? null
+    if (!state || !team || !currentSet.value || !cameraNearTeam.value || pending.value) return { error: null }
+    pending.value = true
+    try {
+      const prev = prevRally.value
+      const winner = previousPointWinner(prev, team)
+      const next = winner ? applyRally(state, { pointWinner: winner, isLet: false }) : state
+      const rallyNumber = (prev?.rallyNumber ?? 0) + 1
+      const prevRallyId = prev && winner ? (rallyIds.get(prev.rallyNumber) ?? null) : null
+      const ms = Math.max(0, Math.round(atPlaybackMs))
+      const r = await persistManualServe(client, {
+        matchId, setId: currentSet.value.id, rallyNumber, playbackMs: ms, state: next,
+        cameraNearTeam: cameraNearTeam.value, prevRallyId, prevPointWinner: winner, leadTimeMs: computeLeadTime(events, now())
+      })
+      if (!r.ok) return { error: r.error }
+      const prevHistory = history.value.map(h => ({ ...h }))
+      const prevState = state
+      if (prev && winner) {
+        const last = history.value[history.value.length - 1]!
+        last.pointWinner = winner
+        last.isPointConfirmed = true
+      }
+      history.value.push({
+        rallyNumber, servingTeam: next.servingTeam, serverPlayerId: next.server, receiverPlayerId: next.receiver,
+        pointWinner: null, isLet: false, isPointConfirmed: false, shotCount: 1, overrideCount: 0,
+        videoStartTimestampMs: ms, cameraNearTeam: cameraNearTeam.value
+      })
+      rallyIds.set(rallyNumber, r.data.rallyId)
+      gameState.value = next
+      undoStack.push({ rallyId: r.data.rallyId, shotId: r.data.shotId, overrideId: null, prevRallyId, prevState, prevHistory, candidateId: null })
+      afterConfirmed(ms)
       return { error: null }
     } finally {
       pending.value = false
@@ -383,9 +589,13 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     servingTeam, playbackMs, override, currentPlaybackMs,
     offsetMs, lengthAlign, needsOffset,
     canUndo,
+    // 抜けの検知 (SSA-3)
+    gapSettings, gap, intervalNote, currentSuspicion, duplicate, suspicions, unresolved, activeSuspicion, rangeCandidates, pinned,
+    finalScore, count, gapRanges,
     load, configureSet,
     setServingTeam, toggleServingTeam, setOverride, nudge, setPlaybackMs, resetTime, activity, visibility,
     confirm, confirmLet, reject, undo,
+    setGapThresholdSec, activateSuspicion, findGap, chooseTwoMissing, closeSuspicionNone, inspectCandidate, unpinCandidate, openRange, setFinalScore, addManualServe,
     setYoutubeDuration, alignOffset
   }
 }

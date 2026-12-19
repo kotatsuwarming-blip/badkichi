@@ -6,11 +6,15 @@
  *   - useRallyReview がセッション (候補の列・rule-engine の状態・保存) を持つ。本ページは再生とキーだけ
  *   - 候補を出したら静止画 (seek + pause)。R で前後 1.5 秒を繰り返し再生 (REQ-002)。, . でコマ送り (NFR-004)
  *   - キー操作だけで 1 セット記録できる (NFR-201)。VideoPlayer の J/K/L は切る (skipKeys=false)
+ *   - 抜けの検知 (SSA-3 #118): G 抜けを探す (疑い区間と低しきい値候補) / M ここをサーブにする (手動追加) / N 抜けなし。
+ *     セット終了の「最終得点との突き合わせ」は右の列 (REQ-009 / 111)
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import type { PlayerId } from '~/utils/rule-engine/types'
+import type { TeamSide } from '~/utils/serve-assist/slot'
+import { toPlaybackMs } from '~/utils/serve-assist/offset'
 import type { VideoSource, UseVideoPlayerReturn } from '~/types/video-playback'
 import type { BuildSetResult } from '~/utils/match-recording/build-set-input'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
@@ -55,7 +59,9 @@ const session = useRallyReview(matchId)
 const {
   status, pending, gameState, history, cameraNearTeam, current, remaining, importCounts,
   detected, expected, mismatch, nextState, canChooseTeam, servingTeam, playbackMs, override, currentPlaybackMs,
-  offsetMs, lengthAlign, needsOffset, canUndo, currentSet
+  offsetMs, lengthAlign, needsOffset, canUndo, currentSet,
+  gap, intervalNote, currentSuspicion, duplicate, unresolved, activeSuspicion, rangeCandidates, pinned, gapSettings,
+  finalScore, count, gapRanges
 } = session
 
 const serverName = computed(() => {
@@ -69,6 +75,24 @@ const receiverName = computed(() => {
 // 動画がロード未完了なら確定操作は無効 (REQ-202)
 const disabled = computed(() => !videoReady.value || status.value !== 'ready')
 const nextSetNumber = computed(() => (session.sets.value.reduce((m, s) => Math.max(m, s.setNumber), 0)) + 1)
+
+// ---- 抜けの検知 (SSA-3) ----
+const teamSideLabel = (ts: TeamSide) => `${t(`record.team.${ts.team}`)} ${t(`review.side.${ts.side}`)}`
+const findGap = () => session.findGap(teamSideLabel)
+const showCount = ref(false)
+const thresholdSec = computed({
+  get: () => Math.round(gapSettings.value.normalMs / 1000),
+  set: (v: number) => session.setGapThresholdSec(Number(v))
+})
+async function manualHere() {
+  const cur = player.value?.controls.getCurrentTimeMs() ?? playbackMs.value
+  if (cur == null) return
+  await run(() => session.addManualServe(cur))
+}
+function closeNone() {
+  if (activeSuspicion.value) session.closeSuspicionNone(activeSuspicion.value.id)
+}
+const toPlayback = (fileMs: number) => toPlaybackMs(fileMs, offsetMs.value)
 
 // ---- 再生: 静止画と前後ループ (REQ-002) ----
 const looping = ref(false)
@@ -157,6 +181,9 @@ function onKeydown(e: KeyboardEvent) {
     Period: () => nudge(e.shiftKey ? COARSE_MS : FRAME_MS),
     KeyR: () => (looping.value ? showStill(playbackMs.value) : replayLoop()),
     KeyS: () => session.setOverride(!override.value),
+    KeyG: () => findGap(),
+    KeyM: () => { if (activeSuspicion.value && !disabled.value) void manualHere() },
+    KeyN: () => closeNone(),
     Digit0: () => resetTime(),
     Backspace: () => { void undo() }
   }
@@ -328,6 +355,11 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
             :pending="pending"
             :can-undo="canUndo"
             :disabled="disabled"
+            :gap="gap"
+            :interval-note="intervalNote"
+            :suspicion="currentSuspicion"
+            :duplicate="duplicate"
+            :pinned="!!pinned"
             @confirm="confirm"
             @let="confirmLet"
             @reject="reject"
@@ -338,6 +370,8 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
             @reset-time="resetTime"
             @update:serving-team="session.setServingTeam"
             @update:override="session.setOverride"
+            @find-gap="findGap"
+            @two-missing="session.chooseTwoMissing"
           />
           <UAlert
             v-else-if="status === 'done'"
@@ -361,6 +395,52 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
               </UButton>
             </template>
           </UAlert>
+          <ReviewSuspicionPanel
+            v-if="activeSuspicion || unresolved.length"
+            :active="activeSuspicion"
+            :unresolved="unresolved"
+            :candidates="rangeCandidates"
+            :to-playback="toPlayback"
+            :serving-team="servingTeam"
+            :can-choose-team="canChooseTeam"
+            :pending="pending"
+            :disabled="!videoReady"
+            @activate="session.activateSuspicion"
+            @inspect="session.inspectCandidate"
+            @manual="manualHere"
+            @close-none="session.closeSuspicionNone"
+            @update:serving-team="session.setServingTeam"
+          />
+          <div class="tools">
+            <label class="threshold">
+              {{ t('review.gap.threshold') }}
+              <UInput
+                v-model.number="thresholdSec"
+                type="number"
+                min="5"
+                size="xs"
+                class="num"
+                data-testid="threshold"
+              />
+            </label>
+            <UButton
+              size="xs"
+              variant="outline"
+              icon="i-lucide-flag"
+              data-testid="toggle-count"
+              @click="showCount = !showCount"
+            >
+              {{ t('review.count.open') }}
+            </UButton>
+          </div>
+          <ReviewCountCheck
+            v-if="showCount"
+            :final-score="finalScore"
+            :count="count"
+            :ranges="gapRanges"
+            @update:final-score="session.setFinalScore"
+            @open-range="session.openRange"
+          />
           <p
             v-if="importCounts && importCounts.low > 0"
             class="low-note"
@@ -393,7 +473,10 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
 .review-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
 .video-col { display: flex; flex-direction: column; gap: 0.5rem; }
 .aside-col { display: flex; flex-direction: column; gap: 1rem; }
-.keys, .offset-current, .low-note { font-size: 0.75rem; color: var(--ui-text-muted); }
+.keys, .offset-current, .low-note, .threshold { font-size: 0.75rem; color: var(--ui-text-muted); }
+.tools { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.threshold { display: inline-flex; align-items: center; gap: 0.25rem; }
+.num { width: 4.5rem; }
 @media (min-width: 1024px) {
   .review-grid { grid-template-columns: 1.8fr 1fr; grid-template-areas: 'video aside' 'history aside'; align-items: start; }
   .video-col { grid-area: video; }

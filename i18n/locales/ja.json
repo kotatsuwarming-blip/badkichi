@@ -704,7 +704,7 @@
     "errorLoad": "読み込みに失敗しました。",
     "errorSave": "保存に失敗しました。",
     "counts": "通常 {normal} 件 / 低しきい値 {low} 件",
-    "lowNote": "低しきい値の候補は、抜けの疑いがある区間だけで表示します (次の周で対応)。",
+    "lowNote": "低しきい値の候補は、抜けの疑いがある区間 (「抜けを探す」) でだけ表示します。",
     "remaining": "残り {n} 件",
     "candidate": {
       "heading": "候補",
@@ -743,13 +743,64 @@
       "resetTime": "候補の時刻に戻す"
     },
     "keys": {
-      "legend": "キー: Enter 確定 / X サーブではない / C レット / A・B サーブ側 / , . コマ送り / R 再生 / Backspace 取り消し"
+      "legend": "キー: Enter 確定 / X サーブではない / C レット / A・B サーブ側 / , . コマ送り / R 再生 / G 抜けを探す / M ここをサーブに / N 抜けなし / Backspace 取り消し"
     },
     "offset": {
       "needed": "動画の長さがファイルと {sec} 秒違います。この候補でサーブの瞬間にコマを合わせ、「ここに合わせる」を押すと、以降の候補に同じ補正がかかります。",
       "align": "ここに合わせる",
       "current": "ずれ補正: {ms} ms",
       "redo": "やり直す"
+    },
+    "gap": {
+      "heading": "抜けの疑い",
+      "intervalNote": "インターバルの位置です (抜けの可能性は低い)。間隔 {sec} 秒。",
+      "unresolved": "未解決の疑い {n} 件",
+      "range": "区間 {from} 〜 {to}",
+      "find": "抜けを探す",
+      "findHint": "前の確定サーブとこの候補の間に抜けたラリーが無いか、低しきい値の候補を見ます。",
+      "detectionRightMissing": "検出が正しい (前にラリーが抜けている)",
+      "duplicate": {
+        "note": "直前のラリーと同じサーバー・同じ左右です。レットか、2 本抜けている (サーブ側が 2 連勝) かのどちらかです。",
+        "let": "レット",
+        "twoMissing": "2 本抜けの疑い",
+        "default": "既定"
+      },
+      "reason": {
+        "interval": "前の確定サーブから {sec} 秒 (この位置の期待は {expected} 秒以内)",
+        "intervalEnd": "前のラリーの終了から {sec} 秒 (この位置の期待は {expected} 秒以内)",
+        "mismatch": "予測 {expected} / 検出 {detected} が食い違い、検出が正しいと判断",
+        "duplicate": "直前と同じ構えで間隔 {sec} 秒 (2 本抜けの疑い)",
+        "count": "本数の差。間隔 {sec} 秒 (この位置の期待は {expected} 秒以内)"
+      },
+      "candidates": "区間内の候補 {n} 件",
+      "noCandidates": "区間内に候補がありません。動画をこの区間で止めて「ここをサーブにする」を押してください。",
+      "inspect": "この候補を見る",
+      "low": "低しきい値",
+      "manual": "ここをサーブにする",
+      "manualHint": "再生位置をサーブの時刻として、サーブ側 (直前のラリーの得点者) を選んで追加します。",
+      "closeNone": "抜けなし (閉じる)",
+      "deactivate": "通常の候補に戻る",
+      "pinned": "疑い区間の候補を確認しています。",
+      "threshold": "間隔のしきい値 (秒)",
+      "status": {
+        "open": "未解決",
+        "closed_none": "抜けなし",
+        "closed_found": "解決"
+      }
+    },
+    "count": {
+      "heading": "セット終了: 最終得点との突き合わせ",
+      "open": "セット終了 (最終得点を入力)",
+      "finalScore": "最終得点",
+      "required": "必要な本数 {required} (得点 {points} + レット {lets})",
+      "confirmed": "確定済み {confirmed} 本",
+      "ok": "本数が一致しています。",
+      "missing": "{n} 本足りません。抜けている可能性が高い区間を順に示します。",
+      "extra": "{n} 本多いです。余分な確定を取り消すか、最終得点を確認してください。",
+      "ranges": "抜けの可能性が高い区間",
+      "ratio": "期待の {ratio} 倍",
+      "openRange": "この区間を見る",
+      "closeHint": "セットを閉じる (勝者の確定) は次の周で対応します。"
     }
   }
 }
