@@ -172,7 +172,7 @@ describe.skipIf(skip)('ラリー確認の保存 (persistServeDecision / persistR
     const prev = await userA.from('rallies').select('point_winner').eq('id', rally2.rallyId).single()
     expect(prev.data!.point_winner).toBeNull()
     // 片付け: 取り消しで消す (TC-010 の対象は rally 2)
-    const u = await undoServe(userA, { rallyId: r.data.rallyId, shotId: r.data.shotId, overrideId: null, prevRallyId: null })
+    const u = await undoServe(userA, { matchId, rallyId: r.data.rallyId, shotId: r.data.shotId, overrideId: null, prevRallyId: null, candidate: { id: c3.id, startPredictionId: c3.startPredictionId, slotPredictionId: c3.slotPredictionId } })
     expect(u.ok).toBe(true)
   })
 
