@@ -326,6 +326,11 @@ export async function cleanupUserBData(
       await client.from('recording_gaps').delete().in('set_id', setIds)
     }
 
+    // 【動画・解析・候補の台帳】: analysis_jobs → match_videos は RESTRICT なのでジョブを先に。台帳 2 つは matches に CASCADE が無い
+    //   (ai_predictions / human_resolutions / match_videos (holds, events) は matches の CASCADE で消える)
+    await client.from('analysis_jobs').delete().in('match_id', matchIds)
+    await client.from('rally_candidate_imports').delete().in('match_id', matchIds)
+    await client.from('match_review_events').delete().in('match_id', matchIds)
     // 【親テーブル削除】: sets と matches を group_id 経由で削除
     await client.from('sets').delete().in('match_id', matchIds)
     await client.from('matches').delete().eq('group_id', groupId)
@@ -338,4 +343,21 @@ export async function cleanupUserBData(
 
   // 【最後に Group 本体を削除】
   await client.from('groups').delete().eq('id', groupId)
+}
+
+/** テスト用 Group の名前 (createGroupForUserB)。掃除 (sweepStaleFixtures) の目印 */
+export const TEST_GROUP_NAME = 'UserB-Test-Group'
+
+/**
+ * 【掃除】: 前の実行が途中で止まって (時間切れ・キャンセル) 残ったテスト用 Group を消す。
+ * 固定の batch_id (`batch-a` など) を使うテストは残骸があると「duplicate」になって全部落ちる (2026-12-19 の dev の run)。
+ * 1 時間より古い `UserB-Test-Group` だけを対象にし、いま走っている別の run の Group は触らない。
+ * @returns 消した Group の数
+ */
+export async function sweepStaleFixtures(client: SupabaseClient, olderThanMs = 60 * 60 * 1000): Promise<number> {
+  const before = new Date(Date.now() - olderThanMs).toISOString()
+  const { data, error } = await client.from('groups').select('id').eq('name', TEST_GROUP_NAME).lt('created_at', before)
+  if (error) throw new Error(`sweepStaleFixtures: ${error.message}`)
+  for (const g of data ?? []) await cleanupUserBData(client, g.id)
+  return (data ?? []).length
 }
