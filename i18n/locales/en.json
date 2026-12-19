@@ -453,7 +453,8 @@
     "mode": {
       "quick": "Outcome",
       "type": "Shot type",
-      "position": "All shots"
+      "position": "All shots",
+      "confirm": "Review drafts"
     },
     "quick": {
       "prompt": "How did the rally end?",
@@ -538,7 +539,70 @@
     "loopExtendBefore": "+1s earlier",
     "loopExtendAfter": "+1s later",
     "loopExtendKeys": "Keys: , extends earlier / . extends later",
-    "loopExtended": "Extended: {before}s before / {after}s after (resets on next shot)"
+    "loopExtended": "Extended: {before}s before / {after}s after (resets on next shot)",
+    "confirm": {
+      "noDrafts": "No drafts. Import AI drafts to review them here.",
+      "loading": "Loading drafts",
+      "rally": "Set {set}, rally {rally}",
+      "unconfirmed": "{n} unconfirmed",
+      "lowCount": "{n} low-confidence",
+      "allConfirmed": "Every field in this rally is reviewed",
+      "rallyFields": "Rally",
+      "shot": "Shot {n}",
+      "candidate": "Shot {n} (no row yet, created on confirm)",
+      "current": "Current",
+      "predicted": "Predicted",
+      "score": "Confidence",
+      "scoreUnknown": "unknown",
+      "state": {
+        "draft": "draft",
+        "confirmed": "confirmed",
+        "corrected": "corrected",
+        "rejected": "rejected"
+      },
+      "field": {
+        "start_ms": "Start",
+        "end_ms": "End",
+        "serving_team": "Serving team",
+        "server_player_id": "Server",
+        "server_position": "Serve position",
+        "end_reason": "Outcome",
+        "land": "Landing point",
+        "timestamp_ms": "Hit time",
+        "hit_player_id": "Hitter",
+        "shot_type": "Shot type",
+        "hit": "Hit point"
+      },
+      "confirmAll": "Confirm this rally",
+      "rejectAll": "Reject this rally",
+      "rejected": "Rejected. You can re-enter it from the Outcome pass",
+      "goQuick": "Re-enter in the Outcome pass",
+      "prevRally": "Previous rally",
+      "nextRally": "Next rally",
+      "nextLow": "Next low-confidence field",
+      "frameHint": "← → one frame (Shift: 10 frames), F to commit",
+      "frameCommit": "Commit this frame",
+      "courtHint": "Tap the court to correct",
+      "typeHint": "Shot-type keys to correct (serve: S/R/D)",
+      "hitterHint": "1 / 2 to correct the hitter",
+      "reasonHint": "1–6 to correct the outcome",
+      "threshold": "Low-confidence threshold",
+      "idle": "Idle cutoff (s)",
+      "keys": "Keys",
+      "keyList": {
+        "enter": "Enter: confirm the rally and move on",
+        "x": "X: reject the rally",
+        "arrows": "↑ ↓: move between fields",
+        "tab": "Tab: next low-confidence field",
+        "nb": "N / B: next / previous rally",
+        "frame": "← → / F: step hit time by frame / commit",
+        "type": "Shot-type keys, 1/2, 1–6: correct the focused field",
+        "video": "Space / J / K / L: video (play, back 10 s, pause, forward 10 s)",
+        "undo": "Backspace: disabled in review mode (confirmations are append-only; undo belongs to the other modes)"
+      },
+      "error": "Saving the review failed",
+      "leadTime": "{s} s elapsed"
+    }
   },
   "shotStats": {
     "tabs": {

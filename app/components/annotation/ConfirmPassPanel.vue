@@ -1,0 +1,348 @@
+<script setup lang="ts">
+/**
+ * 【機能概要】: 確認モードの入力パネル (ADL-3 #114、REQ-010 / 012 / 013 / 014 / 015)。
+ *   ラリーの全項目 (ラリー属性 + ショット列 + 行の無い候補) を現在の値・予測・状態・確信度つきで一覧し、
+ *   焦点の項目に応じた訂正の手段 (キー / フレーム送り / コート図) と、一括確認・一括却下・キー一覧を出す。
+ *   操作の本体は useConfirmPass。動画は page。
+ */
+import { computed, ref } from 'vue'
+import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
+import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
+import type { DraftField, FocusTarget } from '~/utils/ai-draft/confirm'
+import { scalarOf } from '~/utils/ai-draft/confirm'
+
+const props = defineProps<{
+  confirm: UseConfirmPassReturn
+  roster: AnnotationRosterEntry[]
+}>()
+
+const emit = defineEmits<{
+  /** 却下後に既存の決まり方パスへ (REQ-012) */
+  goQuick: [rallyId: string]
+}>()
+
+const { t, te } = useI18n()
+const showKeys = ref(false)
+/** 項目名。訳が無い項目 (将来の field) はそのまま出す */
+const fieldLabel = (field: string): string => (te(`annotation.confirm.field.${field}`) ? t(`annotation.confirm.field.${field}`) : field)
+
+const nameOf = computed(() => new Map(props.roster.map(p => [p.playerId, p.name])))
+
+function display(value: unknown, field: string): string {
+  const s = scalarOf(value)
+  if (s === null) return '—'
+  if (field === 'hit_player_id' || field === 'server_player_id') return nameOf.value.get(String(s)) ?? String(s)
+  if ((field === 'timestamp_ms' || field === 'start_ms' || field === 'end_ms') && typeof s === 'number') return `${(s / 1000).toFixed(2)} s`
+  return String(s)
+}
+
+function scoreLabel(f: DraftField): string {
+  return f.score === null ? t('annotation.confirm.scoreUnknown') : `${Math.round(f.score * 100)}%`
+}
+
+function isFocused(target: FocusTarget): boolean {
+  const f = props.confirm.focused.value
+  return !!f && f.targetType === target.targetType && f.targetId === target.targetId && f.field === target.field
+}
+
+function indexOfTarget(target: FocusTarget): number {
+  return props.confirm.targets.value.findIndex(x => x.targetType === target.targetType && x.targetId === target.targetId && x.field === target.field)
+}
+
+const focusedKind = computed<'type' | 'hitter' | 'reason' | 'frame' | 'court' | null>(() => {
+  const f = props.confirm.focused.value
+  if (!f) return null
+  if (f.field === 'shot_type') return 'type'
+  if (f.field === 'hit_player_id') return 'hitter'
+  if (f.field === 'end_reason') return 'reason'
+  if (f.field === 'timestamp_ms' || f.field === 'start_ms') return 'frame'
+  if (f.field === 'hit' || f.field === 'land') return 'court'
+  return null
+})
+
+const courtMarker = computed<CourtPoint | null>(() => {
+  const f = props.confirm.focusedField.value
+  const v = f?.resolved ?? f?.predicted
+  if (v && typeof v === 'object' && 'x' in v && 'y' in v) {
+    const c = v as { x: number, y: number }
+    return { x: c.x, y: c.y }
+  }
+  return null
+})
+
+const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
+  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning'
+}
+</script>
+
+<template>
+  <div
+    class="space-y-3"
+    data-testid="confirm-pass-panel"
+  >
+    <!-- 下書きなし (AC-017) -->
+    <UAlert
+      v-if="confirm.loaded.value && !confirm.hasDrafts.value"
+      color="neutral"
+      variant="subtle"
+      icon="i-lucide-info"
+      :title="t('annotation.confirm.noDrafts')"
+    />
+    <div
+      v-else-if="!confirm.loaded.value"
+      class="text-sm text-neutral-500"
+    >
+      {{ t('annotation.confirm.loading') }}
+    </div>
+
+    <template v-else-if="confirm.currentRally.value">
+      <!-- ラリーの見出し -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-medium">
+          {{ t('annotation.confirm.rally', { set: confirm.currentRally.value.setNumber, rally: confirm.currentRally.value.rallyNumber }) }}
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <UBadge
+            v-if="confirm.currentDraft.value"
+            :color="confirm.currentDraft.value.unconfirmed === 0 ? 'success' : 'neutral'"
+            variant="subtle"
+          >
+            {{ confirm.currentDraft.value.unconfirmed === 0 ? t('annotation.confirm.allConfirmed') : t('annotation.confirm.unconfirmed', { n: confirm.currentDraft.value.unconfirmed }) }}
+          </UBadge>
+          <UBadge
+            v-if="confirm.currentDraft.value && confirm.currentDraft.value.low > 0"
+            color="warning"
+            variant="subtle"
+          >
+            {{ t('annotation.confirm.lowCount', { n: confirm.currentDraft.value.low }) }}
+          </UBadge>
+          <span class="opacity-60">{{ t('annotation.confirm.leadTime', { s: Math.round(confirm.elapsedMs.value / 1000) }) }}</span>
+        </div>
+      </div>
+
+      <!-- 一括操作 (REQ-011 / 012) -->
+      <div class="flex flex-wrap items-center gap-2">
+        <UButton
+          size="sm"
+          icon="i-lucide-check-check"
+          :disabled="confirm.pending.value || !confirm.currentDraft.value"
+          data-testid="confirm-all"
+          @click="confirm.confirmCurrent()"
+        >
+          {{ t('annotation.confirm.confirmAll') }} (Enter)
+        </UButton>
+        <UButton
+          size="sm"
+          color="warning"
+          variant="outline"
+          icon="i-lucide-x"
+          :disabled="confirm.pending.value || !confirm.currentDraft.value"
+          data-testid="reject-all"
+          @click="confirm.rejectCurrent()"
+        >
+          {{ t('annotation.confirm.rejectAll') }} (X)
+        </UButton>
+        <UButton
+          size="sm"
+          variant="ghost"
+          icon="i-lucide-chevron-left"
+          @click="confirm.prevRally()"
+        >
+          {{ t('annotation.confirm.prevRally') }} (B)
+        </UButton>
+        <UButton
+          size="sm"
+          variant="ghost"
+          trailing-icon="i-lucide-chevron-right"
+          @click="confirm.nextRally()"
+        >
+          {{ t('annotation.confirm.nextRally') }} (N)
+        </UButton>
+        <UButton
+          size="sm"
+          variant="ghost"
+          icon="i-lucide-alert-triangle"
+          :disabled="!confirm.currentDraft.value || confirm.currentDraft.value.low === 0"
+          @click="confirm.focusNextLow()"
+        >
+          {{ t('annotation.confirm.nextLow') }} (Tab)
+        </UButton>
+      </div>
+
+      <UAlert
+        v-if="confirm.justRejected.value"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-undo-2"
+        :title="t('annotation.confirm.rejected')"
+      >
+        <template #actions>
+          <UButton
+            size="sm"
+            @click="emit('goQuick', confirm.currentRally.value!.id)"
+          >
+            {{ t('annotation.confirm.goQuick') }}
+          </UButton>
+        </template>
+      </UAlert>
+
+      <UAlert
+        v-if="confirm.error.value"
+        color="error"
+        variant="subtle"
+        icon="i-lucide-alert-circle"
+        :title="t('annotation.confirm.error')"
+        :description="confirm.error.value"
+      />
+
+      <!-- 項目の一覧 (REQ-010): ラリー属性 → ショット列 -->
+      <div
+        v-if="confirm.currentDraft.value"
+        class="space-y-2 text-sm"
+      >
+        <template
+          v-for="group in [{ key: 'rally', label: t('annotation.confirm.rallyFields'), fields: confirm.currentDraft.value.rallyFields, shotNumber: null as number | null }, ...confirm.currentDraft.value.shots.map(g => ({ key: g.targetId, label: g.kind === 'shot' ? t('annotation.confirm.shot', { n: g.shotNumber }) : t('annotation.confirm.candidate', { n: g.shotNumber }), fields: g.fields, shotNumber: g.shotNumber as number | null }))]"
+          :key="group.key"
+        >
+          <div
+            v-if="group.fields.length > 0"
+            class="rounded border border-neutral-200 dark:border-neutral-800"
+          >
+            <div class="border-b border-neutral-200 px-2 py-1 text-xs font-medium opacity-80 dark:border-neutral-800">
+              {{ group.label }}
+            </div>
+            <button
+              v-for="f in group.fields"
+              :key="f.field"
+              type="button"
+              class="flex w-full items-center gap-2 px-2 py-1 text-left hover:bg-neutral-100 dark:hover:bg-neutral-900"
+              :class="[
+                isFocused({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: group.shotNumber }) ? 'bg-primary-50 ring-1 ring-primary-400 dark:bg-primary-950' : '',
+                f.low ? 'border-l-4 border-warning-400' : 'border-l-4 border-transparent'
+              ]"
+              :data-testid="`field-${f.targetId}-${f.field}`"
+              @click="confirm.focusAt(indexOfTarget({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: group.shotNumber }))"
+            >
+              <span class="w-20 shrink-0 text-xs opacity-70">{{ fieldLabel(f.field) }}</span>
+              <span class="flex-1 truncate">
+                <span class="opacity-60">{{ t('annotation.confirm.current') }}:</span>
+                {{ display(confirm.currentValueOf({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: group.shotNumber }), f.field) }}
+              </span>
+              <span class="flex-1 truncate">
+                <span class="opacity-60">{{ t('annotation.confirm.predicted') }}:</span>
+                {{ display(f.resolved ?? f.predicted, f.field) }}
+              </span>
+              <UBadge
+                :color="f.low ? 'warning' : 'neutral'"
+                variant="subtle"
+                size="sm"
+                :title="t('annotation.confirm.score')"
+              >
+                {{ scoreLabel(f) }}
+              </UBadge>
+              <UBadge
+                :color="stateColor[f.state] ?? 'neutral'"
+                variant="soft"
+                size="sm"
+              >
+                {{ t(`annotation.confirm.state.${f.state}`) }}
+              </UBadge>
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <!-- 焦点の項目の訂正手段 (REQ-013) -->
+      <div
+        v-if="focusedKind"
+        class="rounded border border-dashed border-neutral-300 p-2 text-sm dark:border-neutral-700"
+        data-testid="correction-box"
+      >
+        <template v-if="focusedKind === 'type'">
+          {{ t('annotation.confirm.typeHint') }}
+        </template>
+        <template v-else-if="focusedKind === 'hitter'">
+          {{ t('annotation.confirm.hitterHint') }}
+        </template>
+        <template v-else-if="focusedKind === 'reason'">
+          {{ t('annotation.confirm.reasonHint') }}
+        </template>
+        <template v-else-if="focusedKind === 'frame'">
+          <div class="flex flex-wrap items-center gap-2">
+            <span>{{ t('annotation.confirm.frameHint') }}</span>
+            <span
+              v-if="confirm.pendingMs.value !== null"
+              class="font-mono"
+            >{{ (confirm.pendingMs.value / 1000).toFixed(3) }} s</span>
+            <UButton
+              size="xs"
+              :disabled="confirm.pendingMs.value === null || confirm.pending.value"
+              @click="confirm.commitFrame()"
+            >
+              {{ t('annotation.confirm.frameCommit') }} (F)
+            </UButton>
+          </div>
+        </template>
+        <template v-else-if="focusedKind === 'court'">
+          <div class="mb-1">
+            {{ t('annotation.confirm.courtHint') }}
+          </div>
+          <AnnotationCourtDiagramInput
+            :marker="courtMarker"
+            :allow-out-zone="confirm.focused.value?.field === 'land'"
+            @select="p => confirm.selectPoint(p)"
+          />
+        </template>
+      </div>
+
+      <!-- 設定とキー一覧 (REQ-014 の閾値、REQ-017 の無操作、REQ-015) -->
+      <div class="flex flex-wrap items-center gap-3 text-xs">
+        <label class="flex items-center gap-1">
+          {{ t('annotation.confirm.threshold') }}
+          <UInput
+            :model-value="confirm.lowThreshold.value"
+            type="number"
+            min="0"
+            max="1"
+            step="0.05"
+            size="xs"
+            class="w-20"
+            @update:model-value="v => confirm.setLowThreshold(Number(v))"
+          />
+        </label>
+        <label class="flex items-center gap-1">
+          {{ t('annotation.confirm.idle') }}
+          <UInput
+            :model-value="confirm.idleThresholdMs.value / 1000"
+            type="number"
+            min="5"
+            step="5"
+            size="xs"
+            class="w-20"
+            @update:model-value="v => confirm.setIdleThresholdSec(Number(v))"
+          />
+        </label>
+        <UButton
+          size="xs"
+          variant="ghost"
+          icon="i-lucide-keyboard"
+          @click="showKeys = !showKeys"
+        >
+          {{ t('annotation.confirm.keys') }}
+        </UButton>
+      </div>
+      <ul
+        v-if="showKeys"
+        class="list-disc space-y-0.5 pl-5 text-xs"
+        data-testid="key-list"
+      >
+        <li
+          v-for="k in ['enter', 'x', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
+          :key="k"
+        >
+          {{ t(`annotation.confirm.keyList.${k}`) }}
+        </li>
+      </ul>
+    </template>
+  </div>
+</template>

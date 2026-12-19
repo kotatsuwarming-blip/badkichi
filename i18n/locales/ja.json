@@ -453,7 +453,8 @@
     "mode": {
       "quick": "決まり方",
       "type": "種別",
-      "position": "全ショット"
+      "position": "全ショット",
+      "confirm": "確認"
     },
     "quick": {
       "prompt": "決まり方は?",
@@ -538,7 +539,70 @@
     "loopExtendBefore": "前へ+1秒",
     "loopExtendAfter": "後ろへ+1秒",
     "loopExtendKeys": "キー: , で前へ / . で後ろへ延長",
-    "loopExtended": "延長中: 前 {before} 秒 / 後 {after} 秒（次のショットでリセット）"
+    "loopExtended": "延長中: 前 {before} 秒 / 後 {after} 秒（次のショットでリセット）",
+    "confirm": {
+      "noDrafts": "下書きがありません。AI の下書きを取り込むと、ここで確認できます",
+      "loading": "下書きを読み込み中",
+      "rally": "第 {set} セット ラリー {rally}",
+      "unconfirmed": "未確認 {n} 項目",
+      "lowCount": "確信度の低い項目 {n}",
+      "allConfirmed": "このラリーは全項目確認済み",
+      "rallyFields": "ラリー",
+      "shot": "{n} 打目",
+      "candidate": "{n} 打目 (行なし、確認で作られる)",
+      "current": "現在",
+      "predicted": "予測",
+      "score": "確信度",
+      "scoreUnknown": "不明",
+      "state": {
+        "draft": "下書き",
+        "confirmed": "確認済み",
+        "corrected": "訂正済み",
+        "rejected": "却下"
+      },
+      "field": {
+        "start_ms": "開始時刻",
+        "end_ms": "終了時刻",
+        "serving_team": "サーブ側",
+        "server_player_id": "サーバー",
+        "server_position": "サーブ位置",
+        "end_reason": "決まり方",
+        "land": "落下点",
+        "timestamp_ms": "打球時刻",
+        "hit_player_id": "打者",
+        "shot_type": "種別",
+        "hit": "打点"
+      },
+      "confirmAll": "このラリーを一括確認",
+      "rejectAll": "このラリーを一括却下",
+      "rejected": "却下しました。決まり方パスから入力し直せます",
+      "goQuick": "決まり方パスで入力し直す",
+      "prevRally": "前のラリー",
+      "nextRally": "次のラリー",
+      "nextLow": "確信度の低い項目へ",
+      "frameHint": "← → で 1 フレーム (Shift で 10 フレーム)、F で確定",
+      "frameCommit": "このフレームで確定",
+      "courtHint": "コート図をタップで訂正",
+      "typeHint": "種別キーで訂正 (1 打目は S/R/D)",
+      "hitterHint": "1 / 2 で打者を訂正",
+      "reasonHint": "1〜6 で決まり方を訂正",
+      "threshold": "低確信度の閾値",
+      "idle": "無操作の除外 (秒)",
+      "keys": "キー一覧",
+      "keyList": {
+        "enter": "Enter: ラリーを一括確認して次へ",
+        "x": "X: ラリーを一括却下",
+        "arrows": "↑ ↓: 項目を移動",
+        "tab": "Tab: 次の確信度の低い項目",
+        "nb": "N / B: 次 / 前のラリー",
+        "frame": "← → / F: 打球時刻のフレーム送り / 確定",
+        "type": "種別キー・1/2・1〜6: 焦点の項目を訂正",
+        "video": "Space / J / K / L: 動画 (再生・10 秒戻る・停止・10 秒進む)",
+        "undo": "Backspace: 確認モードでは無効 (確定は追記のみで取り消せない。他モードの取り消しは各モードで)"
+      },
+      "error": "確認の保存に失敗しました",
+      "leadTime": "経過 {s} 秒"
+    }
   },
   "shotStats": {
     "tabs": {
