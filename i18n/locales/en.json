@@ -254,6 +254,7 @@
     "playerALabel": "Player A",
     "playerBLabel": "Player B",
     "review": "Review",
+    "video": "Video",
     "recordFallback": "Live recording (for matches without video)"
   },
   "record": {
@@ -454,7 +455,8 @@
     "mode": {
       "quick": "Outcome",
       "type": "Shot type",
-      "position": "All shots"
+      "position": "All shots",
+      "confirm": "Review drafts"
     },
     "quick": {
       "prompt": "How did the rally end?",
@@ -539,7 +541,70 @@
     "loopExtendBefore": "+1s earlier",
     "loopExtendAfter": "+1s later",
     "loopExtendKeys": "Keys: , extends earlier / . extends later",
-    "loopExtended": "Extended: {before}s before / {after}s after (resets on next shot)"
+    "loopExtended": "Extended: {before}s before / {after}s after (resets on next shot)",
+    "confirm": {
+      "noDrafts": "No drafts. Import AI drafts to review them here.",
+      "loading": "Loading drafts",
+      "rally": "Set {set}, rally {rally}",
+      "unconfirmed": "{n} unconfirmed",
+      "lowCount": "{n} low-confidence",
+      "allConfirmed": "Every field in this rally is reviewed",
+      "rallyFields": "Rally",
+      "shot": "Shot {n}",
+      "candidate": "Shot {n} (no row yet, created on confirm)",
+      "current": "Current",
+      "predicted": "Predicted",
+      "score": "Confidence",
+      "scoreUnknown": "unknown",
+      "state": {
+        "draft": "draft",
+        "confirmed": "confirmed",
+        "corrected": "corrected",
+        "rejected": "rejected"
+      },
+      "field": {
+        "start_ms": "Start",
+        "end_ms": "End",
+        "serving_team": "Serving team",
+        "server_player_id": "Server",
+        "server_position": "Serve position",
+        "end_reason": "Outcome",
+        "land": "Landing point",
+        "timestamp_ms": "Hit time",
+        "hit_player_id": "Hitter",
+        "shot_type": "Shot type",
+        "hit": "Hit point"
+      },
+      "confirmAll": "Confirm this rally",
+      "rejectAll": "Reject this rally",
+      "rejected": "Rejected. You can re-enter it from the Outcome pass",
+      "goQuick": "Re-enter in the Outcome pass",
+      "prevRally": "Previous rally",
+      "nextRally": "Next rally",
+      "nextLow": "Next low-confidence field",
+      "frameHint": "← → one frame (Shift: 10 frames), F to commit",
+      "frameCommit": "Commit this frame",
+      "courtHint": "Tap the court to correct",
+      "typeHint": "Shot-type keys to correct (serve: S/R/D)",
+      "hitterHint": "1 / 2 to correct the hitter",
+      "reasonHint": "1–6 to correct the outcome",
+      "threshold": "Low-confidence threshold",
+      "idle": "Idle cutoff (s)",
+      "keys": "Keys",
+      "keyList": {
+        "enter": "Enter: confirm the rally and move on",
+        "x": "X: reject the rally",
+        "arrows": "↑ ↓: move between fields",
+        "tab": "Tab: next low-confidence field",
+        "nb": "N / B: next / previous rally",
+        "frame": "← → / F: step hit time by frame / commit",
+        "type": "Shot-type keys, 1/2, 1–6: correct the focused field",
+        "video": "Space / J / K / L: video (play, back 10 s, pause, forward 10 s)",
+        "undo": "Backspace: disabled in review mode (confirmations are append-only; undo belongs to the other modes)"
+      },
+      "error": "Saving the review failed",
+      "leadTime": "{s} s elapsed"
+    }
   },
   "shotStats": {
     "tabs": {
@@ -744,7 +809,7 @@
       "resetTime": "Reset to candidate time"
     },
     "keys": {
-      "legend": "Keys: Enter confirm / X not a serve / C let / A・B serving side / , . frame step / R replay / G find a gap / M serve here / N no gap / V court change / Backspace undo"
+      "legend": "Keys: Enter confirm / X not a serve / C let / A・B serving side / , . frame step / R replay / G find a gap / M serve here / N no gap / Backspace undo"
     },
     "offset": {
       "needed": "The video is {sec} s longer/shorter than the analyzed file. Align this candidate to the serve frame and press “Align here”; the same offset applies to all later candidates.",
@@ -801,7 +866,7 @@
       "ranges": "Ranges likely to hold a missed rally",
       "ratio": "{ratio}× expected",
       "openRange": "Open this range",
-      "closeHint": "When the counts match, close the set to fix the last rally's winner and the set winner.",
+      "closeHint": "Closing the set (deciding the winner) comes in the next cycle.",
       "close": "Close the set (decide the winner)",
       "cannot": {
         "no_final_score": "Enter the final score.",
@@ -835,5 +900,106 @@
     "zeroHint": "There are no candidates, so every rally is added manually. Pause the video at the serve and press \"Serve here\".",
     "manualHere": "Serve here",
     "setDecided": "This set is already decided. Continue with the next set's candidates."
+  },
+  "video": {
+    "title": "Upload video (for analysis)",
+    "back": "Back to matches",
+    "intro": "Upload the match video and the AI drafts serves and rallies. Playback still uses YouTube.",
+    "guide": {
+      "title": "How to shoot",
+      "p1": "Fix the camera behind the court, high up (tripod)",
+      "p2": "Frame the whole court including the near line, with room above",
+      "p3": "Shoot in landscape",
+      "p4": "Do not move the camera during the match",
+      "more": "Details",
+      "details": "Recommended: 1920×1080, 60 fps, landscape, one file per match (limits 4 GB, 3 hours). Shooting from the side, from the floor, in portrait, or moving the camera breaks the analysis."
+    },
+    "consent": {
+      "title": "Before uploading (4 points of consent)",
+      "upload": "The video of this match will be uploaded to badkichi's servers.",
+      "analyze": "The uploaded video is analyzed on the server to draft rallies and shots. Numeric data from the analysis and your confirmations and corrections are used to improve accuracy.",
+      "delete_after_input": "When input is finished and there is no reason to keep it, the video is deleted from the server (after a 7-day grace period).",
+      "learning_opt_in": "Also allow the video itself (footage) to be used to improve (train) the analysis model. You can withdraw at any time.",
+      "privacy_link": "See the privacy policy, section \"Match video\", for details.",
+      "submit": "Agree and start upload"
+    },
+    "file": {
+      "label": "Video file (mp4 / mov / webm)",
+      "select": "Choose a file",
+      "info": "{duration} · {size} · {width}×{height} · {fps} fps",
+      "replaceWarning": "This match already has a video. Uploading a new one deletes and replaces the previous video.",
+      "resumeHint": "If the upload stops, choose the same file again to resume."
+    },
+    "phase": {
+      "checking": "Checking the file",
+      "hashing": "Computing the content hash",
+      "initializing": "Preparing the upload",
+      "uploading": "Uploading {done} / {total}",
+      "completing": "Finishing",
+      "uploaded": "Upload complete"
+    },
+    "actions": {
+      "cancel": "Pause",
+      "discard": "Discard",
+      "replace": "Replace with another video",
+      "replaceCancel": "Keep the current video"
+    },
+    "segment": {
+      "title": "Match segment",
+      "hint": "Play the video and press \"Here\" at the first serve and at the end of the match. First serve is required; match end is optional (defaults to the end of the video).",
+      "firstServe": "First serve",
+      "matchEnd": "Match end",
+      "here": "Here",
+      "clear": "Clear",
+      "seconds": "s",
+      "save": "Save segment",
+      "saved": "Segment saved",
+      "noLocalFile": "To play the video, choose the uploaded file again above (or type the seconds directly)."
+    },
+    "status": {
+      "label": "Status",
+      "uploading": "Uploading",
+      "uploaded": "Uploaded (calibration and segment lead to analysis)",
+      "ready": "Ready for analysis",
+      "deleted": "Deleted",
+      "learningOn": "Footage may be used for training.",
+      "learningOff": "Footage is not used for training (confirmations and numeric data are)."
+    },
+    "deleted": {
+      "notice": "The video was deleted on {date} (reason: {reason}). Upload it again to re-run the analysis."
+    },
+    "delete": {
+      "reason": {
+        "no_hold": "input completed",
+        "stale": "no input for 90 days",
+        "user_request": "user request",
+        "replaced": "replaced by a new video",
+        "upload_expired": "upload never completed",
+        "group_deleted": "group deleted"
+      }
+    },
+    "errors": {
+      "unsupported_format": "Choose a video file (mp4 / mov / webm).",
+      "too_large": "The file is too large (limit {max}).",
+      "too_long": "The video is too long (limit {max}).",
+      "unreadable": "Could not read this video. Convert it to mp4 (H.264) and try again.",
+      "consent_required": "Please tick the three required consent items.",
+      "upload_failed": "Upload failed. Choose the same file again to resume.",
+      "not_uploading": "This upload has already finished or was cancelled.",
+      "parts_incomplete": "Some parts are missing. Choose the same file again to send the rest.",
+      "size_mismatch": "The uploaded size does not match. Please upload again.",
+      "bad_request": "Invalid input.",
+      "bad_part_range": "Invalid input.",
+      "not_uploaded": "The upload is not complete.",
+      "storage_not_configured": "Video storage is not configured in this environment.",
+      "first_serve_required": "Enter the time of the first serve.",
+      "first_serve_out_of_range": "The first serve is outside the video.",
+      "match_end_out_of_range": "The match end is outside the video.",
+      "match_end_before_first_serve": "The match end must be after the first serve.",
+      "unauthorized": "Please sign in.",
+      "forbidden": "You cannot modify this match.",
+      "not_found": "Match not found.",
+      "server_not_configured": "The server is not configured in this environment (service role key missing)."
+    }
   }
 }

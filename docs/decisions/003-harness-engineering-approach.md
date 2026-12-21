@@ -228,3 +228,127 @@ commit-back する。GitHub は書き込み権限のない actor の `pull_reque
 
 **採らなかった案**: 失敗通知の Issue (ラベル `prd-migration-failure`) だけに頼る。ラベル不在で立たなかった前例があるので、run の結論を直接見る。
 Slack 等への通知は外部サービスが増えるので当面は Issue のまま。
+
+## 追補 (2026-12-14): CI は変更されたパスに関係するジョブだけ走らせる (HARNESS-5、作者の指示)
+
+**何が起きたか**: 文書だけの PR (#169 設計、#172 補充の手順) でも `ci.yml` の全ジョブが走り、統合テスト (dev DB、約 160 秒) の
+concurrency の待ち行列で古い run が cancelled になった (#173、#174)。人は「緑になるまで」マージを待ち、実行係は rerun をしていた。
+dev への push と同じコミットの PR の run が二重に統合テストを起こしていたのも原因の一つ。
+
+**決定**: `ci.yml` の先頭に `changes` ジョブ (dorny/paths-filter) を置き、変更されたパスから各ジョブの要否を出す。
+各ジョブは `needs: changes` と `if: needs.changes.outputs.<key> == 'true'` で走るか決める (skip は check 上 success 扱い)。
+
+| ジョブ | 走る条件 |
+|---|---|
+| actionlint | `.github/workflows/**` |
+| migration-integrity | `supabase/migrations/**`、検査スクリプト |
+| db-lint | `supabase/**` |
+| security-audit | `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` |
+| lint-typecheck-test | 文書 (`docs/**`、`*.md`)、`.claude/**`、`.github/**`、`supabase/**` 以外のすべて (否定形。迷ったら走る) |
+| integration-test | `supabase/**`、`tests/integration/**`、`tests/setup/**`、`app/utils/**`、`app/types/**`、統合テストの設定、依存。**dev では走らない** (push も dispatch も。同じコミットの PR の run で見る) |
+
+`workflow_dispatch` (HARNESS-3 の起動し直し) は比較元が無いので全ジョブを走らせる。`ci.yml` 自体を変えたときも
+`gh workflow run ci.yml --ref <branch>` で全ジョブを 1 回通して確認する。
+
+**なぜ job 単位か**: workflow の `paths-ignore` で workflow ごと止めると、必須チェックにしたとき「待ち (expected)」のまま残って
+マージできなくなる。job の `if` なら check は skipped として付く。今のルールセット (main-protection) に必須チェックは無いが、
+将来足すときのため。
+
+**守りの原則**: 絞り込みは「走らない理由が言えるものだけ」。lint-typecheck-test は否定形 (docs 以外すべて) で、新しい種類のファイルは
+既定で走る。integration-test だけは肯定形で、統合テストが `app/` の別の場所を import するようになったら `ci.yml` の一覧に足す
+(テストの import 先は `tests/integration/**` から `app/utils/*` と `app/types/*` だけ、2026-12-14 時点)。
+データエンジニアのアナロジー: dbt の `state:modified+` と同じで、変更の下流だけ流す。ただし選択の漏れは静かに失敗するので、
+「全部流す」経路 (dispatch) を残す。
+
+**採らなかった案**: 統合テストを main の push だけにする (PR で DB の問題が見えなくなる)。`cancel-in-progress: true`
+(dev DB を共有しているので途中で止めるとテストデータが残る)。
+
+## 追補 (2026-12-16): 判断は実行係が既定で決め、基準を満たす PR は自動でマージする (HARNESS-6、作者の指示)
+
+**何が起きたか**: 2026-12-13〜14 の 12 本の PR で、「人が判断すること」が 22 項目出て、作者の答えは 19 項目が「推奨どおり」だった。本当に人の判断が
+要ったのは Modal (費用・ベンダー) と export の権限 (セキュリティ) の 2 つ。マージは人が行う決まりなので、依存先の PR が開いたままのタスク
+(VAJ-3 ← VAJ-2 など) は着手できず、ループが半日単位で止まった。外部の準備 (R2 の鍵) にも手前の周で初めて気づいた。
+作者の指示 (2026-12-16): 「人間の判断する部分をもっと減らしてスピードアップしたい。自動マージはよいが基準を決めたい。費用・セキュリティ・
+取り消せない変更に加えて、ユーザーストーリーが曖昧な場合は人が見る」。
+
+**決定 1: 判断は実行係が既定で決める。** PR の「人が判断すること」を廃止し、「決めたこと (覆せる)」に変える。人に戻すのは下の 5 条件に
+外れるときだけ。覆すときは作者が Issue (または PR) に一言書けば、次の周で直すか戻す。
+
+**決定 2: 自動マージの 5 条件。** すべて満たす PR は `merge:auto`、1 つでも外れれば `merge:human` (理由を PR 本文の冒頭に 1 行)。
+
+| # | 条件 | 判定 |
+|---|---|---|
+| 1 | CI が全部緑 (統合テスト・マイグレーション検査・merge-gate を含む) | 必須チェック |
+| 2 | 費用・契約・ベンダーに触れない | 機械: `package.json` の依存追加、鍵の名前 (`NUXT_*_KEY` / `_SECRET` / `_TOKEN`) の追加、ADR の新規 |
+| 3 | セキュリティ・個人情報に触れない | 機械: マイグレーションの `POLICY` / `GRANT` / `REVOKE` / `SECURITY DEFINER`、`server/api/**`、認証、法務・同意の文言、`.github/workflows/**`、`.claude/settings*` |
+| 4 | 取り消せない変更がない | 機械: マイグレーションの `DROP` / `DELETE` / `UPDATE` / `TRUNCATE` / 型変更、既存マイグレーションの改変 |
+| 5 | ユーザーストーリーが明確 | 機械: (a) `user-stories.md` / `requirements.md` / `acceptance-criteria.md` を書き換える。自己申告 (決定 10 で範囲を狭めた): (b) 🟡🔴 の要件を推測で埋めた、(c) 受け入れ条件 (TC) に無い画面・操作を足した、(d) 利用者の体験を変える既定値を実行係が選んだ、のいずれかが**既に利用者が使っている機能**の挙動を変える場合 |
+
+機械で見られる信号は `scripts/harness/merge-gate.mjs` (CI の `merge-gate` ジョブ) が出し、ラベルと食い違えば赤にする。(b)〜(d) は実行係が
+PR を開くときに自分で判定してラベルを付ける。迷ったら `merge:human`。ただし新機能の中の既定値は迷わず `merge:auto` (決定 10)。
+
+**決定 3: 自動マージの仕組み。** `merge:auto` の PR は実行係が `gh pr merge --auto --merge` を付け、必須チェックが緑になった時点でマージされる。
+これが安全に成り立つための前提 (作者の操作、後述): 実行係は**管理者ではない別の身元 (GitHub App `badkichi-loop`)** で動き、ルールセットは
+「PR 必須 + 必須チェック + 直接 push 禁止」で、承認の必須は外す。App はサービスプリンシパルに当たる: 人のアカウントを作らず、
+権限はリポジトリ 1 個の項目単位 (Contents / Pull requests / Issues / Workflows / Actions / Metadata)、トークンは 1 時間で切れる installation token を
+秘密鍵 (macOS キーチェーンにだけ置く) から都度発行する (`scripts/harness/gh-app-token.sh`)。実行係は `gh` を `scripts/harness/ghl` 経由で呼ぶ。
+git の push は従来通り作者の SSH 鍵 (コミットの署名も作者のまま)。PR の作者が bot になるので、`merge:human` の PR を人が「承認」できるようになる。`merge:human` の PR は作者がマージする (1 日 1 回まとめてよい)。
+
+**決定 4: 依存先の PR が開いていても進む (stacked PR)。** 依存先の Issue が closed でなくても、その PR が open で CI 緑なら、その枝から
+切って実装してよい。PR の base は依存先の枝にし、依存先がマージされたら base を main に付け替える (`gh pr edit --base main`)。マージの順番は
+依存の順。
+
+**決定 5: 外部の準備は先に出す。** 補充 (`/refill-queue`) は、2〜3 周先のタスクが要する人の操作 (アカウント、鍵、契約) を `needs-human` の
+Issue 1 件 (「運用の準備」) にまとめ、着手の前に作者が済ませられるようにする。
+
+**決定 6: 読むものを絞る (public リポジトリの対策)。** 実行係が指示として読むのは、ラベル `loop:task` / `loop:inbox` の Issue 本文と、
+`author_association` が OWNER / MEMBER / COLLABORATOR のコメントだけ。第三者のコメントは読まない (プロンプトインジェクション対策)。
+
+**決定 7: マージ報告。** 補充のとき、前回以降にマージされた PR と「決めたこと」を Issue `マージ報告 <日付>` に列挙する (マージが無ければ
+作らない)。作者はこれを見て、覆すものがあれば一言書く。
+
+**決定 8: セキュリティの定期監視をハーネスに入れる。**
+
+| 層 | 何で | いつ |
+|---|---|---|
+| PR ごと | `merge-gate` ジョブ: zizmor (Actions の静的解析)、gitleaks (差分の鍵漏れ)、`pnpm audit --audit-level high` をブロッキングに、merge-gate.mjs | 毎 PR |
+| PR ごと (該当時) | Claude Code の `/security-review` スキル。`server/api` / 認証 / RLS / 同意を触る PR で実行係が回し、要約を PR に書く | 該当 PR |
+| 週 1 | `.github/workflows/security-weekly.yml` (月曜): Supabase の Security Advisors (Management API、dev と prd)、GitHub の code scanning / secret scanning のアラート数、action の SHA 固定のずれ → Issue `security: weekly <日付>` (ラベル `security`) に差分だけ | 毎週 |
+| 常時 | GitHub 側: Dependabot、secret scanning + push protection、CodeQL default setup。Sentry (既存) | 常時 |
+
+action はすべて full-length SHA で固定し (Dependabot が更新 PR を出す)、ワークフローの既定の権限は `contents: read`。
+
+**決定 9: マージ前に main への追従を要求しない (merge queue は Organization 移行後に検討)。** PR が連続すると、1 本入るたびに残りが
+「main より古い」扱いになり update branch → CI やり直しが連鎖する。これを避けるため、必須チェックは PR 時点の結果でよいとし、「合わせると壊れる」
+組み合わせは main への push で走る CI (integration-test を含む) で検出してから直す (2026-12-19 作者の判断)。
+本来の解は GitHub の **merge queue** (main と合体した状態で CI を通してから入れる待ち行列) だが、個人アカウント所有のリポジトリでは使えない
+(Organization 所有の公開リポジトリなら無料)。Organization への移管 (Vercel の再接続、App の再インストールを伴う) は別の判断として保留。
+
+**決定 10: 誰も使っていない新機能の既定値は自動マージ (2026-12-19 作者の判断)。** 決定 2 の条件 5 の自己申告 (b)〜(d) は、
+画面を持つ新機能なら必ず当たる (新しい画面には必ず実行係が選んだ既定値がある) ため、#178 (SSA-3) のように「人が見たが変更なし」で
+終わる確認が続いた。本番 (main → Vercel) にまだ利用者がいない今は、この確認に価値が無い。そこで (b)〜(d) で `merge:human` にするのは
+**既に利用者が使っている機能の挙動を変えるとき** (ライブ記録、統計、注釈スタジオ、選手・試合の管理など、利用者が「昨日と動きが違う」と
+感じ得る変更) に限る。新機能 (候補ファイルが無いと動かないラリー確認・確認モードなど、まだ誰も使えない画面) の既定値は
+`merge:auto` にし、PR の「決めたこと (覆せる)」に 1 行ずつ書き、マージ報告 (決定 7) で人が後から読んで、覆すものは修正の PR を
+実行係に出させる。条件 2〜4 (費用・契約・ベンダー / セキュリティ・個人情報 / 取り消せない変更) と条件 5 の (a) は変えない。
+見直す時期: R2 と Modal が入り、利用者 (チームメイト) が新機能を使い始めたとき。その時点で「既に使っている機能」の範囲を広げる。
+
+**作者の操作 (順に)**
+
+1. GitHub App `badkichi-loop` を作り (Webhook OFF、権限は上記、Only on this account)、badkichi だけにインストールする。秘密鍵は
+   `security add-generic-password -a badkichi-loop -s badkichi-gh-app-key -U -w "$(cat <pem>)"` でキーチェーンへ入れ、PEM は削除する。
+   **ルールセットの bypass にこの App を入れない**。(2026-12-18 完了: App ID 6263941)
+2. ルールセット `main-protection` を変える: `pull_request` ルールの「承認 1 件」を外し、**required_status_checks** に `merge-gate`、
+   `lint-typecheck-test (ubuntu-latest, 22)`、`integration-test`、`migration-integrity`、`actionlint`、`db-lint`、`security-audit` を入れる
+   (skip されたジョブは success 扱い)。**bypass は空にする** (作者も含めて誰も素通りしない。2026-12-19 作者の判断)。
+   「最新の main への追従 (strict)」は要求しない (決定 9)。古い Branch protection rule (Settings → Branches) は重複なので削除し、ルールセット 1 層にする。
+3. Settings → General → **Allow auto-merge** を ON。
+4. Settings → Actions → General: 「GitHub と verified creators の action だけ」+ 「full-length SHA への固定を必須」。
+5. Settings → Code security: CodeQL default setup ON、Private vulnerability reporting ON、secret scanning の non-provider patterns と validity checks ON。
+6. Environment `prd` に Required reviewers = 作者 (本番 DB のマイグレーションだけは 1 クリックの承認を挟む)。
+
+**採らなかった案**: 文書・CI・テストだけ自動で機能は人がマージ (依存の停止は解消しない)、1 日 1 回まとめて人がマージ (速度は変わらない)、
+承認を実行係が自分で付ける (同じアカウントでは承認にならず、GitHub の分類器にも止められる)。
+実行係を人のアカウント (machine user) にする (長命の PAT と 2FA を管理する手間、規約上は 1 人 1 体のグレー、権限がリポジトリ単位の役割でしか絞れない。GitHub App なら項目単位で 1 時間トークン)。
+データエンジニアのアナロジー: パイプラインのデプロイを「人の承認」から「テストとポリシーチェックが通れば自動」に変え、人はダッシュボード
+(マージ報告) で事後に見る。止める条件はコードで書く。

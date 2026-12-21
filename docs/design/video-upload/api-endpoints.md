@@ -40,7 +40,7 @@
 
 ### POST /api/videos/uploads/:id/complete — 完了
 
-リクエスト: `{ parts: [{ part_number, etag }] }`。処理: `CompleteMultipartUpload` → `HeadObject` で `size_bytes` 照合 (違えば `video.size_mismatch` でオブジェクトを消す) → `status = uploaded`、`upload_id` を null、イベント `uploaded`。応答: `MatchVideo`。
+リクエスト本文なし (改訂 2026-12-21、VU-3: パートの一覧は `ListParts` でサーバーが取る。再開したブラウザは前の回の ETag を持たないため)。処理: `ListParts` (数が合わなければ `video.parts_incomplete`) → `CompleteMultipartUpload` → `HeadObject` で `size_bytes` 照合 (違えば `video.size_mismatch` でオブジェクトと行を消す) → `status = uploaded`、`upload_id` を null、イベント `uploaded`。応答: `MatchVideo`。
 
 ### DELETE /api/videos/uploads/:id — 中止
 

@@ -1,0 +1,467 @@
+<script setup lang="ts">
+/**
+ * video.vue — /groups/[id]/matches/[matchId]/video (video-upload VU-3 #134)
+ * 試合の動画を解析専用にアップロードする: 撮影の仕方 (REQ-011) → 同意の 4 点 (REQ-002 / 009) → ファイルの検査 (REQ-404) →
+ * md5 と再開可能アップロード (REQ-003 / 101) → 区間 (REQ-006)。2 回目は置き換え (REQ-107)。校正と ready は VU-4。
+ * 文言はすべて i18n (REQ-406)。Supabase 直叩きはせず、サーバールートだけを呼ぶ (ADR-010 追補)。
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { useMatchForRecording } from '~/composables/useMatchForRecording'
+import { useMatchVideo } from '~/composables/useMatchVideo'
+import { createUploadIo, useVideoUpload } from '~/composables/useVideoUpload'
+import { formatBytes, formatDuration } from '~/utils/video-upload/file-check'
+import type { VideoLimits } from '~/types/video-upload'
+
+const route = useRoute()
+const { t, te } = useI18n()
+const matchId = route.params.matchId as string
+const groupId = route.params.id as string
+
+const limits = useRuntimeConfig().public.video as VideoLimits
+const { data: match } = useMatchForRecording(matchId)
+const video = useMatchVideo(matchId)
+const upload = useVideoUpload(matchId, createUploadIo(), limits)
+
+// 既存の原本があるときは置き換えの意思を 1 回確かめてからフォームを出す (REQ-107)
+const replaceMode = ref(false)
+const current = computed(() => video.data.value?.video ?? null)
+const showForm = computed(() => !current.value || replaceMode.value)
+
+// ファイル入力 (ネイティブ。UFileUpload は複数・ドロップ対応だが 1 本で足りる)
+const fileInput = ref<HTMLInputElement | null>(null)
+async function onFileChange(e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0] ?? null
+  await upload.selectFile(f)
+  setLocalUrl(f)
+}
+
+// 区間 (REQ-006): ローカルの File を <video> で再生して「ここ」で取る。ファイルが手元に無ければ秒数を直接入れる
+const localUrl = ref<string | null>(null)
+const videoEl = ref<HTMLVideoElement | null>(null)
+function setLocalUrl(f: File | null) {
+  if (localUrl.value) URL.revokeObjectURL(localUrl.value)
+  localUrl.value = f ? URL.createObjectURL(f) : null
+}
+onBeforeUnmount(() => setLocalUrl(null))
+
+const firstServeSec = ref<number | null>(null)
+const matchEndSec = ref<number | null>(null)
+const segmentSaving = ref(false)
+const segmentMessage = ref<{ ok: boolean, text: string } | null>(null)
+watch(current, (v) => {
+  firstServeSec.value = v?.first_serve_ms != null ? v.first_serve_ms / 1000 : null
+  matchEndSec.value = v?.match_end_ms != null ? v.match_end_ms / 1000 : null
+}, { immediate: true })
+// アップロードが終わったら台帳を読み直し、置き換えモードを閉じる
+watch(() => upload.progress.value.phase, async (phase) => {
+  if (phase === 'uploaded') {
+    await video.refresh()
+    replaceMode.value = false
+  }
+})
+
+function markHere(which: 'first' | 'end') {
+  const sec = videoEl.value?.currentTime
+  if (sec == null) return
+  const rounded = Math.round(sec * 10) / 10
+  if (which === 'first') firstServeSec.value = rounded
+  else matchEndSec.value = rounded
+}
+function seekTo(sec: number | null) {
+  if (videoEl.value && sec != null) videoEl.value.currentTime = sec
+}
+const segmentTarget = computed(() => current.value ?? upload.result.value)
+const canSaveSegment = computed(() => !!segmentTarget.value && firstServeSec.value != null && !segmentSaving.value)
+async function saveSegment() {
+  const target = segmentTarget.value
+  if (!target || firstServeSec.value == null) return
+  segmentSaving.value = true
+  segmentMessage.value = null
+  try {
+    await video.saveSegment(target.id, { first_serve_ms: Math.round(firstServeSec.value * 1000), match_end_ms: matchEndSec.value == null ? null : Math.round(matchEndSec.value * 1000) })
+    segmentMessage.value = { ok: true, text: t('video.segment.saved') }
+  } catch (e) {
+    segmentMessage.value = { ok: false, text: errorText(e) }
+  } finally {
+    segmentSaving.value = false
+  }
+}
+
+/** サーバーのエラーコード → 文言。知らないコードは汎用の失敗文 (NFR: 生のキーを出さない) */
+function codeToText(code: string): string {
+  const key = code.startsWith('video.') ? `video.errors.${code.slice(6)}` : `video.errors.${code}`
+  if (!te(key)) return t('video.errors.upload_failed')
+  return t(key, { max: code.endsWith('too_large') ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
+}
+function errorText(e: unknown): string {
+  const code = (e as { data?: { data?: { code?: string }, statusMessage?: string } }).data?.data?.code
+    ?? (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? 'video.upload_failed'
+  return codeToText(code)
+}
+const checkErrorText = computed(() => upload.checkError.value
+  ? t(`video.errors.${upload.checkError.value}`, { max: upload.checkError.value === 'too_large' ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
+  : null)
+const uploadErrorText = computed(() => {
+  const err = upload.progress.value.error
+  return err ? codeToText(err.code) : null
+})
+const phaseText = computed(() => {
+  const p = upload.progress.value
+  if (p.phase === 'idle' || p.phase === 'error') return null
+  return t(`video.phase.${p.phase}`, { done: formatBytes(p.bytes_done), total: formatBytes(p.bytes_total) })
+})
+const fileInfo = computed(() => {
+  const f = upload.file.value
+  const m = upload.meta.value
+  if (!f || !m) return null
+  return t('video.file.info', { duration: formatDuration(m.duration_ms), size: formatBytes(f.size), width: m.width, height: m.height, fps: Math.round(m.fps * 100) / 100 })
+})
+const deletedText = computed(() => {
+  const ld = video.data.value?.last_deleted
+  if (!ld?.deleted_at) return null
+  return t('video.deleted.notice', { date: new Date(ld.deleted_at).toLocaleDateString(), reason: t(`video.delete.reason.${ld.delete_reason ?? 'no_hold'}`) })
+})
+const learningOn = computed(() => !!current.value?.learning_consent_at && !current.value?.learning_consent_revoked_at)
+</script>
+
+<template>
+  <div class="mx-auto max-w-3xl space-y-6 p-4">
+    <header class="flex flex-wrap items-center gap-3">
+      <UButton
+        variant="ghost"
+        icon="i-lucide-arrow-left"
+        :to="`/groups/${groupId}/matches`"
+        data-testid="back"
+      >
+        {{ t('video.back') }}
+      </UButton>
+      <span class="font-medium">{{ match?.name ?? t('record.untitledMatch') }}</span>
+      <h1 class="text-lg font-semibold">
+        {{ t('video.title') }}
+      </h1>
+    </header>
+    <p class="text-sm text-muted">
+      {{ t('video.intro') }}
+    </p>
+
+    <!-- 現在の原本 (REQ-203 の削除済み表示を含む) -->
+    <UAlert
+      v-if="deletedText"
+      color="neutral"
+      variant="soft"
+      icon="i-lucide-info"
+      :title="deletedText"
+      data-testid="deleted-notice"
+    />
+    <UCard
+      v-if="current"
+      data-testid="current-video"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-muted">{{ t('video.status.label') }}</span>
+            <UBadge
+              :color="current.status === 'ready' ? 'primary' : current.status === 'uploading' ? 'warning' : 'neutral'"
+              variant="subtle"
+              data-testid="video-status"
+            >
+              {{ t(`video.status.${current.status}`) }}
+            </UBadge>
+          </div>
+          <p class="text-sm">
+            {{ current.file_name }} — {{ t('video.file.info', { duration: formatDuration(current.meta.duration_ms), size: formatBytes(current.size_bytes), width: current.meta.width, height: current.meta.height, fps: Math.round(current.meta.fps * 100) / 100 }) }}
+          </p>
+          <p class="text-xs text-muted">
+            {{ learningOn ? t('video.status.learningOn') : t('video.status.learningOff') }}
+          </p>
+        </div>
+        <UButton
+          v-if="!upload.busy.value"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          :icon="replaceMode ? 'i-lucide-x' : 'i-lucide-refresh-cw'"
+          data-testid="toggle-replace"
+          @click="replaceMode = !replaceMode"
+        >
+          {{ replaceMode ? t('video.actions.replaceCancel') : t('video.actions.replace') }}
+        </UButton>
+      </div>
+    </UCard>
+
+    <!-- 撮影の仕方 (REQ-011。文章は docs/guide/shooting-guide.md) -->
+    <UCard data-testid="shooting-guide">
+      <h2 class="mb-2 font-semibold">
+        {{ t('video.guide.title') }}
+      </h2>
+      <ol class="list-decimal space-y-1 pl-5 text-sm">
+        <li>{{ t('video.guide.p1') }}</li>
+        <li>{{ t('video.guide.p2') }}</li>
+        <li>{{ t('video.guide.p3') }}</li>
+        <li>{{ t('video.guide.p4') }}</li>
+      </ol>
+      <details class="mt-2 text-sm text-muted">
+        <summary class="cursor-pointer">
+          {{ t('video.guide.more') }}
+        </summary>
+        <p class="mt-1">
+          {{ t('video.guide.details') }}
+        </p>
+      </details>
+    </UCard>
+
+    <!-- 同意とアップロード (REQ-002 / 003 / 404) -->
+    <UCard
+      v-if="showForm"
+      data-testid="upload-form"
+    >
+      <UAlert
+        v-if="current && replaceMode"
+        class="mb-4"
+        color="warning"
+        variant="soft"
+        icon="i-lucide-triangle-alert"
+        :title="t('video.file.replaceWarning')"
+        data-testid="replace-warning"
+      />
+      <h2 class="mb-2 font-semibold">
+        {{ t('video.consent.title') }}
+      </h2>
+      <div class="space-y-2">
+        <UCheckbox
+          v-model="upload.consentUpload.value"
+          :label="t('video.consent.upload')"
+          :disabled="upload.busy.value"
+          data-testid="consent-upload"
+        />
+        <UCheckbox
+          v-model="upload.consentAnalyze.value"
+          :label="t('video.consent.analyze')"
+          :disabled="upload.busy.value"
+          data-testid="consent-analyze"
+        />
+        <UCheckbox
+          v-model="upload.consentDelete.value"
+          :label="t('video.consent.delete_after_input')"
+          :disabled="upload.busy.value"
+          data-testid="consent-delete"
+        />
+        <UCheckbox
+          v-model="upload.learningOptIn.value"
+          :label="t('video.consent.learning_opt_in')"
+          :disabled="upload.busy.value"
+          data-testid="consent-learning"
+        />
+        <p class="text-xs text-muted">
+          <NuxtLink
+            to="/privacy"
+            class="underline"
+            target="_blank"
+          >{{ t('video.consent.privacy_link') }}</NuxtLink>
+        </p>
+      </div>
+
+      <div class="mt-4 space-y-2">
+        <label class="block text-sm font-medium">{{ t('video.file.label') }}</label>
+        <input
+          ref="fileInput"
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v"
+          class="block w-full text-sm"
+          :disabled="upload.busy.value"
+          data-testid="file-input"
+          @change="onFileChange"
+        >
+        <p
+          v-if="fileInfo"
+          class="text-sm"
+          data-testid="file-info"
+        >
+          {{ fileInfo }}
+        </p>
+        <UAlert
+          v-if="checkErrorText"
+          color="error"
+          variant="soft"
+          :title="checkErrorText"
+          data-testid="check-error"
+        />
+        <p class="text-xs text-muted">
+          {{ t('video.file.resumeHint') }}
+        </p>
+      </div>
+
+      <div
+        v-if="phaseText"
+        class="mt-4 space-y-2"
+        data-testid="progress"
+      >
+        <p class="text-sm">
+          {{ phaseText }}
+        </p>
+        <UProgress
+          :model-value="upload.progress.value.phase === 'uploaded' ? 100 : Math.round(upload.progress.value.ratio * 100)"
+          :max="100"
+          :indeterminate="upload.progress.value.phase === 'initializing' || upload.progress.value.phase === 'completing' || upload.progress.value.phase === 'checking'"
+        />
+      </div>
+      <UAlert
+        v-if="uploadErrorText"
+        class="mt-4"
+        color="error"
+        variant="soft"
+        :title="uploadErrorText"
+        data-testid="upload-error"
+      />
+
+      <div class="mt-4 flex flex-wrap gap-2">
+        <UButton
+          color="primary"
+          icon="i-lucide-upload"
+          :disabled="!upload.canStart.value"
+          data-testid="start-upload"
+          @click="upload.start()"
+        >
+          {{ t('video.consent.submit') }}
+        </UButton>
+        <UButton
+          v-if="upload.progress.value.phase === 'uploading' || upload.progress.value.phase === 'hashing'"
+          color="neutral"
+          variant="outline"
+          data-testid="cancel-upload"
+          @click="upload.cancel()"
+        >
+          {{ t('video.actions.cancel') }}
+        </UButton>
+        <UButton
+          v-if="upload.file.value && upload.progress.value.phase !== 'uploaded' && !upload.busy.value"
+          color="neutral"
+          variant="ghost"
+          data-testid="discard-upload"
+          @click="upload.discard(); if (fileInput) fileInput.value = ''"
+        >
+          {{ t('video.actions.discard') }}
+        </UButton>
+      </div>
+    </UCard>
+
+    <!-- 試合区間 (REQ-006)。アップロード済みの原本に対して -->
+    <UCard
+      v-if="segmentTarget && segmentTarget.status !== 'uploading'"
+      data-testid="segment"
+    >
+      <h2 class="mb-2 font-semibold">
+        {{ t('video.segment.title') }}
+      </h2>
+      <p class="mb-2 text-sm text-muted">
+        {{ t('video.segment.hint') }}
+      </p>
+      <video
+        v-if="localUrl"
+        ref="videoEl"
+        :src="localUrl"
+        controls
+        preload="metadata"
+        class="mb-3 w-full rounded bg-black"
+        data-testid="local-video"
+      />
+      <div
+        v-else
+        class="mb-3 space-y-2 text-sm text-muted"
+      >
+        <p>{{ t('video.segment.noLocalFile') }}</p>
+        <input
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v"
+          class="block text-sm"
+          data-testid="local-file-input"
+          @change="setLocalUrl(($event.target as HTMLInputElement).files?.[0] ?? null)"
+        >
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="space-y-1">
+          <label class="block text-sm font-medium">{{ t('video.segment.firstServe') }}</label>
+          <div class="flex items-center gap-2">
+            <UInput
+              v-model.number="firstServeSec"
+              type="number"
+              min="0"
+              step="0.1"
+              class="w-32"
+              data-testid="first-serve-sec"
+            />
+            <span class="text-sm text-muted">{{ t('video.segment.seconds') }}</span>
+            <UButton
+              v-if="localUrl"
+              size="sm"
+              variant="soft"
+              data-testid="first-serve-here"
+              @click="markHere('first')"
+            >
+              {{ t('video.segment.here') }}
+            </UButton>
+            <UButton
+              v-if="localUrl && firstServeSec != null"
+              size="sm"
+              variant="ghost"
+              icon="i-lucide-play"
+              :aria-label="t('video.segment.firstServe')"
+              @click="seekTo(firstServeSec)"
+            />
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="block text-sm font-medium">{{ t('video.segment.matchEnd') }}</label>
+          <div class="flex items-center gap-2">
+            <UInput
+              v-model.number="matchEndSec"
+              type="number"
+              min="0"
+              step="0.1"
+              class="w-32"
+              data-testid="match-end-sec"
+            />
+            <span class="text-sm text-muted">{{ t('video.segment.seconds') }}</span>
+            <UButton
+              v-if="localUrl"
+              size="sm"
+              variant="soft"
+              data-testid="match-end-here"
+              @click="markHere('end')"
+            >
+              {{ t('video.segment.here') }}
+            </UButton>
+            <UButton
+              v-if="matchEndSec != null"
+              size="sm"
+              variant="ghost"
+              icon="i-lucide-x"
+              :aria-label="t('video.segment.clear')"
+              @click="matchEndSec = null"
+            />
+          </div>
+        </div>
+      </div>
+      <div class="mt-3 flex items-center gap-3">
+        <UButton
+          color="primary"
+          :disabled="!canSaveSegment"
+          :loading="segmentSaving"
+          data-testid="save-segment"
+          @click="saveSegment"
+        >
+          {{ t('video.segment.save') }}
+        </UButton>
+        <span
+          v-if="segmentMessage"
+          class="text-sm"
+          :class="segmentMessage.ok ? 'text-primary' : 'text-error'"
+          data-testid="segment-message"
+        >{{ segmentMessage.text }}</span>
+      </div>
+    </UCard>
+  </div>
+</template>

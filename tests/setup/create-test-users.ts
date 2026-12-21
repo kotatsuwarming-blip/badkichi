@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { sweepStaleFixtures } from '../integration/helpers/rls-fixtures'
 import type { TestProject } from 'vitest/node'
 
 export interface TestUser {
@@ -127,6 +128,11 @@ export async function cleanupTestUserData(userIds: string[]): Promise<void> {
  */
 export default async function globalSetup({ provide }: TestProject): Promise<() => Promise<void>> {
   const users = await setupTestUsers()
+  // 前の run の残骸 (テスト用 Group) を先に消す。固定の batch_id のテストが duplicate で落ちるのを防ぐ。
+  // CI では integration-test の concurrency group で同時に 1 本しか走らないので、年齢を問わず全部消してよい
+  // (取り消された run の残骸が 1 時間ふさぐのを防ぐ、2026-12-21)。ローカルは別の人の run と重なり得るので 1 時間より古いものだけ
+  const swept = await sweepStaleFixtures(adminClient!, process.env.CI ? 0 : undefined)
+  if (swept > 0) console.log(`[globalSetup] swept ${swept} stale test group(s)`)
   provide('users', users)
   return async () => {
     await teardownTestUsers()

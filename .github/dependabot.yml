@@ -8,6 +8,9 @@ updates:
   # npm エコシステム (pnpm-lock.yaml も対応)
   - package-ecosystem: "npm"
     directory: "/"
+    # 公開から 7 日未満の版は提案しない (pnpm-workspace.yaml の minimumReleaseAge と同じ考え。zizmor dependabot-cooldown)
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
       day: "monday"
@@ -25,6 +28,8 @@ updates:
   # GitHub Actions (ワークフローで使う action のバージョン)
   - package-ecosystem: "github-actions"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "weekly"
       day: "monday"

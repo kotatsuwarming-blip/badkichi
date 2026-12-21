@@ -164,14 +164,15 @@ describe.skipIf(skip)('ラリー確認の保存 (persistServeDecision / persistR
       decision: { kind: 'let', timeMs: 50_000, playbackMs: 50_000, servingTeam: s1.servingTeam, override: false },
       state: s1, cameraNearTeam: 'A', offsetMs: null, prevRallyId: rally2.rallyId, prevPointWinner: null, overrideType: null, leadTimeMs: 100
     })
-    expect(r.ok).toBe(true)
+    // 失敗したときに step と error が CI のログに出るように
+    expect(r.ok ? 'ok' : `${r.step}: ${JSON.stringify(r.error)}`).toBe('ok')
     if (!r.ok) return
     const rally = await userA.from('rallies').select('is_let, point_winner, is_point_confirmed, serving_team').eq('id', r.data.rallyId).single()
     expect(rally.data).toEqual({ is_let: true, point_winner: null, is_point_confirmed: true, serving_team: 'A' })
     const prev = await userA.from('rallies').select('point_winner').eq('id', rally2.rallyId).single()
     expect(prev.data!.point_winner).toBeNull()
     // 片付け: 取り消しで消す (TC-010 の対象は rally 2)
-    const u = await undoServe(userA, { rallyId: r.data.rallyId, shotId: r.data.shotId, overrideId: null, prevRallyId: null })
+    const u = await undoServe(userA, { matchId, rallyId: r.data.rallyId, shotId: r.data.shotId, overrideId: null, prevRallyId: null, candidate: { id: c3.id, startPredictionId: c3.startPredictionId, slotPredictionId: c3.slotPredictionId } })
     expect(u.ok).toBe(true)
   })
 
@@ -180,7 +181,7 @@ describe.skipIf(skip)('ラリー確認の保存 (persistServeDecision / persistR
     const u = await undoServe(userA, { matchId, rallyId: rally2.rallyId, shotId: rally2.shotId, overrideId: null, prevRallyId: rally1.rallyId, candidate: { id: c2Before.id, startPredictionId: c2Before.startPredictionId, slotPredictionId: c2Before.slotPredictionId } })
     expect(u.ok).toBe(true)
     // ADL-5 (#177): 判断に void が 5 行 (候補 2 + 写し 3) 追記され、候補の項目は draft に戻り、学習用の書き出しからラリー 2 の判断が消える
-    const voids = await userA.from('human_resolutions').select('target_type, field, prediction_id').eq('match_id', matchId).eq('kind', 'void')
+    const voids = await userA.from('human_resolutions').select('target_type, field, prediction_id').eq('match_id', matchId).eq('kind', 'void').in('target_id', [rally2.rallyId, c2Before.id]) // TC-106-01 の片付け (ラリー 3 の void) は数えない
     expect(voids.data!.map(v => [v.target_type, v.field]).sort()).toEqual([['rally', 'server_position'], ['rally', 'serving_team'], ['rally', 'start_ms'], ['rally_candidate', 'server_slot'], ['rally_candidate', 'start_ms']].sort())
     expect(voids.data!.every(v => v.prediction_id !== null)).toBe(true)
     const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })

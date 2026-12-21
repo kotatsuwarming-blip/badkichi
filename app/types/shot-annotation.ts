@@ -107,7 +107,7 @@ export interface RallyEndPatch {
 // セッション・モード
 // ========================================
 
-export type AnnotationMode = 'quick' | 'type' | 'position'
+export type AnnotationMode = 'quick' | 'type' | 'position' | 'confirm'
 
 /** 巡回位置。レットラリーは列挙から除外済み（REQ-106） */
 export interface AnnotationCursor {

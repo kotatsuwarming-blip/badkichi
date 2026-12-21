@@ -254,6 +254,7 @@
     "playerALabel": "選手 A",
     "playerBLabel": "選手 B",
     "review": "ラリー確認",
+    "video": "動画",
     "recordFallback": "ライブ記録 (動画の無い試合向け)"
   },
   "record": {
@@ -454,7 +455,8 @@
     "mode": {
       "quick": "決まり方",
       "type": "種別",
-      "position": "全ショット"
+      "position": "全ショット",
+      "confirm": "確認"
     },
     "quick": {
       "prompt": "決まり方は?",
@@ -539,7 +541,70 @@
     "loopExtendBefore": "前へ+1秒",
     "loopExtendAfter": "後ろへ+1秒",
     "loopExtendKeys": "キー: , で前へ / . で後ろへ延長",
-    "loopExtended": "延長中: 前 {before} 秒 / 後 {after} 秒（次のショットでリセット）"
+    "loopExtended": "延長中: 前 {before} 秒 / 後 {after} 秒（次のショットでリセット）",
+    "confirm": {
+      "noDrafts": "下書きがありません。AI の下書きを取り込むと、ここで確認できます",
+      "loading": "下書きを読み込み中",
+      "rally": "第 {set} セット ラリー {rally}",
+      "unconfirmed": "未確認 {n} 項目",
+      "lowCount": "確信度の低い項目 {n}",
+      "allConfirmed": "このラリーは全項目確認済み",
+      "rallyFields": "ラリー",
+      "shot": "{n} 打目",
+      "candidate": "{n} 打目 (行なし、確認で作られる)",
+      "current": "現在",
+      "predicted": "予測",
+      "score": "確信度",
+      "scoreUnknown": "不明",
+      "state": {
+        "draft": "下書き",
+        "confirmed": "確認済み",
+        "corrected": "訂正済み",
+        "rejected": "却下"
+      },
+      "field": {
+        "start_ms": "開始時刻",
+        "end_ms": "終了時刻",
+        "serving_team": "サーブ側",
+        "server_player_id": "サーバー",
+        "server_position": "サーブ位置",
+        "end_reason": "決まり方",
+        "land": "落下点",
+        "timestamp_ms": "打球時刻",
+        "hit_player_id": "打者",
+        "shot_type": "種別",
+        "hit": "打点"
+      },
+      "confirmAll": "このラリーを一括確認",
+      "rejectAll": "このラリーを一括却下",
+      "rejected": "却下しました。決まり方パスから入力し直せます",
+      "goQuick": "決まり方パスで入力し直す",
+      "prevRally": "前のラリー",
+      "nextRally": "次のラリー",
+      "nextLow": "確信度の低い項目へ",
+      "frameHint": "← → で 1 フレーム (Shift で 10 フレーム)、F で確定",
+      "frameCommit": "このフレームで確定",
+      "courtHint": "コート図をタップで訂正",
+      "typeHint": "種別キーで訂正 (1 打目は S/R/D)",
+      "hitterHint": "1 / 2 で打者を訂正",
+      "reasonHint": "1〜6 で決まり方を訂正",
+      "threshold": "低確信度の閾値",
+      "idle": "無操作の除外 (秒)",
+      "keys": "キー一覧",
+      "keyList": {
+        "enter": "Enter: ラリーを一括確認して次へ",
+        "x": "X: ラリーを一括却下",
+        "arrows": "↑ ↓: 項目を移動",
+        "tab": "Tab: 次の確信度の低い項目",
+        "nb": "N / B: 次 / 前のラリー",
+        "frame": "← → / F: 打球時刻のフレーム送り / 確定",
+        "type": "種別キー・1/2・1〜6: 焦点の項目を訂正",
+        "video": "Space / J / K / L: 動画 (再生・10 秒戻る・停止・10 秒進む)",
+        "undo": "Backspace: 確認モードでは無効 (確定は追記のみで取り消せない。他モードの取り消しは各モードで)"
+      },
+      "error": "確認の保存に失敗しました",
+      "leadTime": "経過 {s} 秒"
+    }
   },
   "shotStats": {
     "tabs": {
@@ -744,7 +809,7 @@
       "resetTime": "候補の時刻に戻す"
     },
     "keys": {
-      "legend": "キー: Enter 確定 / X サーブではない / C レット / A・B サーブ側 / , . コマ送り / R 再生 / G 抜けを探す / M ここをサーブに / N 抜けなし / V コートチェンジ / Backspace 取り消し"
+      "legend": "キー: Enter 確定 / X サーブではない / C レット / A・B サーブ側 / , . コマ送り / R 再生 / G 抜けを探す / M ここをサーブに / N 抜けなし / Backspace 取り消し"
     },
     "offset": {
       "needed": "動画の長さがファイルと {sec} 秒違います。この候補でサーブの瞬間にコマを合わせ、「ここに合わせる」を押すと、以降の候補に同じ補正がかかります。",
@@ -801,7 +866,7 @@
       "ranges": "抜けの可能性が高い区間",
       "ratio": "期待の {ratio} 倍",
       "openRange": "この区間を見る",
-      "closeHint": "本数が一致したら「セットを閉じる」で最後のラリーの得点者と勝者を確定します。",
+      "closeHint": "セットを閉じる (勝者の確定) は次の周で対応します。",
       "close": "セットを閉じる (勝者の確定)",
       "cannot": {
         "no_final_score": "最終得点を入れてください。",
@@ -835,5 +900,106 @@
     "zeroHint": "候補が 0 件なので、すべて手動で追加します。動画をサーブの位置で止めて「ここをサーブにする」を押してください。",
     "manualHere": "ここをサーブにする",
     "setDecided": "このセットは決着済みです。次のセットの候補へ進んでください。"
+  },
+  "video": {
+    "title": "動画のアップロード (解析用)",
+    "back": "試合一覧へ",
+    "intro": "試合の動画をサーバーに上げると、AI がサーブやラリーの下書きを作ります。再生は今までどおり YouTube です。",
+    "guide": {
+      "title": "おすすめの撮り方",
+      "p1": "カメラはコートの後ろ、高い位置 (三脚) に固定する",
+      "p2": "コート全体と手前のラインまで映す。上にも余白を",
+      "p3": "横向きで撮る",
+      "p4": "試合中はカメラを動かさない",
+      "more": "詳しく",
+      "details": "推奨: 1920×1080・60 fps・横向き・試合を 1 本で (上限 4 GB、3 時間)。横から撮る、床に置く、縦向き、途中でカメラを動かす、は AI が働かなくなります。"
+    },
+    "consent": {
+      "title": "アップロードの前に (同意の 4 点)",
+      "upload": "この試合の動画をバドきちのサーバーにアップロードします。",
+      "analyze": "アップロードした動画をサーバーで解析し、ラリーやショットの下書きを作ります。解析で得た数値データと、あなたの確認・訂正の記録は、解析の精度を上げるために使います。",
+      "delete_after_input": "入力が終わり、動画を残しておく理由が無くなったら、動画はサーバーから削除されます (削除まで 7 日の猶予があります)。",
+      "learning_opt_in": "動画そのもの (映像) も、解析モデルの改善 (学習) に使うことを許可します。いつでも取り消せます。",
+      "privacy_link": "詳しくはプライバシーポリシー「試合映像の取り扱い」をご覧ください。",
+      "submit": "同意してアップロードを始める"
+    },
+    "file": {
+      "label": "動画ファイル (mp4 / mov / webm)",
+      "select": "ファイルを選ぶ",
+      "info": "{duration}・{size}・{width}×{height}・{fps} fps",
+      "replaceWarning": "この試合には既に動画があります。新しい動画を上げると前の動画は削除され、置き換わります。",
+      "resumeHint": "途中で止まった場合は、同じファイルを選び直すと続きから再開します。"
+    },
+    "phase": {
+      "checking": "ファイルを確認しています",
+      "hashing": "内容の識別値を計算しています",
+      "initializing": "アップロードを準備しています",
+      "uploading": "アップロード中 {done} / {total}",
+      "completing": "仕上げています",
+      "uploaded": "アップロードが完了しました"
+    },
+    "actions": {
+      "cancel": "中断",
+      "discard": "取りやめる",
+      "replace": "別の動画に置き換える",
+      "replaceCancel": "置き換えをやめる"
+    },
+    "segment": {
+      "title": "試合の区間",
+      "hint": "動画を再生して、最初のサーブの瞬間と試合終了の瞬間で「ここ」を押してください。最初のサーブは必須、試合終了は任意 (無ければ動画の末尾) です。",
+      "firstServe": "最初のサーブ",
+      "matchEnd": "試合終了",
+      "here": "ここ",
+      "clear": "消す",
+      "seconds": "秒",
+      "save": "区間を保存",
+      "saved": "区間を保存しました",
+      "noLocalFile": "動画を再生するには、上でアップロードしたファイルをもう一度選んでください (秒数を直接入れることもできます)。"
+    },
+    "status": {
+      "label": "状態",
+      "uploading": "アップロード中",
+      "uploaded": "アップロード済み (校正と区間の入力で解析に進みます)",
+      "ready": "解析に使える状態",
+      "deleted": "削除済み",
+      "learningOn": "映像を学習に使うことを許可しています。",
+      "learningOff": "映像は学習に使いません (確認・訂正の記録と数値データは使います)。"
+    },
+    "deleted": {
+      "notice": "動画は {date} に削除されました (理由: {reason})。再解析するには動画をもう一度アップロードしてください。"
+    },
+    "delete": {
+      "reason": {
+        "no_hold": "入力が完了したため",
+        "stale": "90 日間入力が無かったため",
+        "user_request": "利用者の要求",
+        "replaced": "新しい動画に置き換え",
+        "upload_expired": "アップロードが完了しなかったため",
+        "group_deleted": "グループの削除"
+      }
+    },
+    "errors": {
+      "unsupported_format": "動画ファイル (mp4 / mov / webm) を選んでください。",
+      "too_large": "ファイルが大きすぎます (上限 {max})。",
+      "too_long": "動画が長すぎます (上限 {max})。",
+      "unreadable": "この動画の情報を読み取れませんでした。mp4 (H.264) に変換してからお試しください。",
+      "consent_required": "同意の 3 点にチェックを入れてください。",
+      "upload_failed": "アップロードに失敗しました。同じファイルを選び直すと続きから再開できます。",
+      "not_uploading": "このアップロードは既に終わっているか、取り消されています。",
+      "parts_incomplete": "一部が届いていません。同じファイルを選び直して続きを送ってください。",
+      "size_mismatch": "届いたファイルの大きさが合いません。もう一度アップロードしてください。",
+      "bad_request": "入力が正しくありません。",
+      "bad_part_range": "入力が正しくありません。",
+      "not_uploaded": "アップロードが完了していません。",
+      "storage_not_configured": "この環境では動画の保管先が設定されていません。",
+      "first_serve_required": "最初のサーブの時刻を入れてください。",
+      "first_serve_out_of_range": "最初のサーブの時刻が動画の範囲外です。",
+      "match_end_out_of_range": "試合終了の時刻が動画の範囲外です。",
+      "match_end_before_first_serve": "試合終了は最初のサーブより後にしてください。",
+      "unauthorized": "ログインしてください。",
+      "forbidden": "この試合を操作する権限がありません。",
+      "not_found": "試合が見つかりません。",
+      "server_not_configured": "この環境ではサーバー側の設定 (service role の鍵) がありません。"
+    }
   }
 }

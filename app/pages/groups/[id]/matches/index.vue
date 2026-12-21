@@ -225,6 +225,16 @@ watch(error, (e) => {
             />
             <UButton
               color="primary"
+              variant="ghost"
+              size="sm"
+              icon="i-lucide-upload"
+              :to="`/groups/${route.params.id}/matches/${m.id}/video`"
+              :aria-label="t('matches.video')"
+              :label="t('matches.video')"
+              :data-testid="`video-${m.id}`"
+            />
+            <UButton
+              color="primary"
               variant="soft"
               size="sm"
               icon="i-lucide-list-checks"

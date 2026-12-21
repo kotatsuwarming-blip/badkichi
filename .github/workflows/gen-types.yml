@@ -38,6 +38,9 @@ concurrency:
 jobs:
   gen-types:
     runs-on: ubuntu-latest
+    env:
+      # zizmor template-injection 対策: 式は env に入れてから使う
+      REF_NAME: ${{ github.ref_name }}
 
     # commit-back のため書き込み権限を付与。actions: write は ci.yml の workflow_dispatch のため (HARNESS-3)
     permissions:
@@ -46,13 +49,13 @@ jobs:
 
     steps:
       - name: Checkout (push 先ブランチを取得)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # detached HEAD を避け、commit-back できるよう対象ブランチを明示
           ref: ${{ github.ref_name }}
 
       - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v3
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
         with:
           # latest 追従は禁止。v2.106.0 で gen types が TS シェルへ移植され
           # --local でも access token を要求するリグレッションが入ったため、
@@ -72,22 +75,36 @@ jobs:
         if: always()
         run: supabase stop --no-backup || true
 
-      - name: Commit & push regenerated types (差分があれば)
+      # commit-back は git push ではなく GraphQL createCommitOnBranch で行う。API 経由の commit は GitHub が署名する
+      # (verified) ので、ルールセットの Require signed commits に通る (HARNESS-7、inbox #189。git push の bot commit は未署名で
+      # #182 / #183 がマージできなかった)。GITHUB_TOKEN の commit は CI を起動しないので、次の手順で ci.yml を起動し直す (HARNESS-3)。
+      - name: Commit regenerated types via API (差分があれば)
+        id: commit_back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           if git diff --quiet -- app/types/supabase.ts; then
             echo "型に差分なし。commit-back をスキップします。"
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add app/types/supabase.ts
-          git commit -m "chore(types): regenerate supabase types from migrations [gen-types]"
-          git push origin "HEAD:${{ github.ref_name }}"
+          head=$(git rev-parse HEAD)
+          contents=$(base64 -w0 app/types/supabase.ts)
+          jq -n --arg repo "$REPO" --arg branch "$REF_NAME" --arg head "$head" --arg c "$contents" '{
+            query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+            variables: { input: {
+              branch: { repositoryNameWithOwner: $repo, branchName: $branch },
+              expectedHeadOid: $head,
+              message: { headline: "chore(types): regenerate supabase types from migrations [gen-types]" },
+              fileChanges: { additions: [ { path: "app/types/supabase.ts", contents: $c } ] }
+            } }
+          }' > "$RUNNER_TEMP/commit.json"
+          oid=$(gh api graphql --input "$RUNNER_TEMP/commit.json" --jq '.data.createCommitOnBranch.commit.oid')
+          echo "committed $oid (signed by GitHub)"
           echo "pushed=1" >> "$GITHUB_OUTPUT"
-        id: commit_back
 
       - name: Re-run ci.yml on the pushed commit (bot の push は承認待ちになるため、HARNESS-3)
         if: steps.commit_back.outputs.pushed == '1'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci.yml --ref "${{ github.ref_name }}"
+        run: gh workflow run ci.yml --ref "$REF_NAME"

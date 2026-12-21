@@ -18,7 +18,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const MODES: AnnotationMode[] = ['quick', 'type', 'position']
+const MODES: AnnotationMode[] = ['quick', 'type', 'position', 'confirm']
 
 const byMode = computed(() => {
   const map = new Map(props.progress.map(p => [p.mode, p]))

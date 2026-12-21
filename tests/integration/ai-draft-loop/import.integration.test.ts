@@ -140,6 +140,48 @@ describe.skipIf(skip)('ai-draft 取り込み (applyImport): ADR-020-A3', () => {
     expect(count).toBe(1)
   })
 
+  it('REQ-019 追補 (ADL-6): 5 試合に 1 に当たっても、学習同意の無い原本がある試合は eval_holdout にならず取り込みは成功する。同意のある原本なら付いて eval の保持の理由が付く', async () => {
+    // ここまでで 5 試合に下書きがある (I05)。6〜9 試合目は原本なし → false。10 試合目は同意の無い原本 → false (例外で落ちない)。
+    // 11〜14 は原本なし、15 試合目は同意のある原本 → true + match_video_holds に eval
+    const ps = (await service.from('players').select('id').eq('group_id', groupId).limit(4)).data!.map(p => p.id)
+    const video = async (mid: string, consented: boolean, prefix: string) => {
+      const ins = await service.from('match_videos').insert({
+        match_id: mid, storage_key: `files/md5/${prefix}/` + 'e'.repeat(30), content_md5: prefix + 'e'.repeat(30), size_bytes: 1000,
+        duration_ms: 60_000, fps: 30, width: 1280, height: 720, format: 'mp4',
+        consent_at: new Date().toISOString(), consent_terms: { version: '2026-12', upload: true, analyze: true, delete_after_input: true, learning_opt_in: consented },
+        learning_consent_at: consented ? new Date().toISOString() : null, status: 'uploaded'
+      }).select('id').single()
+      expect(ins.error).toBeNull()
+      return ins.data!.id
+    }
+    const importInto = async (mid: string, n: number) => {
+      const sid = await createSet(service, mid)
+      const rid = await createRally(service, sid, ps[0]!)
+      return applyImport(service, { version: 1, batch_id: `adl6-${n}`, ai_model_version: 'test-model-v1', match_id: mid, input_hash: `h-adl6-${n}`, predictions: [{ target_type: 'rally', target_id: rid, field: 'start_ms', value: 1000, score: 0.5 }] })
+    }
+    const results: Array<boolean | null> = []
+    for (let n = 6; n <= 15; n++) {
+      const mid = await createMatch(service, groupId, [ps[0]!, ps[1]!, ps[2]!, ps[3]!])
+      let vid: string | null = null
+      if (n === 10) vid = await video(mid, false, 'a1')
+      if (n === 15) vid = await video(mid, true, 'b2')
+      const r = await importInto(mid, n)
+      expect(r.status).toBe('imported')
+      results.push(r.evalHoldout)
+      if (n === 10) {
+        const m = await service.from('matches').select('eval_holdout').eq('id', mid).single()
+        expect(m.data?.eval_holdout).toBe(false)
+        const holds = await service.from('match_video_holds').select('kind').eq('match_video_id', vid!).eq('kind', 'eval')
+        expect(holds.data).toEqual([])
+      }
+      if (n === 15) {
+        const holds = await service.from('match_video_holds').select('kind, cleared_at').eq('match_video_id', vid!).eq('kind', 'eval')
+        expect(holds.data).toEqual([{ kind: 'eval', cleared_at: null }])
+      }
+    }
+    expect(results).toEqual([false, false, false, false, false, false, false, false, false, true])
+  }, 90_000) // 10 試合を順に作って取り込む (dev DB への往復 50 回超)。CI では 30 秒を超えることがある (2026-12-21)
+
   it('TC-A3-I04: 無い rally を指す予測はスキップされ、他は取り込まれる (EDGE-001)', async () => {
     const s = await applyImport(service, draft('batch-d', 'hash-d', [
       { target_type: 'rally', target_id: '00000000-0000-4000-8000-000000000000', field: 'start_ms', value: 1, score: null }
