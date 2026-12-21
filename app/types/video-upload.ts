@@ -88,6 +88,8 @@ export interface MatchVideoView {
   last_deleted: Pick<MatchVideo, 'deleted_at' | 'delete_reason'> | null
   /** 校正がまだ無いときの提案 (VU-4) */
   reusable_corners: ReusableCorners | null
+  /** 直近の解析ジョブ (VAJ-2 の台帳)。無ければ null。進捗の画面は VAJ-5、ここは「いま何が起きているか」の 1 行のため */
+  latest_job: { id: string, stage: 'serve' | 'shots', status: 'queued' | 'running' | 'done' | 'failed', progress_ms: number, total_ms: number, error_kind: string | null, created_at: string } | null
 }
 
 // ---------- アップロード API (server/api/videos/uploads) ----------

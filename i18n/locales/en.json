@@ -907,12 +907,27 @@
     "intro": "Upload the match video and the AI drafts serves and rallies. Playback still uses YouTube.",
     "guide": {
       "title": "How to shoot",
-      "p1": "Fix the camera behind the court, high up (tripod)",
-      "p2": "Frame the whole court including the near line, with room above",
-      "p3": "Shoot in landscape",
-      "p4": "Do not move the camera during the match",
+      "must": {
+        "title": "Must",
+        "p1": "Do not move the camera during the match (do not touch the tripod, do not zoom). Once it moves, the alignment after that point is lost",
+        "p2": "Place the camera behind the court so the net faces the camera and the court extends from near to far. Diagonally behind is fine; from the side of the court (sideline) does not work"
+      },
+      "nice": {
+        "title": "Nice to have (improves accuracy)",
+        "p1": "Slightly above (tripod, about 1.2–1.5 m) so the whole court is in frame: far line, both sidelines, the net, ideally the near baseline",
+        "p2": "Landscape, with room above (so high clears are not cut off)",
+        "p3": "1920×1080, 60 fps, one file per match (limits 4 GB, 3 hours)",
+        "note": "We are still testing with many kinds of video, so the nice-to-haves are guidelines. Upload once even if you cannot meet them"
+      },
       "more": "Details",
-      "details": "Recommended: 1920×1080, 60 fps, landscape, one file per match (limits 4 GB, 3 hours). Shooting from the side, from the floor, in portrait, or moving the camera breaks the analysis."
+      "details": "Avoid: shooting from the side of the court (sideline), and moving the camera mid-match. In those cases the AI cannot find the court or players. Floor placement or portrait may reduce accuracy.",
+      "figure": {
+        "alt": "Diagram of the view from slightly above behind the court: the court is wide near and narrow far, the net faces the camera, with room above",
+        "c1": "Camera position: behind the court (diagonal is fine), slightly above",
+        "c2": "Include the near baseline (nice to have)",
+        "c3": "The net faces the camera (court near and far)",
+        "c4": "Room above so high clears are not cut off (nice to have)"
+      }
     },
     "consent": {
       "title": "Before uploading (4 points of consent)",
@@ -1031,6 +1046,22 @@
       "redo": "Redo calibration",
       "becameReady": "The video is ready for analysis. A first-stage analysis job was created.",
       "becameReadyNoJob": "The video is ready for analysis (a job already exists)."
+    },
+    "analysis": {
+      "none": "Analysis has not started yet.",
+      "queued": "Queued for analysis. It starts automatically once the GPU backend is ready, and the result appears here.",
+      "running": "Analyzing ({pct}%). Serve candidates appear in rally review when done.",
+      "done": "Analysis finished. Check the serve candidates in rally review.",
+      "failed": "Analysis failed ({kind}).",
+      "toReview": "Go to rally review",
+      "errorKind": {
+        "video_unreadable": "video unreadable",
+        "calibration_missing": "calibration missing",
+        "internal": "internal error",
+        "timeout": "timed out",
+        "contract_mismatch": "contract version mismatch",
+        "provider": "backend rejected the job"
+      }
     }
   }
 }

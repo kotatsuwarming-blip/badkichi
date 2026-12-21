@@ -168,6 +168,18 @@ const deletedText = computed(() => {
   return t('video.deleted.notice', { date: new Date(ld.deleted_at).toLocaleDateString(), reason: t(`video.delete.reason.${ld.delete_reason ?? 'no_hold'}`) })
 })
 const learningOn = computed(() => !!current.value?.learning_consent_at && !current.value?.learning_consent_revoked_at)
+// 解析の状態 (いま何が起きているか)。進捗の画面は VAJ-5。ここは 1 行だけ
+const latestJob = computed(() => video.data.value?.latest_job ?? null)
+const analysisText = computed(() => {
+  const j = latestJob.value
+  const v = current.value
+  if (!v) return null
+  if (!j) return v.status === 'ready' ? t('video.analysis.none') : null
+  if (j.status === 'queued') return t('video.analysis.queued')
+  if (j.status === 'running') return t('video.analysis.running', { pct: j.total_ms > 0 ? Math.round((j.progress_ms / j.total_ms) * 100) : 0 })
+  if (j.status === 'done') return t('video.analysis.done')
+  return t('video.analysis.failed', { kind: t(`video.analysis.errorKind.${j.error_kind ?? 'internal'}`) })
+})
 </script>
 
 <template>
@@ -221,6 +233,21 @@ const learningOn = computed(() => !!current.value?.learning_consent_at && !curre
           <p class="text-xs text-muted">
             {{ learningOn ? t('video.status.learningOn') : t('video.status.learningOff') }}
           </p>
+          <p
+            v-if="analysisText"
+            class="text-sm"
+            data-testid="analysis-status"
+          >
+            <UIcon
+              :name="latestJob?.status === 'done' ? 'i-lucide-check-circle' : latestJob?.status === 'failed' ? 'i-lucide-circle-x' : 'i-lucide-hourglass'"
+              class="mr-1 inline-block align-text-bottom"
+            />{{ analysisText }}
+            <NuxtLink
+              v-if="latestJob?.status === 'done'"
+              :to="`/groups/${groupId}/matches/${matchId}/review`"
+              class="ml-1 underline"
+            >{{ t('video.analysis.toReview') }}</NuxtLink>
+          </p>
         </div>
         <UButton
           v-if="!upload.busy.value"
@@ -241,12 +268,46 @@ const learningOn = computed(() => !!current.value?.learning_consent_at && !curre
       <h2 class="mb-2 font-semibold">
         {{ t('video.guide.title') }}
       </h2>
-      <ol class="list-decimal space-y-1 pl-5 text-sm">
-        <li>{{ t('video.guide.p1') }}</li>
-        <li>{{ t('video.guide.p2') }}</li>
-        <li>{{ t('video.guide.p3') }}</li>
-        <li>{{ t('video.guide.p4') }}</li>
-      </ol>
+      <div class="grid gap-4 md:grid-cols-2">
+        <figure>
+          <img
+            src="/img/shooting-guide.svg"
+            :alt="t('video.guide.figure.alt')"
+            class="w-full rounded border border-default"
+            data-testid="shooting-figure"
+          >
+          <figcaption class="mt-2 space-y-1 text-xs text-muted">
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">1</span>{{ t('video.guide.figure.c1') }}</p>
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">2</span>{{ t('video.guide.figure.c2') }}</p>
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">3</span>{{ t('video.guide.figure.c3') }}</p>
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">4</span>{{ t('video.guide.figure.c4') }}</p>
+          </figcaption>
+        </figure>
+        <div class="space-y-3 text-sm">
+          <div>
+            <p class="mb-1 font-medium">
+              {{ t('video.guide.must.title') }}
+            </p>
+            <ul class="list-disc space-y-1 pl-5">
+              <li>{{ t('video.guide.must.p1') }}</li>
+              <li>{{ t('video.guide.must.p2') }}</li>
+            </ul>
+          </div>
+          <div>
+            <p class="mb-1 font-medium text-muted">
+              {{ t('video.guide.nice.title') }}
+            </p>
+            <ul class="list-disc space-y-1 pl-5 text-muted">
+              <li>{{ t('video.guide.nice.p1') }}</li>
+              <li>{{ t('video.guide.nice.p2') }}</li>
+              <li>{{ t('video.guide.nice.p3') }}</li>
+            </ul>
+            <p class="mt-1 text-xs text-muted">
+              {{ t('video.guide.nice.note') }}
+            </p>
+          </div>
+        </div>
+      </div>
       <details class="mt-2 text-sm text-muted">
         <summary class="cursor-pointer">
           {{ t('video.guide.more') }}
