@@ -213,3 +213,15 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 4. **特徴量は原本の削除後も残す**、置き場は同じバケットの `analysis/<job_id>/features/`。利用者の削除要求 (video-upload REQ-010) では消さない (解析結果と同じ扱い)。消すなら別の要件。
 5. 費用の単価と推定係数は runtimeConfig の仮の値。運営者の判定は `operatorUserIds` (仮。管理者ロールが入れば置き換え)。
 6. 2 段目で 1 段目の特徴量を再利用する契約 (`features_from`) を v1 に含めた。ワーカー側 (#142) の実装の負担になるなら v1 では「動画から再解析」だけにして `features_from` を任意のまま使わない。
+
+## 実装での差分 (VAJ-2 #137、2026-12-14) 🔵
+
+マイグレーション `20261214100000_video_analysis_job_jobs.sql` は [database-schema.sql](database-schema.sql) を転写し、次を足した / 変えた。
+
+- **`analysis_job_create(match_video_id, stage, requested_outputs, input, total_ms, provider, created_by)`** を追加 (service role 専用)。原本の状態の検査 (1 段目は `ready` かつ未削除。2 段目は行があればよい)、部分一意索引の違反を `active_job_exists` の例外に読み替え、`queued` のイベントを同じトランザクションで書く。VU-4 の `onVideoReady` と再実行 (VAJ-5) はこの 1 つを呼ぶ。基盤の起動 (Modal) は VAJ-3 の `startServeStage` がこの後に `transition(running)` と一緒に行う。
+- **`analysis_job_events.seq` (identity)** を追加。同一トランザクションの複数行は `created_at` が同値で並びが不定 (inbox #179 と同じ)。並びは `seq` が正本。
+- `analysis_job_transition`: `failed` に `error_kind` が無ければ意味の分かる例外 (`error_kind_required`)。`deadline_at` は payload の `duration_ms` が無ければ `total_ms` (区間の長さ) から。
+- `analysis_usage` の `count` / `sum` を integer に (JS の number で読む)。
+- 候補ファイルの手動登録 (旧 REQ-302) は作らない (運営が手で入る経路は無い。作者決定 2026-12-13)。Issue #137 の完了条件に残っていた項目はこの理由で対象外。
+- TS: `app/utils/video-analysis-job/jobs.ts` (`buildServeInput` 純関数 = 入力の写し、区間 = first_serve − 5 秒 〜 match_end か末尾。`createServeJob` / `transitionJob` / `progressJob` / `sweepTimeouts` / `analysisUsage` の包み)、型 `app/types/video-analysis-job.ts` と `app/types/video-upload.ts` (設計の interfaces.ts の台帳の部分)。例外の文言 `'<code>: ...'` を `jobErrorCode` で読み替える。
+- `server/api/analysis/**` のルートと `runtimeConfig.analysis` は VAJ-3 / VAJ-5 で。本単位は SQL 関数 + 包みまで (VU-2 と同じ切り方)。
