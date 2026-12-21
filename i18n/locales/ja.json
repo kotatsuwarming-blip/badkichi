@@ -254,7 +254,9 @@
     "playerALabel": "選手 A",
     "playerBLabel": "選手 B",
     "review": "ラリー確認",
-    "video": "動画"
+    "video": "動画",
+    "analysisDone": "解析 完了",
+    "analysisFailed": "解析 失敗"
   },
   "record": {
     "back": "戻る",
@@ -1059,7 +1061,57 @@
         "timeout": "時間切れ",
         "contract_mismatch": "本体とワーカーの版の不一致",
         "provider": "基盤が受け付けなかった"
+      },
+      "doneZero": "解析は終わりましたが、サーブの候補が 1 件も見つかりませんでした。",
+      "zeroAdvice": "撮影条件 (カメラの位置・高さ・向き) を「おすすめの撮り方」で確かめて、撮り直すと見つかることがあります。",
+      "etaSec": "終わるまでの目安: 約 {n} 秒",
+      "etaMin": "終わるまでの目安: 約 {n} 分",
+      "advice": {
+        "reupload": "できること: 動画を別の形式 (mp4 / H.264) に変換して、もう一度アップロードしてください。",
+        "recalibrate": "できること: コートの 4 隅の校正をやり直してから、再実行してください。",
+        "retry": "できること: 「再実行」を押してください。繰り返すときは運営に連絡してください。",
+        "contact": "運営が対応中です。しばらくお待ちください。"
+      },
+      "rerun": "再実行",
+      "rerunStarted": "解析を始めました。",
+      "rerunQueued": "解析の順番待ちに入れました。",
+      "shots": {
+        "queued": "ショットの下書き: 順番待ち",
+        "running": "ショットの下書き: 解析中",
+        "done": "ショットの下書き: できました (注釈スタジオで確認)",
+        "failed": "ショットの下書き: 失敗"
       }
+    },
+    "admin": {
+      "title": "解析ジョブ (運営者)",
+      "forbidden": "このページは運営者だけが見られます。",
+      "providerOff": "解析の基盤の設定がありません。ready になったジョブは順番待ちのまま溜まります。",
+      "launchQueued": "順番待ちをまとめて起動",
+      "launched": "{n} 件を起動しました",
+      "columns": {
+        "created": "作成",
+        "group": "グループ",
+        "match": "試合",
+        "stage": "段",
+        "status": "状態",
+        "progress": "進捗",
+        "duration": "処理 (秒)",
+        "gpu": "GPU (秒)",
+        "cost": "費用 (円)",
+        "error": "エラー",
+        "actions": "操作"
+      },
+      "failButton": "失敗にする",
+      "failed": "失敗にしました",
+      "filter": {
+        "all": "すべて",
+        "queued": "順番待ち",
+        "running": "実行中",
+        "done": "完了",
+        "failed": "失敗"
+      },
+      "empty": "ジョブはありません",
+      "summary": "{n} 件、失敗 {failed} 件、処理時間の合計 {dur} 分、費用の合計 {cost} 円"
     }
   }
 }

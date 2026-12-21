@@ -9,6 +9,8 @@
 import type { Database } from '~/types/supabase'
 import type { MatchListItem, MatchType, VideoSourceType } from '~/types/match'
 import { useCurrentGroup } from '~/composables/useCurrentGroup'
+import { unseenCompletion } from '~/utils/video-analysis-job/status'
+import { getSeenAt } from '~/utils/video-analysis-job/seen'
 
 export function useMatches() {
   const client = useSupabaseClient<Database>()
@@ -23,7 +25,7 @@ export function useMatches() {
     //   するため players 側に deleted_at フィルタをかけない (EDGE-007)。
     const { data, error } = await client
       .from('matches')
-      .select('id, name, match_date, match_type, created_at, video_source_type, video_source_url, completed_at, ta1:players!matches_group_id_team_a_player1_id_fkey(id, name), ta2:players!matches_group_id_team_a_player2_id_fkey(id, name), tb1:players!matches_group_id_team_b_player1_id_fkey(id, name), tb2:players!matches_group_id_team_b_player2_id_fkey(id, name), sets(winner, deleted_at)')
+      .select('id, name, match_date, match_type, created_at, video_source_type, video_source_url, completed_at, ta1:players!matches_group_id_team_a_player1_id_fkey(id, name), ta2:players!matches_group_id_team_a_player2_id_fkey(id, name), tb1:players!matches_group_id_team_b_player1_id_fkey(id, name), tb2:players!matches_group_id_team_b_player2_id_fkey(id, name), sets(winner, deleted_at), analysis_job_events(kind, created_at)')
       .eq('group_id', gid)
       .is('deleted_at', null)
       .order('match_date', { ascending: false })
@@ -52,7 +54,9 @@ export function useMatches() {
         videoSourceUrl: row.video_source_url,
         recordingStatus,
         setsWonA,
-        setsWonB
+        setsWonB,
+        // 解析の完了通知 (video-analysis-job REQ-301): done / failed のうち端末でまだ見ていないもの (既読は localStorage)
+        analysisNotice: unseenCompletion((row.analysis_job_events ?? []) as Array<{ kind: string, created_at: string }>, getSeenAt(row.id))?.kind ?? null
       }
     })
   })

@@ -55,3 +55,10 @@ export async function requireVideoMember(event: H3Event, matchVideoId: string) {
   if (!gm.data) apiError(403, 'forbidden')
   return { uid, service, row: v.data }
 }
+
+/** 運営者だけ (NFR-302)。runtimeConfig.analysis.operatorUserIds に含まれる利用者。service role のクライアントも返す */
+export async function requireOperator(event: H3Event, operatorUserIds: string[]): Promise<{ uid: string, service: ServiceClient }> {
+  const { uid } = await requireUser(event)
+  if (!operatorUserIds.includes(uid)) apiError(403, 'forbidden')
+  return { uid, service: serviceClient(event) }
+}

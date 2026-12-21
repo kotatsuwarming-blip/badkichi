@@ -50,7 +50,8 @@ export default defineNuxtConfig({
       signedUrlTtlSec: 43_200, // 動画の GET と成果物の PUT の署名 URL (12 時間)
       progressIntervalSec: 30, // NFR-002
       gpuPricePerSec: 0.025, // 円/秒。T4 $0.6/h ≒ 90 円/h の桁 (REQ-303。cost_estimate は numeric(10,2) の円。運用で更新)
-      etaFactor: 1.5 // NFR-202 (VAJ-5)
+      etaFactor: 1.5, // NFR-202 (VAJ-5): 推定時間 = 区間の長さ × 係数
+      operatorUserIds: '' // 運営者の auth.users.id (カンマ区切り、NUXT_ANALYSIS_OPERATOR_USER_IDS)。NFR-302。管理者ロールが入れば置き換え
     },
     // Vercel Cron / 内部ルートの合言葉 (NUXT_CRON_SECRET。video-upload の purge と共通)
     cronSecret: '',
