@@ -999,7 +999,38 @@
       "unauthorized": "Please sign in.",
       "forbidden": "You cannot modify this match.",
       "not_found": "Match not found.",
-      "server_not_configured": "The server is not configured in this environment (service role key missing)."
+      "server_not_configured": "The server is not configured in this environment (service role key missing).",
+      "bad_corners": "The four calibration points are invalid. Tap them again.",
+      "not_ready": "This video is not ready for analysis yet."
+    },
+    "calibration": {
+      "title": "Court corners (calibration)",
+      "hint": "On the still frame at the first serve, tap the four outer corners of the court in this order: near left → near right → far right → far left. The AI aligns the court with these four points.",
+      "next": "Point {n}: tap the {label}",
+      "allSet": "All four points set. Check them and save.",
+      "corner": {
+        "near_left": "near left corner",
+        "near_right": "near right corner",
+        "far_right": "far right corner",
+        "far_left": "far left corner"
+      },
+      "undo": "Undo last point",
+      "reset": "Start over",
+      "reuse": "Use the previous calibration ({source})",
+      "source": {
+        "previous_video": "previous video of this match",
+        "group_recent": "a recent video in the group"
+      },
+      "save": "Save calibration",
+      "saved": "Calibration saved",
+      "invalid": "The two far corners must be inside the frame.",
+      "outOfFrameHint": "If a near corner is not visible, imagine the line extended and place the point outside the picture (in the margin).",
+      "loadingFrame": "Loading the still frame",
+      "frameError": "Could not extract the frame. Choose the same file again.",
+      "needFirstServe": "Save the first-serve time first (the frame is taken at that time).",
+      "redo": "Redo calibration",
+      "becameReady": "The video is ready for analysis. A first-stage analysis job was created.",
+      "becameReadyNoJob": "The video is ready for analysis (a job already exists)."
     }
   }
 }

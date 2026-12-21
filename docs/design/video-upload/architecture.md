@@ -231,3 +231,12 @@ migration `20261213120000_video_upload_match_videos.sql` は本設計の DDL を
 - メタデータは `mediainfo.js` (WASM、ヘッダだけ)、md5 は `hash-wasm`。どちらも動的 import でブラウザだけが読む (`app/utils/video-upload/browser.ts`)。
 - 値は `runtimeConfig.video` (サーバー) と `runtimeConfig.public.video` (ブラウザの検査と同意の既定値) の 2 か所に同じ値を置く。`partUrlTtlSec` (1 時間) を追加。
 - 試合区間は `<video>` でローカルの File を再生して「ここ」で取る。ファイルが手元に無いとき (開き直し) は秒数を直接入れる。
+
+## 実装での差分 (VU-4 #135、2026-12-21) 🔵
+
+- **校正の再利用の元**: video-tap-annotation の 4 隅校正は未実装 (2026-12-21 時点) なので、再利用の候補は `match_videos` の他の行 (同じ試合の前の原本を優先、次にグループの直近。解像度と向きが同じものだけ)。`GET /api/videos/by-match/:matchId` の `reusable_corners` で提案し、利用者が「前の校正を使う」で載せてから保存する (黙って適用しない)。
+- **画面外の隅 (EDGE-002)**: 静止画の周りに 25% の余白を取り、利用者がラインの延長を想像して余白に点を置く方式。画像の外に置かれた点を `out_of_frame = true` とする。奥 2 隅が画面外なら不成立 (`video.bad_corners`)。線の自動延長 (線分の検出) はしない。
+- **`evaluateReady`** は `server/utils/video-ready.ts`。`PATCH /api/videos/:id` が区間・校正の保存後に呼ぶ。ready にした後: イベント `ready` → hold `correction` (+ 学習同意があれば `learning`) → `onVideoReady` = VAJ-2 の `createServeJob` (1 段目のジョブを `queued` で作る。基盤の起動は VAJ-3)。`active_job_exists` なら何もしない。ジョブが作れなくても ready 自体は成立させ、原因を `ready` イベントの payload に残す。
+- **`issueVideoReadUrl`** は同じファイル。クライアント向けのルートは作らず、VAJ-3 のジョブ起動がサーバー内で呼ぶ。`ready` でなければ 409 `video.not_ready`、削除済みは 404。URL はログに出さない (呼ぶ側の責務)。
+- ready の後でも区間・校正は PATCH で直せる (再校正)。ready は戻さない。ジョブの再実行は VAJ-5。
+- `PATCH` の応答は `{ video, became_ready, job_id }` に変えた (画面が「解析に使える状態になった」を出すため)。

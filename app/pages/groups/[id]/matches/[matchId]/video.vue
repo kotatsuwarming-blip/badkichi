@@ -2,7 +2,7 @@
 /**
  * video.vue — /groups/[id]/matches/[matchId]/video (video-upload VU-3 #134)
  * 試合の動画を解析専用にアップロードする: 撮影の仕方 (REQ-011) → 同意の 4 点 (REQ-002 / 009) → ファイルの検査 (REQ-404) →
- * md5 と再開可能アップロード (REQ-003 / 101) → 区間 (REQ-006)。2 回目は置き換え (REQ-107)。校正と ready は VU-4。
+ * md5 と再開可能アップロード (REQ-003 / 101) → 区間 (REQ-006) → コート 4 隅の校正 (REQ-005、VU-4) → ready (REQ-007)。2 回目は置き換え (REQ-107)。
  * 文言はすべて i18n (REQ-406)。Supabase 直叩きはせず、サーバールートだけを呼ぶ (ADR-010 追補)。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -11,6 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { useMatchForRecording } from '~/composables/useMatchForRecording'
 import { useMatchVideo } from '~/composables/useMatchVideo'
 import { createUploadIo, useVideoUpload } from '~/composables/useVideoUpload'
+import { useCourtCalibration } from '~/composables/useCourtCalibration'
 import { formatBytes, formatDuration } from '~/utils/video-upload/file-check'
 import type { VideoLimits } from '~/types/video-upload'
 
@@ -74,19 +75,62 @@ function seekTo(sec: number | null) {
 }
 const segmentTarget = computed(() => current.value ?? upload.result.value)
 const canSaveSegment = computed(() => !!segmentTarget.value && firstServeSec.value != null && !segmentSaving.value)
+function readyText(r: { became_ready: boolean, job_id: string | null }): string | null {
+  if (!r.became_ready) return null
+  return r.job_id ? t('video.calibration.becameReady') : t('video.calibration.becameReadyNoJob')
+}
 async function saveSegment() {
   const target = segmentTarget.value
   if (!target || firstServeSec.value == null) return
   segmentSaving.value = true
   segmentMessage.value = null
   try {
-    await video.saveSegment(target.id, { first_serve_ms: Math.round(firstServeSec.value * 1000), match_end_ms: matchEndSec.value == null ? null : Math.round(matchEndSec.value * 1000) })
-    segmentMessage.value = { ok: true, text: t('video.segment.saved') }
+    const r = await video.save(target.id, { first_serve_ms: Math.round(firstServeSec.value * 1000), match_end_ms: matchEndSec.value == null ? null : Math.round(matchEndSec.value * 1000) })
+    segmentMessage.value = { ok: true, text: readyText(r) ?? t('video.segment.saved') }
   } catch (e) {
     segmentMessage.value = { ok: false, text: errorText(e) }
   } finally {
     segmentSaving.value = false
   }
+}
+
+// コート 4 隅の校正 (REQ-005 / EDGE-002、VU-4)。静止画は保存済みの最初のサーブの時刻で切り出す
+const savedFirstServeMs = computed(() => segmentTarget.value?.first_serve_ms ?? null)
+const calibration = useCourtCalibration(
+  () => ({ width: segmentTarget.value?.meta.width ?? 1, height: segmentTarget.value?.meta.height ?? 1 }),
+  () => savedFirstServeMs.value ?? 0
+)
+const calibrationRedo = ref(false)
+const showCalibration = computed(() => {
+  const v = segmentTarget.value
+  if (!v || v.status === 'uploading' || v.status === 'deleted') return false
+  return !v.court_corners || calibrationRedo.value
+})
+const reusable = computed(() => video.data.value?.reusable_corners ?? null)
+const calibrationSaving = ref(false)
+const calibrationMessage = ref<{ ok: boolean, text: string } | null>(null)
+function reuseCorners() {
+  if (reusable.value) calibration.load(reusable.value.corners)
+}
+async function saveCalibration() {
+  const target = segmentTarget.value
+  const corners = calibration.corners.value
+  if (!target || !corners) return
+  calibrationSaving.value = true
+  calibrationMessage.value = null
+  try {
+    const r = await video.save(target.id, { court_corners: corners })
+    calibrationMessage.value = { ok: true, text: readyText(r) ?? t('video.calibration.saved') }
+    calibrationRedo.value = false
+  } catch (e) {
+    calibrationMessage.value = { ok: false, text: errorText(e) }
+  } finally {
+    calibrationSaving.value = false
+  }
+}
+function startRedo() {
+  calibration.reset()
+  calibrationRedo.value = true
 }
 
 /** サーバーのエラーコード → 文言。知らないコードは汎用の失敗文 (NFR: 生のキーを出さない) */
@@ -463,5 +507,115 @@ const learningOn = computed(() => !!current.value?.learning_consent_at && !curre
         >{{ segmentMessage.text }}</span>
       </div>
     </UCard>
+
+    <!-- コート 4 隅の校正 (REQ-005 / 201 / EDGE-002、VU-4) -->
+    <UCard
+      v-if="showCalibration"
+      data-testid="calibration"
+    >
+      <h2 class="mb-2 font-semibold">
+        {{ t('video.calibration.title') }}
+      </h2>
+      <p class="mb-2 text-sm text-muted">
+        {{ t('video.calibration.hint') }}
+      </p>
+      <UAlert
+        v-if="savedFirstServeMs == null"
+        color="neutral"
+        variant="soft"
+        icon="i-lucide-info"
+        :title="t('video.calibration.needFirstServe')"
+        data-testid="calibration-need-first-serve"
+      />
+      <template v-else>
+        <div
+          v-if="reusable && calibration.points.value.length === 0"
+          class="mb-2"
+        >
+          <UButton
+            variant="soft"
+            icon="i-lucide-copy"
+            data-testid="reuse-corners"
+            @click="reuseCorners"
+          >
+            {{ t('video.calibration.reuse', { source: t(`video.calibration.source.${reusable.source}`) }) }}
+          </UButton>
+        </div>
+        <VideoCourtCalibrationPad
+          v-if="localUrl && segmentTarget"
+          :src="localUrl"
+          :frame-ms="savedFirstServeMs"
+          :width="segmentTarget.meta.width"
+          :height="segmentTarget.meta.height"
+          :points="calibration.points.value"
+          :disabled="calibrationSaving"
+          @tap="calibration.add"
+        />
+        <p
+          v-else
+          class="text-sm text-muted"
+        >
+          {{ t('video.segment.noLocalFile') }}
+        </p>
+        <UAlert
+          v-if="calibration.invalid.value"
+          class="mt-2"
+          color="error"
+          variant="soft"
+          :title="t('video.calibration.invalid')"
+          data-testid="calibration-invalid"
+        />
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <UButton
+            color="primary"
+            :disabled="!calibration.corners.value || calibrationSaving"
+            :loading="calibrationSaving"
+            data-testid="save-calibration"
+            @click="saveCalibration"
+          >
+            {{ t('video.calibration.save') }}
+          </UButton>
+          <UButton
+            variant="ghost"
+            icon="i-lucide-undo-2"
+            :disabled="calibration.points.value.length === 0"
+            data-testid="undo-corner"
+            @click="calibration.undo()"
+          >
+            {{ t('video.calibration.undo') }}
+          </UButton>
+          <UButton
+            variant="ghost"
+            icon="i-lucide-rotate-ccw"
+            :disabled="calibration.points.value.length === 0"
+            data-testid="reset-corners"
+            @click="calibration.reset()"
+          >
+            {{ t('video.calibration.reset') }}
+          </UButton>
+          <span
+            v-if="calibrationMessage"
+            class="text-sm"
+            :class="calibrationMessage.ok ? 'text-primary' : 'text-error'"
+            data-testid="calibration-message"
+          >{{ calibrationMessage.text }}</span>
+        </div>
+      </template>
+    </UCard>
+    <div
+      v-else-if="segmentTarget?.court_corners"
+      class="flex items-center gap-2 text-sm text-muted"
+    >
+      <span>{{ t('video.calibration.saved') }}</span>
+      <UButton
+        size="xs"
+        variant="ghost"
+        icon="i-lucide-pencil"
+        data-testid="redo-calibration"
+        @click="startRedo"
+      >
+        {{ t('video.calibration.redo') }}
+      </UButton>
+    </div>
   </div>
 </template>
