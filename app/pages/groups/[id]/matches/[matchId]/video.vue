@@ -168,6 +168,18 @@ const deletedText = computed(() => {
   return t('video.deleted.notice', { date: new Date(ld.deleted_at).toLocaleDateString(), reason: t(`video.delete.reason.${ld.delete_reason ?? 'no_hold'}`) })
 })
 const learningOn = computed(() => !!current.value?.learning_consent_at && !current.value?.learning_consent_revoked_at)
+// 解析の状態 (いま何が起きているか)。進捗の画面は VAJ-5。ここは 1 行だけ
+const latestJob = computed(() => video.data.value?.latest_job ?? null)
+const analysisText = computed(() => {
+  const j = latestJob.value
+  const v = current.value
+  if (!v) return null
+  if (!j) return v.status === 'ready' ? t('video.analysis.none') : null
+  if (j.status === 'queued') return t('video.analysis.queued')
+  if (j.status === 'running') return t('video.analysis.running', { pct: j.total_ms > 0 ? Math.round((j.progress_ms / j.total_ms) * 100) : 0 })
+  if (j.status === 'done') return t('video.analysis.done')
+  return t('video.analysis.failed', { kind: t(`video.analysis.errorKind.${j.error_kind ?? 'internal'}`) })
+})
 </script>
 
 <template>
@@ -220,6 +232,21 @@ const learningOn = computed(() => !!current.value?.learning_consent_at && !curre
           </p>
           <p class="text-xs text-muted">
             {{ learningOn ? t('video.status.learningOn') : t('video.status.learningOff') }}
+          </p>
+          <p
+            v-if="analysisText"
+            class="text-sm"
+            data-testid="analysis-status"
+          >
+            <UIcon
+              :name="latestJob?.status === 'done' ? 'i-lucide-check-circle' : latestJob?.status === 'failed' ? 'i-lucide-circle-x' : 'i-lucide-hourglass'"
+              class="mr-1 inline-block align-text-bottom"
+            />{{ analysisText }}
+            <NuxtLink
+              v-if="latestJob?.status === 'done'"
+              :to="`/groups/${groupId}/matches/${matchId}/review`"
+              class="ml-1 underline"
+            >{{ t('video.analysis.toReview') }}</NuxtLink>
           </p>
         </div>
         <UButton
