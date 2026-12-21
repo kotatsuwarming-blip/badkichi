@@ -50,7 +50,10 @@ export async function buildWorkerInput(deps: StartDeps, job: AnalysisJob): Promi
   if (want.has('features')) for (const n of FEATURE_FILE_NAMES) features[n] = await put(`features/${n}`)
   let featuresFrom: WorkerJobInput['features_from'] = null
   if (job.input.features_from_job_id) {
-    featuresFrom = { manifest_url: await deps.storage.presignGetUrl(outputPrefix(job.input.features_from_job_id) + 'features/manifest.json', ttl) }
+    const fromPrefix = outputPrefix(job.input.features_from_job_id) + 'features/'
+    const files: Partial<Record<FeatureFileName, string>> = {}
+    for (const n of FEATURE_FILE_NAMES) files[n] = await deps.storage.presignGetUrl(fromPrefix + n, ttl)
+    featuresFrom = { manifest_url: await deps.storage.presignGetUrl(fromPrefix + 'manifest.json', ttl), files }
   }
   return {
     contract_version: WORKER_CONTRACT_VERSION,
