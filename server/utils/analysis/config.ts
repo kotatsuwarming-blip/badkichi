@@ -12,6 +12,8 @@ export interface AnalysisConfig {
   /** 円/秒 (cost_estimate は円、numeric(10,2)) */
   gpuPricePerSec: number
   cronSecret: string
+  etaFactor: number
+  operatorUserIds: string[]
 }
 
 export function analysisConfig(): AnalysisConfig {
@@ -26,7 +28,9 @@ export function analysisConfig(): AnalysisConfig {
     signedUrlTtlSec: Number(c.signedUrlTtlSec),
     progressIntervalSec: Number(c.progressIntervalSec),
     gpuPricePerSec: Number(c.gpuPricePerSec),
-    cronSecret: String(rc.cronSecret ?? '')
+    cronSecret: String(rc.cronSecret ?? ''),
+    etaFactor: Number(c.etaFactor) || 1.5,
+    operatorUserIds: String(c.operatorUserIds ?? '').split(',').map(x => x.trim()).filter(Boolean)
   }
 }
 

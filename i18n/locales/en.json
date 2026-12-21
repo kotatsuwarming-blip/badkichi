@@ -1015,7 +1015,9 @@
       "not_found": "Match not found.",
       "server_not_configured": "The server is not configured in this environment (service role key missing).",
       "bad_corners": "The four calibration points are invalid. Tap them again.",
-      "not_ready": "This video is not ready for analysis yet."
+      "not_ready": "This video is not ready for analysis yet.",
+      "already_deleted": "This video has already been deleted.",
+      "learning_required": "A video without training consent cannot be marked evaluation-only."
     },
     "calibration": {
       "title": "Court corners (calibration)",
@@ -1061,6 +1063,36 @@
         "contract_mismatch": "contract version mismatch",
         "provider": "backend rejected the job"
       }
+    },
+    "retention": {
+      "scheduled": "Input is complete, so this video is scheduled for deletion on {date} ({days} days). Resuming review before then cancels it.",
+      "delete": "Delete video",
+      "deleteConfirm": "Delete this video now? Analysis results and your input are kept.",
+      "deleteYes": "Delete",
+      "deleteNo": "Cancel",
+      "deleted": "Video deleted. Upload it again to re-analyze.",
+      "revokeLearning": "Stop providing for training",
+      "grantLearning": "Allow use for training",
+      "learningRevoked": "The footage will not be used for training. The video stays.",
+      "learningGranted": "The footage may be used for training."
+    },
+    "usage": {
+      "title": "Video storage (operator)",
+      "summary": "{groups} groups, {videos} videos, {size} in total",
+      "empty": "No stored videos",
+      "columns": {
+        "group": "Group",
+        "videos": "Videos",
+        "size": "Size"
+      },
+      "holds": {
+        "correction": "In review",
+        "learning": "Training",
+        "eval": "Evaluation"
+      }
+    },
+    "admin": {
+      "forbidden": "Only operators can see this page."
     }
   }
 }

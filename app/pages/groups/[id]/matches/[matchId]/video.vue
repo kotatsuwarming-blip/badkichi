@@ -168,6 +168,43 @@ const deletedText = computed(() => {
   return t('video.deleted.notice', { date: new Date(ld.deleted_at).toLocaleDateString(), reason: t(`video.delete.reason.${ld.delete_reason ?? 'no_hold'}`) })
 })
 const learningOn = computed(() => !!current.value?.learning_consent_at && !current.value?.learning_consent_revoked_at)
+// 保持と削除 (VU-5): 削除予定の表示 (REQ-103)、利用者の削除 (REQ-010、2 段階で確認)、学習同意の変更 (REQ-108)
+const scheduledText = computed(() => {
+  const at = current.value?.delete_scheduled_at
+  if (!at || current.value?.deleted_at) return null
+  const days = Math.max(0, Math.ceil((Date.parse(at) - Date.now()) / 86_400_000))
+  return t('video.retention.scheduled', { date: new Date(at).toLocaleDateString(), days })
+})
+const confirmDelete = ref(false)
+const retentionBusy = ref(false)
+const retentionMessage = ref<string | null>(null)
+async function deleteNow() {
+  if (!current.value) return
+  retentionBusy.value = true
+  retentionMessage.value = null
+  try {
+    await video.remove(current.value.id)
+    confirmDelete.value = false
+    retentionMessage.value = t('video.retention.deleted')
+  } catch (e) {
+    retentionMessage.value = errorText(e)
+  } finally {
+    retentionBusy.value = false
+  }
+}
+async function toggleLearning() {
+  if (!current.value) return
+  retentionBusy.value = true
+  retentionMessage.value = null
+  try {
+    await video.setLearning(current.value.id, !learningOn.value)
+    retentionMessage.value = learningOn.value ? t('video.retention.learningGranted') : t('video.retention.learningRevoked')
+  } catch (e) {
+    retentionMessage.value = errorText(e)
+  } finally {
+    retentionBusy.value = false
+  }
+}
 // 解析の状態 (いま何が起きているか)。進捗の画面は VAJ-5。ここは 1 行だけ
 const latestJob = computed(() => video.data.value?.latest_job ?? null)
 const analysisText = computed(() => {
@@ -232,6 +269,25 @@ const analysisText = computed(() => {
           </p>
           <p class="text-xs text-muted">
             {{ learningOn ? t('video.status.learningOn') : t('video.status.learningOff') }}
+            <button
+              type="button"
+              class="ml-1 underline"
+              :disabled="retentionBusy"
+              data-testid="toggle-learning"
+              @click="toggleLearning"
+            >
+              {{ learningOn ? t('video.retention.revokeLearning') : t('video.retention.grantLearning') }}
+            </button>
+          </p>
+          <p
+            v-if="scheduledText"
+            class="text-xs"
+            data-testid="delete-scheduled"
+          >
+            <UIcon
+              name="i-lucide-timer"
+              class="mr-1 inline-block align-text-bottom"
+            />{{ scheduledText }}
           </p>
           <p
             v-if="analysisText"
@@ -249,18 +305,62 @@ const analysisText = computed(() => {
             >{{ t('video.analysis.toReview') }}</NuxtLink>
           </p>
         </div>
-        <UButton
+        <div
           v-if="!upload.busy.value"
-          color="neutral"
-          variant="outline"
-          size="sm"
-          :icon="replaceMode ? 'i-lucide-x' : 'i-lucide-refresh-cw'"
-          data-testid="toggle-replace"
-          @click="replaceMode = !replaceMode"
+          class="flex flex-wrap items-center gap-2"
         >
-          {{ replaceMode ? t('video.actions.replaceCancel') : t('video.actions.replace') }}
-        </UButton>
+          <UButton
+            color="neutral"
+            variant="outline"
+            size="sm"
+            :icon="replaceMode ? 'i-lucide-x' : 'i-lucide-refresh-cw'"
+            data-testid="toggle-replace"
+            @click="replaceMode = !replaceMode"
+          >
+            {{ replaceMode ? t('video.actions.replaceCancel') : t('video.actions.replace') }}
+          </UButton>
+          <!-- 利用者の削除 (REQ-010): 1 回目で確認の文言、2 回目で実行 (ブラウザの確認ダイアログは使わない) -->
+          <UButton
+            v-if="!confirmDelete"
+            color="error"
+            variant="ghost"
+            size="sm"
+            icon="i-lucide-trash-2"
+            data-testid="delete-video"
+            @click="confirmDelete = true"
+          >
+            {{ t('video.retention.delete') }}
+          </UButton>
+          <template v-else>
+            <span class="text-xs">{{ t('video.retention.deleteConfirm') }}</span>
+            <UButton
+              color="error"
+              size="sm"
+              :loading="retentionBusy"
+              data-testid="delete-video-confirm"
+              @click="deleteNow"
+            >
+              {{ t('video.retention.deleteYes') }}
+            </UButton>
+            <UButton
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              data-testid="delete-video-cancel"
+              @click="confirmDelete = false"
+            >
+              {{ t('video.retention.deleteNo') }}
+            </UButton>
+          </template>
+        </div>
       </div>
+      <p
+        v-if="retentionMessage"
+        class="mt-2 text-xs"
+        data-testid="retention-message"
+      >
+        {{ retentionMessage }}
+      </p>
     </UCard>
 
     <!-- 撮影の仕方 (REQ-011。文章は docs/guide/shooting-guide.md) -->
