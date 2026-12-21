@@ -15,7 +15,7 @@ import { formatBytes, formatDuration } from '~/utils/video-upload/file-check'
 import type { VideoLimits } from '~/types/video-upload'
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const matchId = route.params.matchId as string
 const groupId = route.params.id as string
 
@@ -89,21 +89,23 @@ async function saveSegment() {
   }
 }
 
+/** サーバーのエラーコード → 文言。知らないコードは汎用の失敗文 (NFR: 生のキーを出さない) */
+function codeToText(code: string): string {
+  const key = code.startsWith('video.') ? `video.errors.${code.slice(6)}` : `video.errors.${code}`
+  if (!te(key)) return t('video.errors.upload_failed')
+  return t(key, { max: code.endsWith('too_large') ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
+}
 function errorText(e: unknown): string {
   const code = (e as { data?: { data?: { code?: string }, statusMessage?: string } }).data?.data?.code
     ?? (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? 'video.upload_failed'
-  const key = code.startsWith('video.') ? `video.errors.${code.slice(6)}` : `video.errors.${code}`
-  return t(key, { max: code.endsWith('too_large') ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
+  return codeToText(code)
 }
 const checkErrorText = computed(() => upload.checkError.value
   ? t(`video.errors.${upload.checkError.value}`, { max: upload.checkError.value === 'too_large' ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
   : null)
 const uploadErrorText = computed(() => {
   const err = upload.progress.value.error
-  if (!err) return null
-  const code = err.code
-  const key = code.startsWith('video.') ? `video.errors.${code.slice(6)}` : `video.errors.${code}`
-  return t(key, { max: formatBytes(limits.maxBytes) })
+  return err ? codeToText(err.code) : null
 })
 const phaseText = computed(() => {
   const p = upload.progress.value

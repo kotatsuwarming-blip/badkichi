@@ -11,6 +11,15 @@ import { apiError } from './video-errors'
 
 export type ServiceClient = SupabaseClient<Database>
 
+/** service role のクライアント。鍵 (NUXT_SUPABASE_SECRET_KEY) が無い環境 (ローカルでシェル env を渡していない) は 503 で止める */
+function serviceClient(event: H3Event): ServiceClient {
+  try {
+    return serverSupabaseServiceRole<Database>(event)
+  } catch {
+    return apiError(503, 'server_not_configured')
+  }
+}
+
 export async function requireUser(event: H3Event): Promise<{ uid: string }> {
   const user = await serverSupabaseUser(event).catch(() => null)
   const uid = user?.id ?? (user as { sub?: string } | null)?.sub
@@ -21,7 +30,7 @@ export async function requireUser(event: H3Event): Promise<{ uid: string }> {
 /** 試合が存在し (未削除)、利用者がその Group のメンバーであること。戻りは service role のクライアントと試合の group_id */
 export async function requireMatchMember(event: H3Event, matchId: string): Promise<{ uid: string, service: ServiceClient, groupId: string }> {
   const { uid } = await requireUser(event)
-  const service = serverSupabaseServiceRole<Database>(event)
+  const service = serviceClient(event)
   const m = await service.from('matches').select('id, group_id, deleted_at').eq('id', matchId).maybeSingle()
   if (m.error) apiError(500, 'db_error', m.error.message)
   if (!m.data || m.data.deleted_at) apiError(404, 'not_found')
@@ -34,7 +43,7 @@ export async function requireMatchMember(event: H3Event, matchId: string): Promi
 /** 台帳の行から試合を引いてメンバー確認。行が無ければ 404 */
 export async function requireVideoMember(event: H3Event, matchVideoId: string) {
   const { uid } = await requireUser(event)
-  const service = serverSupabaseServiceRole<Database>(event)
+  const service = serviceClient(event)
   const v = await service.from('match_videos').select('*').eq('id', matchVideoId).maybeSingle()
   if (v.error) apiError(500, 'db_error', v.error.message)
   if (!v.data) apiError(404, 'not_found')

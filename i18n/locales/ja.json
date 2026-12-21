@@ -965,7 +965,8 @@
       "match_end_before_first_serve": "試合終了は最初のサーブより後にしてください。",
       "unauthorized": "ログインしてください。",
       "forbidden": "この試合を操作する権限がありません。",
-      "not_found": "試合が見つかりません。"
+      "not_found": "試合が見つかりません。",
+      "server_not_configured": "この環境ではサーバー側の設定 (service role の鍵) がありません。"
     }
   }
 }
