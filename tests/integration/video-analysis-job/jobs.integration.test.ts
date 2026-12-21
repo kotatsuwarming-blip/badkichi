@@ -24,13 +24,15 @@ describe.skipIf(skip)('解析ジョブの台帳 (analysis_jobs): VAJ-2', () => {
   let userB: SupabaseClient
   let groupId: string
   let matchId: string
+  /** ready でない原本の試合 (原本は試合ごとに 1 本だけ = match_videos_match_live_key) */
+  let matchId2: string
   let videoId: string
   let notReadyId: string
   const corners = { frame_ms: 10_000, points: [{ x: 100, y: 100 }, { x: 1180, y: 100 }, { x: 1280, y: 700 }, { x: 0, y: 700 }], out_of_frame: [false, false, false, false] }
 
-  async function insertVideo(status: string, md5Prefix: string): Promise<string> {
+  async function insertVideo(status: string, md5Prefix: string, forMatchId?: string): Promise<string> {
     const { data, error } = await service.from('match_videos').insert({
-      match_id: matchId, storage_key: `files/md5/${md5Prefix}/` + '0'.repeat(30), content_md5: md5Prefix + '0'.repeat(30), size_bytes: 1000,
+      match_id: forMatchId ?? matchId, storage_key: `files/md5/${md5Prefix}/` + '0'.repeat(30), content_md5: md5Prefix + '0'.repeat(30), size_bytes: 1000,
       duration_ms: 600_000, fps: 30, width: 1280, height: 720, format: 'mp4',
       consent_at: new Date().toISOString(), consent_terms: { version: '2026-12', upload: true, analyze: true, delete_after_input: true, learning_opt_in: false },
       first_serve_ms: 10_000, match_end_ms: 400_000, court_corners: corners, status
@@ -45,6 +47,7 @@ describe.skipIf(skip)('解析ジョブの台帳 (analysis_jobs): VAJ-2', () => {
     groupId = await createGroupForUserB(service, users.userA.id)
     const ps = await Promise.all([1, 2, 3, 4].map(() => createPlayer(service, groupId)))
     matchId = await createMatch(service, groupId, [ps[0]!, ps[1]!, ps[2]!, ps[3]!])
+    matchId2 = await createMatch(service, groupId, [ps[0]!, ps[1]!, ps[2]!, ps[3]!])
     videoId = await insertVideo('ready', 'aa')
     userA = createClient(url!, anonKey!, { auth: { autoRefreshToken: false, persistSession: false } })
     await userA.auth.signInWithPassword({ email: users.userA.email, password: users.userA.password })
@@ -57,6 +60,7 @@ describe.skipIf(skip)('解析ジョブの台帳 (analysis_jobs): VAJ-2', () => {
     await userB?.auth.signOut()
     // analysis_jobs → match_videos は RESTRICT。先にジョブを消す (試合の削除で CASCADE)
     if (matchId) await service.from('analysis_jobs').delete().eq('match_id', matchId)
+    if (matchId2) await service.from('analysis_jobs').delete().eq('match_id', matchId2)
     if (groupId) await cleanupUserBData(service, groupId)
   }, 60_000)
 
@@ -78,7 +82,7 @@ describe.skipIf(skip)('解析ジョブの台帳 (analysis_jobs): VAJ-2', () => {
   it('TC-102-01 / REQ-001: 同じ動画に待機中があれば受け付けない。ready でない原本も受け付けない。別の段 (shots) は作れる', async () => {
     const dup = await createServeJob(service, { matchVideoId: videoId, by: 'user:x' })
     expect(dup).toMatchObject({ ok: false, error: 'active_job_exists' })
-    notReadyId = await insertVideo('uploaded', 'bb')
+    notReadyId = await insertVideo('uploaded', 'bb', matchId2) // 同じ試合には生きている原本を 2 本置けない
     const notReady = await createServeJob(service, { matchVideoId: notReadyId, by: 'video-upload' })
     expect(notReady).toMatchObject({ ok: false, error: 'video_not_ready' })
     const missing = await createServeJob(service, { matchVideoId: '00000000-0000-0000-0000-000000000000', by: 'video-upload' })
