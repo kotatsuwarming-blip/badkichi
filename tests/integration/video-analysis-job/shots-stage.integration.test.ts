@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, inject } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { createGroupForUserB, createPlayer, createMatch, createSet, createRally, cleanupUserBData } from '../helpers/rls-fixtures'
+import { createGroupForUserB, createPlayer, createMatch, createSet, cleanupUserBData } from '../helpers/rls-fixtures'
 import { createVideoStorage, type VideoStorage } from '../../../server/utils/video-storage'
 import { startServeStage, startShotsStage, buildWorkerInput, type StartDeps } from '../../../server/utils/analysis/start'
 import { completeJob, sha256Hex } from '../../../server/utils/analysis/complete'
@@ -50,11 +50,13 @@ describe.skipIf(skip)('2 段目のジョブ: セットの区間で起動 → dra
     const ps = await Promise.all([1, 2, 3, 4].map(() => createPlayer(service, groupId)))
     matchId = await createMatch(service, groupId, [ps[0]!, ps[1]!, ps[2]!, ps[3]!])
     setId = await createSet(service, matchId)
-    // 確定したラリー 3 本 (打刻 10 / 30 / 50 秒) と、打刻の無い 1 本
+    // 確定したラリー 3 本 (打刻 10 / 30 / 50 秒) と、打刻の無い 1 本 (rally_number はセット内で一意なので直接 INSERT)
     for (const [n, t] of [[1, 10_000], [2, 30_000], [3, 50_000], [4, null]] as Array<[number, number | null]>) {
-      const id = await createRally(service, setId, ps[0]!)
-      await service.from('rallies').update({ rally_number: n, video_start_timestamp_ms: t }).eq('id', id)
-      rallyIds.push(id)
+      const ins = await service.from('rallies').insert({
+        set_id: setId, rally_number: n, serving_team: 'A', server_position: 'left', server_player_id: ps[0]!, receiver_player_id: ps[2]!, video_start_timestamp_ms: t
+      }).select('id').single()
+      if (ins.error || !ins.data) throw new Error(`insert rally: ${ins.error?.message}`)
+      rallyIds.push(ins.data.id)
     }
     const ins = await service.from('match_videos').insert({
       match_id: matchId, storage_key: 'files/md5/ee/' + 'b'.repeat(30), content_md5: 'ee' + 'b'.repeat(30), size_bytes: 1000,
