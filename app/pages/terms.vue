@@ -13,7 +13,7 @@ const { t } = useI18n()
 
 useHead({ title: '利用規約｜バドきち' })
 
-const lastUpdated = '2026年6月30日'
+const lastUpdated = '2026年12月21日'
 const contactEmail = 'kotatsu.warming@gmail.com'
 </script>
 
@@ -79,6 +79,9 @@ const contactEmail = 'kotatsu.warming@gmail.com'
           </h2>
           <p>
             利用者が本サービス上で入力・作成したデータの権利は利用者に帰属します。本サービスは、サービスの提供に必要な範囲でこれらのデータを利用します。
+          </p>
+          <p>
+            利用者が試合の映像 (動画ファイル) をアップロードする場合、利用者は、映像に写る人物 (対戦相手、チームメイト等) から、撮影およびアップロードについて必要な了解を得ているものとします。アップロードされた映像の保管・解析・削除および学習利用については、プライバシーポリシー「6. 試合映像の取り扱い」に定めます。
           </p>
         </section>
 
