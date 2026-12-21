@@ -28,10 +28,18 @@ export const uploadInitSchema = z.object({
   consent: consentSchema
 })
 
+const pointSchema = z.object({ x: z.number().finite(), y: z.number().finite() })
+export const courtCornersSchema = z.object({
+  frame_ms: z.number().int().min(0),
+  points: z.tuple([pointSchema, pointSchema, pointSchema, pointSchema]),
+  out_of_frame: z.tuple([z.boolean(), z.boolean(), z.boolean(), z.boolean()])
+})
+
 export const videoPatchSchema = z.object({
   first_serve_ms: z.number().int().min(0).optional(),
-  match_end_ms: z.number().int().min(0).nullable().optional()
-}).refine(p => p.first_serve_ms !== undefined || p.match_end_ms !== undefined, { message: 'empty patch' })
+  match_end_ms: z.number().int().min(0).nullable().optional(),
+  court_corners: courtCornersSchema.optional()
+}).refine(p => p.first_serve_ms !== undefined || p.match_end_ms !== undefined || p.court_corners !== undefined, { message: 'empty patch' })
 
 export const partRangeSchema = z.object({
   from: z.coerce.number().int().min(1),
