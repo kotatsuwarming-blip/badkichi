@@ -212,12 +212,30 @@ const learningOn = computed(() => !!current.value?.learning_consent_at && !curre
             <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">4</span>{{ t('video.guide.figure.c4') }}</p>
           </figcaption>
         </figure>
-        <ol class="list-decimal space-y-2 pl-5 text-sm">
-          <li>{{ t('video.guide.p1') }}</li>
-          <li>{{ t('video.guide.p2') }}</li>
-          <li>{{ t('video.guide.p3') }}</li>
-          <li>{{ t('video.guide.p4') }}</li>
-        </ol>
+        <div class="space-y-3 text-sm">
+          <div>
+            <p class="mb-1 font-medium">
+              {{ t('video.guide.must.title') }}
+            </p>
+            <ul class="list-disc space-y-1 pl-5">
+              <li>{{ t('video.guide.must.p1') }}</li>
+              <li>{{ t('video.guide.must.p2') }}</li>
+            </ul>
+          </div>
+          <div>
+            <p class="mb-1 font-medium text-muted">
+              {{ t('video.guide.nice.title') }}
+            </p>
+            <ul class="list-disc space-y-1 pl-5 text-muted">
+              <li>{{ t('video.guide.nice.p1') }}</li>
+              <li>{{ t('video.guide.nice.p2') }}</li>
+              <li>{{ t('video.guide.nice.p3') }}</li>
+            </ul>
+            <p class="mt-1 text-xs text-muted">
+              {{ t('video.guide.nice.note') }}
+            </p>
+          </div>
+        </div>
       </div>
       <details class="mt-2 text-sm text-muted">
         <summary class="cursor-pointer">
