@@ -45,10 +45,12 @@ describe('checkManifest (契約 §2 / §5、EDGE-204)', () => {
 })
 
 describe('deadlineFor (REQ-106) / providerConfigured / provider', () => {
-  it('上限は min(5 × 区間, 24 h)', () => {
+  it('上限は max(10 分, min(5 × 区間, 24 h)) (下限は VAJ-3e #234)', () => {
     const now = 1_000_000
-    expect(deadlineFor(60_000, now).getTime() - now).toBe(300_000)
-    expect(deadlineFor(10 * 3600_000, now).getTime() - now).toBe(24 * 3600_000)
+    expect(deadlineFor(10_000, now).getTime() - now).toBe(10 * 60_000) // 区間 10 秒 → 下限 10 分
+    expect(deadlineFor(120_000, now).getTime() - now).toBe(10 * 60_000) // 区間 2 分 → 5 倍 = 10 分 (境界)
+    expect(deadlineFor(3600_000, now).getTime() - now).toBe(5 * 3600_000) // 区間 1 時間 → 5 時間
+    expect(deadlineFor(6 * 3600_000, now).getTime() - now).toBe(24 * 3600_000) // 区間 6 時間 → 24 時間
   })
   it('設定の判定: fake は secret と base_url だけ、modal は endpoint と鍵も要る', () => {
     const base = { callbackSecret: 's', callbackBaseUrl: 'https://x', providerEndpoint: '', providerApiKey: '' }
