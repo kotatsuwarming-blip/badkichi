@@ -5,14 +5,14 @@
  * 鍵が無ければ skip (ローカルでは .env に書かない。CI は Environment dev の Secret)
  * 【テスト方針】
  * - storage: CreateMultipartUpload → 署名 URL で PUT → ListParts → Complete → HeadObject → DeleteObject を 1 本 (設計 §技術的制約)
- * - initUpload / completeUpload / patchSegment: TC-002-02 / 03 / 04 (同意の記録と learning)、TC-101-01 (再開)、TC-107-01 (置き換え)、
+ * - initUpload / completeUpload / patchVideo: TC-002-02 / 03 / 04 (同意の記録と learning)、TC-101-01 (再開)、TC-107-01 (置き換え)、
  *   重複 (同じ md5 は上げ直さない)、TC-006-02 (最初のサーブは必須)。境界値と分岐だけ
  */
 import { describe, it, expect, beforeAll, afterAll, inject } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createGroupForUserB, createPlayer, createMatch, cleanupUserBData } from '../helpers/rls-fixtures'
 import { createVideoStorage, type VideoStorage } from '../../../server/utils/video-storage'
-import { initUpload, completeUpload, patchSegment, viewByMatch, type UploadDeps } from '../../../server/utils/video-upload'
+import { initUpload, completeUpload, patchVideo, viewByMatch, type UploadDeps } from '../../../server/utils/video-upload'
 import type { Database } from '../../../app/types/supabase'
 import type { UploadInitRequest, VideoMeta } from '../../../app/types/video-upload'
 import { storageKeyFor } from '../../../app/utils/video-upload/storage-key'
@@ -123,10 +123,12 @@ describe.skipIf(skip)('アップロードの台帳とバケット (R2): VU-3', (
 
   it('TC-006-02 / REQ-006: 区間は最初のサーブが必須。試合終了は任意で、サーブより後', async () => {
     const row = (await service.from('match_videos').select('*').eq('match_id', matchId).is('deleted_at', null).single()).data!
-    await expect(patchSegment(service, row, { match_end_ms: 10_000 })).rejects.toMatchObject({ statusCode: 400, data: { code: 'video.first_serve_required' } })
-    const saved = await patchSegment(service, row, { first_serve_ms: 5_000 })
-    expect(saved).toMatchObject({ first_serve_ms: 5_000, match_end_ms: null, status: 'uploaded' })
-    await expect(patchSegment(service, { ...row, first_serve_ms: 5_000 }, { match_end_ms: 5_000 })).rejects.toMatchObject({ data: { code: 'video.match_end_before_first_serve' } })
+    const noReady = async (_s: typeof service, r: typeof row) => ({ row: r, became_ready: false, job_id: null }) // ready の判定は ready.integration.test.ts
+    await expect(patchVideo(service, row, { match_end_ms: 10_000 }, noReady)).rejects.toMatchObject({ statusCode: 400, data: { code: 'video.first_serve_required' } })
+    const saved = await patchVideo(service, row, { first_serve_ms: 5_000 }, noReady)
+    expect(saved.video).toMatchObject({ first_serve_ms: 5_000, match_end_ms: null, status: 'uploaded' })
+    expect(saved.became_ready).toBe(false)
+    await expect(patchVideo(service, { ...row, first_serve_ms: 5_000 }, { match_end_ms: 5_000 }, noReady)).rejects.toMatchObject({ data: { code: 'video.match_end_before_first_serve' } })
     const view = await viewByMatch(service, matchId)
     expect(view.video?.first_serve_ms).toBe(5_000)
     expect(view.recent_events[0]?.kind).toBe('uploaded') // 直近が先頭

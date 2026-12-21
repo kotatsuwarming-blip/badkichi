@@ -6,6 +6,11 @@
 
 ## 概要
 
+> **注記 (2026-12-21)**: 本単位の録画画面 (ライブ記録) は**新規の入力の経路ではなくなった**。入力は AI の候補 + 人の訂正
+> (serve-start-assist のラリー確認、ai-draft-loop の確認モード) に一本化し、画面からの導線は外す (ADR-020 追補 2026-12-21、
+> serve-start-assist REQ-205)。本書の要件とコードはそのまま残す (ADR-017 §3)。録画系テーブルの意味・書き込み形式は
+> ラリー確認が引き継ぐ (serve-start-assist REQ-403)。
+
 ログイン中ユーザーが、所属 Group の試合（`matches`）を選び、**動画を再生しながらラリーデータを記録するメイン画面（録画画面）+ composable 層**。video-playback で再生位置（ms）を取得し、ユーザーの最小入力（ショットタイミング・得点結果・初期立ち位置）から rule-engine がサーバー/レシーバー・スコア・勝敗を推論し、その結果を録画系テーブルへ **denormalize して永続化**する（[[project_state_storage]]）。MVP 最後尾の統合ユニットであり、上流をすべて消費する。録画系テーブルは data-foundation で確定済を消費するが、undo の物理削除（REQ-110）のため **DELETE RLS ポリシー追加の additive migration を1本のみ**加える（`rallies`/`shots`/`position_overrides`、REQ-406）。列追加・新規テーブルは不要。
 
 責務は「録画画面と、録画系テーブル（`sets` / `set_player_positions` / `rallies` / `shots` / `position_overrides`）への書き込み」に限定する。試合マスタ CRUD は match-management、純ルール計算は rule-engine、再生制御は video-playback、統計集計は stats-dashboard の責務であり、本単位は侵さない。

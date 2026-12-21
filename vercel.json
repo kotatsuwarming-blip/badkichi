@@ -3,5 +3,13 @@
   "framework": "nuxtjs",
   "buildCommand": "nuxt build",
   "installCommand": "pnpm install --frozen-lockfile",
-  "regions": ["hnd1"]
+  "regions": [
+    "hnd1"
+  ],
+  "crons": [
+    {
+      "path": "/api/internal/analysis/sweep",
+      "schedule": "0 18 * * *"
+    }
+  ]
 }

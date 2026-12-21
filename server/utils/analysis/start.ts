@@ -1,0 +1,106 @@
+/**
+ * 1 段目 (サーブ候補) のジョブの起動 (video-analysis-job REQ-003 / 102 / 104 / 106、設計 §起動と完了の経路、VAJ-3 #138)。
+ * 台帳 INSERT (queued、VAJ-2 の createServeJob) → ワーカーの入力を組む (動画の署名 GET、成果物の署名 PUT、ジョブトークン) → 基盤を起動 → running。
+ * 基盤の設定が無ければ queued のまま (本番に Modal の鍵が入るまで。#202)。
+ * 依存は引数で受ける (統合テストは provider = fake、本物の dev バケット)。
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Database } from '../../../app/types/supabase'
+import type { AnalysisJob, WorkerJobInput, FeatureFileName } from '../../../app/types/video-analysis-job'
+import { FEATURE_FILE_NAMES, WORKER_CONTRACT_VERSION } from '../../../app/types/video-analysis-job'
+import { createServeJob, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
+import type { VideoStorage } from '../video-storage'
+import { issueVideoReadUrl } from '../video-ready'
+import { jobToken } from './token'
+import { providerConfigured, type AnalysisConfig } from './config'
+import type { AnalysisProviderClient } from './provider'
+
+type ServiceClient = SupabaseClient<Database>
+
+export interface StartDeps {
+  service: ServiceClient
+  storage: VideoStorage
+  provider: AnalysisProviderClient
+  cfg: Pick<AnalysisConfig, 'provider' | 'providerEndpoint' | 'providerApiKey' | 'callbackSecret' | 'callbackBaseUrl' | 'signedUrlTtlSec' | 'progressIntervalSec'>
+}
+
+export type StartResult
+  = { ok: true, job: AnalysisJob, started: boolean }
+    | { ok: false, error: JobError | 'provider', detail: unknown }
+
+/** 成果物のキー (ワーカーは analysis/<job_id>/ の下にだけ書ける) */
+export function outputPrefix(jobId: string): string {
+  return `analysis/${jobId}/`
+}
+
+/** 上限 = min(5 × 区間, 24 時間) (REQ-106)。SQL の transition と同じ式 */
+export function deadlineFor(totalMs: number, now = Date.now()): Date {
+  return new Date(now + Math.min(totalMs * 5, 24 * 3600_000))
+}
+
+/** ワーカーの入力 (契約 v1 §1)。URL とトークン以外は台帳の input の写し */
+export async function buildWorkerInput(deps: StartDeps, job: AnalysisJob): Promise<WorkerJobInput> {
+  const ttl = deps.cfg.signedUrlTtlSec
+  const expires = new Date(Date.now() + ttl * 1000).toISOString()
+  const video = await issueVideoReadUrl(deps.service, deps.storage, job.match_video_id, ttl)
+  const prefix = outputPrefix(job.id)
+  const want = new Set(job.requested_outputs)
+  const put = (name: string) => deps.storage.presignPutUrl(prefix + name, ttl)
+  const features: Partial<Record<FeatureFileName, string>> = {}
+  if (want.has('features')) for (const n of FEATURE_FILE_NAMES) features[n] = await put(`features/${n}`)
+  let featuresFrom: WorkerJobInput['features_from'] = null
+  if (job.input.features_from_job_id) {
+    featuresFrom = { manifest_url: await deps.storage.presignGetUrl(outputPrefix(job.input.features_from_job_id) + 'features/manifest.json', ttl) }
+  }
+  return {
+    contract_version: WORKER_CONTRACT_VERSION,
+    job_id: job.id,
+    stage: job.stage,
+    video: { url: video.url, expires_at: video.expires_at, ...job.input.video },
+    court_corners: job.input.court_corners,
+    segment: job.input.segment,
+    segments: job.input.segments,
+    camera_near_team: job.input.camera_near_team,
+    players: job.input.players,
+    features_from: featuresFrom,
+    requested_outputs: job.requested_outputs,
+    outputs: {
+      prefix,
+      put_urls: {
+        candidates: want.has('candidates') ? await put('candidates.json') : null,
+        draft: want.has('draft') ? await put('draft.json') : null,
+        features_manifest: want.has('features') ? await put('features/manifest.json') : null,
+        features: want.has('features') ? features : null,
+        log: await put('log.txt')
+      },
+      expires_at: expires
+    },
+    callback: { base_url: `${deps.cfg.callbackBaseUrl}/api/internal/analysis/jobs/${job.id}`, token: jobToken(deps.cfg.callbackSecret, job.id) },
+    limits: { deadline_at: deadlineFor(job.total_ms).toISOString(), progress_interval_sec: deps.cfg.progressIntervalSec }
+  }
+}
+
+/** queued のジョブを起動する (running へ)。基盤が受け付けなければ failed (provider) */
+export async function launchJob(deps: StartDeps, job: AnalysisJob, by: string): Promise<StartResult> {
+  if (job.status !== 'queued') return { ok: false, error: 'invalid_transition', detail: { status: job.status } }
+  if (!providerConfigured(deps.cfg)) return { ok: true, job, started: false }
+  try {
+    const input = await buildWorkerInput(deps, job)
+    const timeoutSec = Math.max(60, Math.round((deadlineFor(job.total_ms).getTime() - Date.now()) / 1000))
+    const { call_id } = await deps.provider.startJob(input, { timeoutSec })
+    const t = await transitionJob(deps.service, job.id, 'running', by, { provider_call_id: call_id })
+    if (!t.ok) return { ok: false, error: t.error, detail: t.detail }
+    return { ok: true, job: t.data, started: true }
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e)
+    await transitionJob(deps.service, job.id, 'failed', by, { error_kind: 'provider', error_detail: detail.slice(0, 500) })
+    return { ok: false, error: 'provider', detail }
+  }
+}
+
+/** onVideoReady と再実行の入口: 台帳に 1 段目を作り、起動する */
+export async function startServeStage(deps: StartDeps, matchVideoId: string, by: string): Promise<StartResult> {
+  const created = await createServeJob(deps.service, { matchVideoId, by, provider: deps.cfg.provider })
+  if (!created.ok) return { ok: false, error: created.error, detail: created.detail }
+  return launchJob(deps, created.data, by)
+}
