@@ -13,11 +13,15 @@ const props = defineProps<{
   finalScore: Score | null
   count: CountCheck | null
   ranges: RankedGap[]
+  /** セットを閉じられるか (SSA-4 REQ-203 / 110)。閉じられないときは理由のキー */
+  closePlan?: { ok: true } | { ok: false, reason: string } | null
+  pending?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:finalScore': [score: Score | null]
   'openRange': [range: RankedGap]
+  'closeSet': []
 }>()
 
 const { t } = useI18n()
@@ -120,9 +124,32 @@ function fmt(ms: number): string {
           </UButton>
         </li>
       </ul>
-      <p class="hint">
-        {{ t('review.count.closeHint') }}
-      </p>
+      <!-- セットを閉じる (SSA-4 REQ-203 / 110): 本数が一致したら最後のラリーの得点者と勝者を確定 -->
+      <div class="close-row">
+        <UButton
+          size="sm"
+          color="primary"
+          icon="i-lucide-flag-triangle-right"
+          :disabled="!props.closePlan?.ok || props.pending"
+          data-testid="close-set"
+          @click="emit('closeSet')"
+        >
+          {{ t('review.count.close') }}
+        </UButton>
+        <p
+          v-if="props.closePlan && !props.closePlan.ok"
+          class="hint"
+          data-testid="close-reason"
+        >
+          {{ t(`review.count.cannot.${props.closePlan.reason}`) }}
+        </p>
+        <p
+          v-else
+          class="hint"
+        >
+          {{ t('review.count.closeHint') }}
+        </p>
+      </div>
     </template>
   </section>
 </template>
@@ -132,6 +159,7 @@ function fmt(ms: number): string {
 .count-check h3 { font-weight: 600; }
 .score-inputs { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .score-inputs label { display: inline-flex; align-items: center; gap: 0.25rem; }
+.close-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .num { width: 5rem; }
 .label, .hint, small { font-size: 0.75rem; color: var(--ui-text-muted); }
 .ranges { display: flex; flex-direction: column; gap: 0.25rem; }

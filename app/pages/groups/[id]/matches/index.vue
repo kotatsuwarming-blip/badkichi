@@ -243,14 +243,16 @@ watch(error, (e) => {
               :label="t('matches.review')"
               :data-testid="`review-${m.id}`"
             />
+            <!-- 解析結果のある試合はラリー確認が主経路。ライブ記録は動画の無い試合向けとして控えめに (serve-start-assist REQ-205) -->
             <UButton
-              color="primary"
-              variant="soft"
+              :color="m.hasCandidates ? 'neutral' : 'primary'"
+              :variant="m.hasCandidates ? 'ghost' : 'soft'"
               size="sm"
               icon="i-lucide-circle-dot"
               :to="`/groups/${route.params.id}/matches/${m.id}/record`"
-              :aria-label="t('matches.record')"
-              :label="t('matches.record')"
+              :aria-label="m.hasCandidates ? t('matches.recordFallback') : t('matches.record')"
+              :label="m.hasCandidates ? t('matches.recordFallback') : t('matches.record')"
+              :data-testid="`record-${m.id}`"
             />
             <UButton
               color="neutral"
