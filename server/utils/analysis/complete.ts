@@ -111,7 +111,7 @@ export async function completeJob(deps: CompleteDeps, job: AnalysisJob, manifest
     worker_version: manifest.worker_version,
     duration_sec: Math.round(manifest.duration_sec),
     gpu_sec: gpu === null ? undefined : Math.round(gpu),
-    cost_estimate: gpu === null ? undefined : Math.round(gpu * deps.gpuPricePerSec * 10_000) / 10_000
+    cost_estimate: gpu === null ? undefined : Math.round(gpu * deps.gpuPricePerSec * 100) / 100 // 円 (numeric(10,2))
   })
   if (!t.ok) {
     const err = new Error(String(t.detail)) as Error & { statusCode: number, statusMessage: string, data: { code: string } }

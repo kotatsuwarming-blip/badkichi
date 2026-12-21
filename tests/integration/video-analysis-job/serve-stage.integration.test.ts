@@ -128,12 +128,12 @@ describe.skipIf(skip)('1 段目のジョブ: 起動 → フェイクのワーカ
     await putText(input.outputs.put_urls.features_manifest!, fm)
     manifest.files.features = { key: `analysis/${job.id}/features/manifest.json`, sha256: sha256Hex(fm), bytes: fm.length, version: 1 }
 
-    const done = await completeJob({ service, storage, gpuPricePerSec: 0.0002 }, job, manifest)
+    const done = await completeJob({ service, storage, gpuPricePerSec: 0.05 }, job, manifest) // 円/秒
     expect(done.status).toBe('done')
     expect(done.imported).toMatchObject({ status: 'imported' })
     const after = await jobRow(job.id)
     expect(after).toMatchObject({ status: 'done', worker_version: 'badkichi-ai@test', duration_sec: 12, gpu_sec: 10, progress_ms: 48_000 })
-    expect(Number(after.cost_estimate)).toBeCloseTo(0.002, 4)
+    expect(Number(after.cost_estimate)).toBeCloseTo(0.5, 2) // 10 秒 × 0.05 円
     expect((after.outputs as AnalysisOutputManifest).files.candidates?.key).toBe(manifest.files.candidates!.key)
     const imp = await service.from('rally_candidate_imports').select('batch_id, ai_model_version').eq('match_id', matchId)
     expect(imp.data).toEqual([{ batch_id: job.id, ai_model_version: 'serve-v3' }])

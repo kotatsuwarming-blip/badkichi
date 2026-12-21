@@ -9,6 +9,7 @@ export interface AnalysisConfig {
   callbackBaseUrl: string
   signedUrlTtlSec: number
   progressIntervalSec: number
+  /** 円/秒 (cost_estimate は円、numeric(10,2)) */
   gpuPricePerSec: number
   cronSecret: string
 }
