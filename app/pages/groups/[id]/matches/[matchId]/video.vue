@@ -197,12 +197,28 @@ const learningOn = computed(() => !!current.value?.learning_consent_at && !curre
       <h2 class="mb-2 font-semibold">
         {{ t('video.guide.title') }}
       </h2>
-      <ol class="list-decimal space-y-1 pl-5 text-sm">
-        <li>{{ t('video.guide.p1') }}</li>
-        <li>{{ t('video.guide.p2') }}</li>
-        <li>{{ t('video.guide.p3') }}</li>
-        <li>{{ t('video.guide.p4') }}</li>
-      </ol>
+      <div class="grid gap-4 md:grid-cols-2">
+        <figure>
+          <img
+            src="/img/shooting-guide.svg"
+            :alt="t('video.guide.figure.alt')"
+            class="w-full rounded border border-default"
+            data-testid="shooting-figure"
+          >
+          <figcaption class="mt-2 space-y-1 text-xs text-muted">
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">1</span>{{ t('video.guide.figure.c1') }}</p>
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">2</span>{{ t('video.guide.figure.c2') }}</p>
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">3</span>{{ t('video.guide.figure.c3') }}</p>
+            <p><span class="mr-1 inline-block rounded-full bg-info px-1.5 text-white">4</span>{{ t('video.guide.figure.c4') }}</p>
+          </figcaption>
+        </figure>
+        <ol class="list-decimal space-y-2 pl-5 text-sm">
+          <li>{{ t('video.guide.p1') }}</li>
+          <li>{{ t('video.guide.p2') }}</li>
+          <li>{{ t('video.guide.p3') }}</li>
+          <li>{{ t('video.guide.p4') }}</li>
+        </ol>
+      </div>
       <details class="mt-2 text-sm text-muted">
         <summary class="cursor-pointer">
           {{ t('video.guide.more') }}
