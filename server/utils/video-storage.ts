@@ -9,7 +9,7 @@ import {
   AbortMultipartUploadCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { createError } from 'h3'
+import { apiError } from './video-errors'
 
 export interface VideoStorageConfig {
   endpoint: string
@@ -93,8 +93,6 @@ export function createVideoStorage(cfg: VideoStorageConfig): VideoStorage {
 /** サーバールート用。鍵が無い環境 (ローカルで env を渡していない) は 503 で止める */
 export function useVideoStorage(): VideoStorage {
   const c = useRuntimeConfig().video
-  if (!c.s3Endpoint || !c.s3Bucket || !c.s3AccessKeyId || !c.s3SecretAccessKey) {
-    throw createError({ statusCode: 503, statusMessage: 'video.storage_not_configured', data: { code: 'video.storage_not_configured' } })
-  }
+  if (!c.s3Endpoint || !c.s3Bucket || !c.s3AccessKeyId || !c.s3SecretAccessKey) apiError(503, 'video.storage_not_configured')
   return createVideoStorage({ endpoint: c.s3Endpoint, bucket: c.s3Bucket, accessKeyId: c.s3AccessKeyId, secretAccessKey: c.s3SecretAccessKey })
 }
