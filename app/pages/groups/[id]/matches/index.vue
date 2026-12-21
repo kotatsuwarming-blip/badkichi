@@ -243,17 +243,7 @@ watch(error, (e) => {
               :label="t('matches.review')"
               :data-testid="`review-${m.id}`"
             />
-            <!-- 解析結果のある試合はラリー確認が主経路。ライブ記録は動画の無い試合向けとして控えめに (serve-start-assist REQ-205) -->
-            <UButton
-              :color="m.hasCandidates ? 'neutral' : 'primary'"
-              :variant="m.hasCandidates ? 'ghost' : 'soft'"
-              size="sm"
-              icon="i-lucide-circle-dot"
-              :to="`/groups/${route.params.id}/matches/${m.id}/record`"
-              :aria-label="m.hasCandidates ? t('matches.recordFallback') : t('matches.record')"
-              :label="m.hasCandidates ? t('matches.recordFallback') : t('matches.record')"
-              :data-testid="`record-${m.id}`"
-            />
+            <!-- ライブ記録 (record.vue) への導線は無し。入力はラリー確認 (AI の候補 + 訂正) だけ (serve-start-assist REQ-205 改訂 2026-12-21、ADR-020 追補)。コードは残す -->
             <UButton
               color="neutral"
               variant="ghost"

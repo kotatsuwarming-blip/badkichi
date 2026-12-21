@@ -254,7 +254,6 @@
     "playerALabel": "Player A",
     "playerBLabel": "Player B",
     "review": "Review",
-    "recordFallback": "Live recording (for matches without video)",
     "video": "Video"
   },
   "record": {
@@ -763,7 +762,7 @@
     "back": "Back",
     "loading": "Loading…",
     "noImport": "No analysis result (serve candidates) for this match yet.",
-    "noImportHint": "Upload the video; candidates appear here when the analysis finishes. For matches without video, use the recording screen.",
+    "noImportHint": "Upload the video; once the analysis finishes, candidates appear here.",
     "setupHint": "Enter the set settings and starting positions before reviewing the first candidate.",
     "zeroCandidates": "There are no candidates.",
     "done": "All candidates in this set have been reviewed.",
