@@ -47,6 +47,8 @@ interface UndoStep {
 
 export interface UseRallyReviewOptions {
   now?: () => number
+  /** セットを閉じた後に呼ぶ (video-analysis-job REQ-107: 2 段目のジョブの起動)。失敗しても閉じる操作は成立する */
+  onSetClosed?: (setId: string) => void | Promise<void>
 }
 
 export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}) {
@@ -629,6 +631,12 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       closedWinner.value = plan.plan.setWinner
       undoStack.length = 0 // 閉じた後は取り消さない (勝者の確定は人の判断)
       status.value = 'set_closed'
+      // 2 段目 (ショットの下書き) をこのセットの区間で起こす (REQ-107)。best effort。失敗は VAJ-5 の再実行で
+      try {
+        await opts.onSetClosed?.(set.id)
+      } catch {
+        // 起動できなくても閉じる操作は成立させる
+      }
       return { error: null }
     } finally {
       pending.value = false

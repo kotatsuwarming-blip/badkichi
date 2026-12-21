@@ -9,7 +9,7 @@
  * - analysisUsage: 動画分析数 (done だけ、REQ-006)
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, RequestedOutput } from '../../types/video-analysis-job'
+import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, PlayerBox, RallySegment, RequestedOutput } from '../../types/video-analysis-job'
 import type { CourtCorners } from '../../types/video-upload'
 
 export const CONTRACT_VERSION = 1
@@ -17,6 +17,10 @@ export const CONTRACT_VERSION = 1
 export const SERVE_LEAD_MS = 5_000
 /** 1 段目が要求する出力 (候補ファイルと特徴量。REQ-004: 特徴量は広く保存) */
 export const SERVE_OUTPUTS: RequestedOutput[] = ['candidates', 'features']
+/** 2 段目 (REQ-107): 下書き JSON。1 段目の特徴量が無ければ動画から再計算するので features も (設計 §採用しなかった選択肢) */
+export const SHOTS_OUTPUTS: RequestedOutput[] = ['draft']
+/** 最後のラリーの区間の上限 (契約 v1 §1 segments: 最後は +15 秒を上限 🟡) */
+export const LAST_SEGMENT_TAIL_MS = 15_000
 
 /** 入力の写しを組むのに要る原本の列 (match_videos の Row の部分型) */
 export interface ServeInputSource {
@@ -145,4 +149,73 @@ export async function analysisUsage(client: SupabaseClient, groupId?: string): P
   const res = await q
   if (res.error) return { ok: false, error: 'unknown', detail: res.error }
   return { ok: true, data: (res.data ?? []) as AnalysisUsageRow[] }
+}
+
+// ---------- 2 段目 (shots、VAJ-4 #139) ----------
+
+export interface ShotsRallySource {
+  id: string
+  rally_number: number
+  video_start_timestamp_ms: number | null
+  serving_team: 'A' | 'B'
+}
+
+/**
+ * 確定した rally の区間 (契約 v1 §1 `segments`、純関数)。開始はラリーの打刻、終了は次のラリーの開始 (最後は +15 秒、動画の末尾で切る)。
+ * 打刻の無いラリー (ライブ記録の取りこぼし) は除く。並びは打刻の順
+ */
+export function buildShotsSegments(rallies: ShotsRallySource[], durationMs: number, tailMs = LAST_SEGMENT_TAIL_MS): RallySegment[] {
+  const sorted = rallies
+    .filter((r): r is ShotsRallySource & { video_start_timestamp_ms: number } => r.video_start_timestamp_ms != null && r.video_start_timestamp_ms >= 0)
+    .sort((a, b) => a.video_start_timestamp_ms - b.video_start_timestamp_ms || a.rally_number - b.rally_number)
+  return sorted.flatMap((r, i): RallySegment[] => {
+    const next = sorted[i + 1]
+    const to = Math.min(durationMs, next ? next.video_start_timestamp_ms : r.video_start_timestamp_ms + tailMs)
+    if (to <= r.video_start_timestamp_ms) return []
+    return [{ rally_id: r.id, from_ms: r.video_start_timestamp_ms, to_ms: to, serving_team: r.serving_team }]
+  })
+}
+
+export interface CreateShotsJobInput {
+  matchVideoId: string
+  segments: RallySegment[]
+  /** 'serve-start-assist' (セットを閉じた) / 'user:<uid>' (再実行) */
+  by: string
+  /** 1 段目の done のジョブ id (特徴量の再利用)。無ければ動画から再計算 (features も要求) */
+  featuresFromJobId: string | null
+  players?: PlayerBox[] | null
+  provider?: AnalysisProvider
+}
+
+/** 2 段目のジョブを queued で作る (REQ-107)。原本は ready でなくてよい (削除済みでも特徴量があれば動く。SQL 関数側は行の存在だけ見る) */
+export async function createShotsJob(client: SupabaseClient, input: CreateShotsJobInput): Promise<JobResult<AnalysisJob>> {
+  if (input.segments.length === 0) return { ok: false, error: 'segment_missing', detail: null }
+  const { data: video, error } = await client.from('match_videos')
+    .select('id, deleted_at, content_md5, duration_ms, fps, width, height, rotation, court_corners')
+    .eq('id', input.matchVideoId).maybeSingle()
+  if (error) return { ok: false, error: 'unknown', detail: error }
+  if (!video) return { ok: false, error: 'video_missing', detail: null }
+  if (!isCourtCorners(video.court_corners)) return { ok: false, error: 'calibration_missing', detail: null }
+  const rotation = ([0, 90, 180, 270] as const).includes(video.rotation as 0 | 90 | 180 | 270) ? (video.rotation as 0 | 90 | 180 | 270) : 0
+  const snapshot: AnalysisInputSnapshot = {
+    video: { content_md5: video.content_md5, duration_ms: video.duration_ms, fps: video.fps, width: video.width, height: video.height, rotation },
+    court_corners: video.court_corners,
+    segment: null,
+    segments: input.segments,
+    camera_near_team: null,
+    players: input.players ?? null,
+    features_from_job_id: input.featuresFromJobId
+  }
+  const totalMs = input.segments.reduce((a, s) => a + (s.to_ms - s.from_ms), 0)
+  const res = await client.rpc('analysis_job_create', {
+    p_match_video_id: input.matchVideoId,
+    p_stage: 'shots' satisfies AnalysisStage,
+    p_requested_outputs: input.featuresFromJobId ? SHOTS_OUTPUTS : [...SHOTS_OUTPUTS, 'features'],
+    p_input: snapshot,
+    p_total_ms: totalMs,
+    p_provider: input.provider ?? 'modal',
+    p_created_by: input.by
+  })
+  if (res.error) return { ok: false, error: jobErrorCode(res.error), detail: res.error }
+  return { ok: true, data: res.data as AnalysisJob }
 }

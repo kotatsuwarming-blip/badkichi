@@ -6,9 +6,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../../app/types/supabase'
-import type { AnalysisJob, WorkerJobInput, FeatureFileName } from '../../../app/types/video-analysis-job'
+import type { AnalysisJob, AnalysisOutputManifest, WorkerJobInput, FeatureFileName } from '../../../app/types/video-analysis-job'
 import { FEATURE_FILE_NAMES, WORKER_CONTRACT_VERSION } from '../../../app/types/video-analysis-job'
-import { createServeJob, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
+import { buildShotsSegments, createServeJob, createShotsJob, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
 import type { VideoStorage } from '../video-storage'
 import { issueVideoReadUrl } from '../video-ready'
 import { jobToken } from './token'
@@ -103,4 +103,29 @@ export async function startServeStage(deps: StartDeps, matchVideoId: string, by:
   const created = await createServeJob(deps.service, { matchVideoId, by, provider: deps.cfg.provider })
   if (!created.ok) return { ok: false, error: created.error, detail: created.detail }
   return launchJob(deps, created.data, by)
+}
+
+/**
+ * 2 段目 (shots、REQ-107、VAJ-4): セットを閉じたとき (serve-start-assist) に、そのセットの確定したラリーの区間を入力にして 1 ジョブ起こす (設計 §2 段目の粒度)。
+ * 1 段目の done のジョブに特徴量があれば `features_from` で再利用 (動画の再取得を省く)。無ければ features も要求して動画から。
+ * 原本が ready でなければ (削除済みなど) 起こさない (v1: 署名 URL を渡せないため。REQ-004 の「原本が消えても特徴量で動く」は特徴量だけで完走できるワーカーができてから)
+ */
+export async function startShotsStage(deps: StartDeps, input: { matchId: string, setId: string, by: string }): Promise<StartResult> {
+  const video = await deps.service.from('match_videos').select('id, status, duration_ms').eq('match_id', input.matchId).is('deleted_at', null).maybeSingle()
+  if (video.error) return { ok: false, error: 'unknown', detail: video.error }
+  if (!video.data) return { ok: false, error: 'video_missing', detail: null }
+  if (video.data.status !== 'ready') return { ok: false, error: 'video_not_ready', detail: { status: video.data.status } }
+  // set_id はこの試合のものに限る (別の試合・別のグループのセットの区間を使わせない)
+  const set = await deps.service.from('sets').select('id').eq('id', input.setId).eq('match_id', input.matchId).is('deleted_at', null).maybeSingle()
+  if (set.error) return { ok: false, error: 'unknown', detail: set.error }
+  if (!set.data) return { ok: false, error: 'segment_missing', detail: { setId: input.setId, reason: 'set not in match' } }
+  const rallies = await deps.service.from('rallies').select('id, rally_number, video_start_timestamp_ms, serving_team').eq('set_id', input.setId).is('deleted_at', null)
+  if (rallies.error) return { ok: false, error: 'unknown', detail: rallies.error }
+  const segments = buildShotsSegments((rallies.data ?? []) as Parameters<typeof buildShotsSegments>[0], video.data.duration_ms)
+  if (segments.length === 0) return { ok: false, error: 'segment_missing', detail: { setId: input.setId } }
+  const serve = await deps.service.from('analysis_jobs').select('id, outputs').eq('match_video_id', video.data.id).eq('stage', 'serve').eq('status', 'done').order('finished_at', { ascending: false }).limit(1).maybeSingle()
+  const featuresKey = (serve.data?.outputs as AnalysisOutputManifest | null)?.files?.features?.key ?? null
+  const created = await createShotsJob(deps.service, { matchVideoId: video.data.id, segments, by: input.by, featuresFromJobId: featuresKey ? serve.data!.id : null, provider: deps.cfg.provider })
+  if (!created.ok) return { ok: false, error: created.error, detail: created.detail }
+  return launchJob(deps, created.data, input.by)
 }

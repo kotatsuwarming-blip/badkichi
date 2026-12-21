@@ -58,7 +58,12 @@ const videoReady = computed(() => {
   return s === 'paused' || s === 'playing' || s === 'ended'
 })
 
-const session = useRallyReview(matchId)
+// セットを閉じたら 2 段目 (ショットの下書き) の解析ジョブを起こす (video-analysis-job REQ-107)。失敗しても閉じる操作は成立する
+const session = useRallyReview(matchId, {
+  onSetClosed: async (setId) => {
+    await $fetch('/api/analysis/jobs', { method: 'POST', body: { match_id: matchId, stage: 'shots', set_id: setId } })
+  }
+})
 const {
   status, pending, gameState, history, cameraNearTeam, current, remaining, importCounts,
   detected, expected, mismatch, nextState, canChooseTeam, servingTeam, playbackMs, override, currentPlaybackMs,

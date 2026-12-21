@@ -26,3 +26,10 @@ export const failureSchema = z.object({
   error_kind: z.enum(['video_unreadable', 'calibration_missing', 'internal', 'contract_mismatch']),
   detail: z.string().max(2000)
 })
+
+/** POST /api/analysis/jobs (利用者が呼ぶ: 2 段目の起動、再実行) */
+export const createJobSchema = z.object({
+  match_id: z.string().uuid(),
+  stage: z.enum(['serve', 'shots']),
+  set_id: z.string().uuid().optional()
+}).refine(b => b.stage !== 'shots' || !!b.set_id, { message: 'shots needs set_id' })
