@@ -33,6 +33,8 @@ export interface MatchListItem {
   recordingStatus: 'none' | 'recording' | 'done'
   setsWonA: number
   setsWonB: number
+  /** 解析の完了通知 (video-analysis-job REQ-301)。未読の done / failed があれば。既読は端末 (localStorage) */
+  analysisNotice: 'done' | 'failed' | null
 }
 
 /** 作成入力。group_id は composable が useCurrentGroup から付与。REQ-002 系。 */

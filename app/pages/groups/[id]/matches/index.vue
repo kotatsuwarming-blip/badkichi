@@ -198,6 +198,16 @@ watch(error, (e) => {
               >
                 {{ t('matches.statusRecording') }}
               </UBadge>
+              <!-- 解析の完了通知 (video-analysis-job REQ-301)。動画ページを開くと既読 -->
+              <UBadge
+                v-if="m.analysisNotice"
+                :color="m.analysisNotice === 'done' ? 'success' : 'error'"
+                variant="solid"
+                size="sm"
+                :data-testid="`analysis-${m.id}`"
+              >
+                {{ m.analysisNotice === 'done' ? t('matches.analysisDone') : t('matches.analysisFailed') }}
+              </UBadge>
             </div>
           </div>
           <div class="flex items-center gap-2">
