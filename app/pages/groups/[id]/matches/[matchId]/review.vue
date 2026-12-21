@@ -65,7 +65,7 @@ const {
   offsetMs, lengthAlign, needsOffset, canUndo, currentSet,
   gap, intervalNote, currentSuspicion, duplicate, unresolved, activeSuspicion, rangeCandidates, pinned, gapSettings,
   finalScore, count, gapRanges,
-  closePlan, closedWinner, stale, liveRallies, cameraSuspect, zeroCandidates
+  closePlan, closedWinner, stale, liveRallies, zeroCandidates
 } = session
 
 const serverName = computed(() => {
@@ -402,25 +402,6 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
                 @click="session.keepJudgments()"
               >
                 {{ t('review.reimport.keep') }}
-              </UButton>
-            </template>
-          </UAlert>
-          <!-- カメラの手前チームの設定を疑う (EDGE-108、TC-108-E01) -->
-          <UAlert
-            v-if="cameraSuspect"
-            color="warning"
-            variant="soft"
-            icon="i-lucide-camera"
-            :title="t('review.camera.suspect')"
-            data-testid="camera-suspect"
-          >
-            <template #actions>
-              <UButton
-                size="sm"
-                data-testid="camera-flip"
-                @click="courtChange"
-              >
-                {{ t('review.camera.flip') }}
               </UButton>
             </template>
           </UAlert>
