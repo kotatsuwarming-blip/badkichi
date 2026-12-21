@@ -7,13 +7,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../../app/types/supabase'
 import type { AnalysisJob } from '../../../app/types/video-analysis-job'
 import { transitionJob } from '../../../app/utils/video-analysis-job/jobs'
-import { etaSec, stripOperatorFields } from '../../../app/utils/video-analysis-job/status'
+import { etaSec, stripOperatorFields, type PublicOutputs } from '../../../app/utils/video-analysis-job/status'
 import type { AnalysisProviderClient } from './provider'
 
 type ServiceClient = SupabaseClient<Database>
 
+export type PublicJob = Omit<AnalysisJob, 'error_detail' | 'cost_estimate' | 'gpu_sec' | 'outputs'> & { outputs: PublicOutputs }
 export interface JobsByMatchResponse {
-  jobs: Array<Omit<AnalysisJob, 'error_detail' | 'cost_estimate' | 'gpu_sec'>>
+  jobs: PublicJob[]
   latest: { serve: JobsByMatchResponse['jobs'][number] | null, shots: JobsByMatchResponse['jobs'][number] | null }
   eta_sec: number | null
 }

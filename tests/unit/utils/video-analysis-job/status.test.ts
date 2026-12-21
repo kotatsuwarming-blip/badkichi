@@ -39,8 +39,10 @@ describe('unseenCompletion (REQ-301) / stripOperatorFields (REQ-303)', () => {
     expect(unseenCompletion(ev, '2026-12-21T03:00:00Z')).toBeNull()
     expect(unseenCompletion([{ kind: 'queued', created_at: '2026-12-21T01:00:00Z' }], null)).toBeNull()
   })
-  it('error_detail / cost_estimate / gpu_sec を落とす', () => {
-    const r = stripOperatorFields({ id: 'j', error_detail: 'x', cost_estimate: 1, gpu_sec: 2, duration_sec: 3 })
-    expect(r).toEqual({ id: 'j', duration_sec: 3 })
+  it('error_detail / cost_estimate / gpu_sec を落とし、outputs は候補の件数と警告だけにする', () => {
+    const outputs = { contract_version: 1, job_id: 'j', worker_version: 'w', duration_sec: 9, gpu_sec: 8, files: { candidates: { key: 'k', sha256: 's', bytes: 1, counts: { normal: 2 } }, draft: null, features: null, log: { key: 'l', sha256: 's', bytes: 1 } }, normalized: { width: 1, height: 1, fps: 1 }, warnings: ['w1'] } as never
+    const r = stripOperatorFields({ id: 'j', error_detail: 'x', cost_estimate: 1, gpu_sec: 2, duration_sec: 3, outputs })
+    expect(r).toEqual({ id: 'j', duration_sec: 3, outputs: { files: { candidates: { counts: { normal: 2 } } }, warnings: ['w1'] } })
+    expect(stripOperatorFields({ id: 'j', outputs: null }).outputs).toBeNull()
   })
 })
