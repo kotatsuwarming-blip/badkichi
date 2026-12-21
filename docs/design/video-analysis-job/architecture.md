@@ -271,3 +271,12 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - **契約 v1 に `match_id` を追加** (任意項目の追加、版は 1 のまま): 2 段目の draft.json に `match_id` が要るが、`WorkerJobInput` に無かった (統合テストのフェイクは知っていたので気づかなかった)。`buildWorkerInput` が `job.match_id` を渡す。
 - **Modal 版の骨組み** `badkichi_worker/modal_app.py` (未デプロイ): 同じ `run_job` を T4 の関数に包み、`POST /jobs` / `POST /jobs/<id>/cancel` を `fastapi_endpoint(requires_proxy_auth=True)` で出す。#202 の鍵が入ってから `modal deploy` して検証する。
 - **次の改善の種**: ラリーの終わりを 1 段目の `pose.parquet` (`features_from`) の静止から決めれば、音の打刻の適合が 71〜82% (区間既知のときの数字) に戻る見込み。
+
+## 実装での差分 (VAJ-3c #233、2026-12-22) 🔵 — 2 段目のラリーの終わりを 1 段目の姿勢から決める
+
+- **問題**: 2 段目の `segments[].to_ms` は次のサーブ (または +15 秒) なので、音の打刻はラリー後のシャトル拾い・靴音まで拾い、適合 56〜58% (#231)。
+- **探索 (戸塚 100 ラリー、dev の 1 段目の `pose.parquet`、正解の last_hit_ms と比較)**: 「全員の静止の始まり」(`serve_common.stillness` と同じ定義) は次のサーブ直前にしか現れず中央値 +8.3 秒・検出 43/100 で不採用。「コート内の選手の足元の平均移動 (px/フレーム、1280 幅・30 fps) の 1.5 秒移動平均が 3.0 を下回る最初の時刻」(開始 + 1.5 秒以降) は 97/100 で見つかり中央値 +0.69 秒、|誤差| ≤ 2 秒 75/97、2 秒以上早い 7。手首の速さを足しても改善しない (ラリー中の足元移動 中央値 4.3 px/f、終了後 2.0)。
+- **採用**: ワーカー `badkichi_worker/rally_end.py` (`PoseMotion.end_of`)。`run_job.trim_segments_by_pose` が `features_from.files` の `pose.parquet` + `court.json` を読み、`to_ms = min(to_ms, 推定の終わり + 1000 ms)`。特徴量が無い・読めないときは従来どおり (失敗にしない)。
+- **契約 v1 の任意項目の追加**: `features_from.files` (ファイル名ごとの署名 GET URL)。これまでマニフェストの署名 URL しか渡しておらず、ワーカーは表 (pose.parquet) を読めなかった。`buildWorkerInput` が `FEATURE_FILE_NAMES` ぶん presign する。
+- **結果 (戸塚 第 1 セット 39 ラリー・正解 284 打、±0.25 秒、手元の評価)**: 切り詰めなし + 間隔 2.0 秒の規則 = 再現 80% / 適合 58% → 終わりの推定 + 余裕 1000 ms = **再現 76% / 適合 71%** (余裕 500 ms なら 76% / 74%、1500 ms なら 77% / 69%)。
+- **残る誤差の種**: 2 秒以上早く切る 7/97 (長いラリーの途中の静かな打ち合い) と、ネット前の短い応酬 (0.35 秒の最小間隔)。次は終わりの推定に音 (最後のピークの後に静かになる) を組み合わせる余地。
