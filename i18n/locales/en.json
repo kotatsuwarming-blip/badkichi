@@ -998,7 +998,8 @@
       "match_end_before_first_serve": "The match end must be after the first serve.",
       "unauthorized": "Please sign in.",
       "forbidden": "You cannot modify this match.",
-      "not_found": "Match not found."
+      "not_found": "Match not found.",
+      "server_not_configured": "The server is not configured in this environment (service role key missing)."
     }
   }
 }
