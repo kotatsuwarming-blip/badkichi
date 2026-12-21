@@ -33,9 +33,12 @@ export function outputPrefix(jobId: string): string {
   return `analysis/${jobId}/`
 }
 
-/** 上限 = min(5 × 区間, 24 時間) (REQ-106)。SQL の transition と同じ式 */
+/** 期限の下限 (VAJ-3e #234): 短い区間でもワーカーが動画の取得・正規化を終える時間を確保する */
+export const DEADLINE_FLOOR_MS = 10 * 60_000
+
+/** 上限 = max(10 分, min(5 × 区間, 24 時間)) (REQ-106)。SQL の transition (20261222100000) と同じ式 */
 export function deadlineFor(totalMs: number, now = Date.now()): Date {
-  return new Date(now + Math.min(totalMs * 5, 24 * 3600_000))
+  return new Date(now + Math.max(DEADLINE_FLOOR_MS, Math.min(totalMs * 5, 24 * 3600_000)))
 }
 
 /** ワーカーの入力 (契約 v1 §1)。URL とトークン以外は台帳の input の写し */
