@@ -142,10 +142,15 @@ export async function purgeVideos(deps: RetentionDeps, opts: { now?: number, orp
   if (opts.orphans !== false) {
     try {
       const objects = await deps.storage.listObjects(VIDEO_OBJECT_PREFIX)
-      const live = await deps.service.from('match_videos').select('storage_key').is('deleted_at', null)
+      // 参照の一覧は PostgREST の max_rows で黙って切れることがある。切れていたら掃除しない (fail closed。security-review の指摘)
+      const live = await deps.service.from('match_videos').select('storage_key', { count: 'exact' }).is('deleted_at', null)
       if (live.error) throw new Error(live.error.message)
+      if ((live.count ?? 0) > (live.data ?? []).length) throw new Error(`live rows truncated (${live.data?.length} of ${live.count}); sweep skipped`)
       const referenced = new Set((live.data ?? []).map(r => r.storage_key))
       for (const key of orphanKeys(objects, referenced, opts.now ?? Date.now())) {
+        // 消す直前にもう一度、そのキーを参照する未削除の行が無いことを確かめる (一覧の後に始まったアップロードの保護)
+        const again = await deps.service.from('match_videos').select('id', { count: 'exact', head: true }).eq('storage_key', key).is('deleted_at', null)
+        if (again.error || (again.count ?? 0) > 0) continue
         await deps.storage.deleteObject(key)
         res.orphans_deleted++
       }
