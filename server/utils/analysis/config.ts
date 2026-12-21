@@ -14,8 +14,6 @@ export interface AnalysisConfig {
   etaFactor: number
   operatorUserIds: string[]
   cronSecret: string
-  etaFactor: number
-  operatorUserIds: string[]
 }
 
 export function analysisConfig(): AnalysisConfig {
