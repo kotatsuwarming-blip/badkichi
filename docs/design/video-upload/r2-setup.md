@@ -60,7 +60,12 @@ R2 の **Manage R2 API Tokens** → **Create API token**。
 
 - **Vercel**: Project → Settings → Environment Variables。Production には prd の値、Preview には dev の値。種別は **Sensitive** (Encrypted)。
 - **GitHub**: Settings → Environments → `dev` → Environment secrets。名前は env prefix 無しの同名で統一する (feedback_environment_secrets)。統合テストはこの 4 つを読み、無ければ skip する。
-- **localhost** で試すときはシェルの環境変数で渡す (例: `NUXT_VIDEO_S3_BUCKET=badkichi-videos-dev ... pnpm dev`)。`.env.development` には書かない。
+- **localhost** で試すときはシェルの環境変数で渡す。`.env.development` には書かない。毎回貼るのは面倒なので、macOS のキーチェーンに 1 回入れて起動時に読む `scripts/harness/dev-env.sh` を使う (2026-12-21):
+  ```
+  scripts/harness/dev-env.sh set-all   # 既知の名前を順に聞かれる (値は表示されない)。NUXT_SUPABASE_SECRET_KEY (dev の sb_secret_*) も
+  scripts/harness/dev-env.sh list      # 入っている名前
+  scripts/harness/dev-env.sh run       # 値を env にして pnpm dev (../badkichi-dev で)
+  ```
 
 ## 5. 動作確認 (作者)
 
