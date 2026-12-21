@@ -240,3 +240,14 @@ migration `20261213120000_video_upload_match_videos.sql` は本設計の DDL を
 - **`issueVideoReadUrl`** は同じファイル。クライアント向けのルートは作らず、VAJ-3 のジョブ起動がサーバー内で呼ぶ。`ready` でなければ 409 `video.not_ready`、削除済みは 404。URL はログに出さない (呼ぶ側の責務)。
 - ready の後でも区間・校正は PATCH で直せる (再校正)。ready は戻さない。ジョブの再実行は VAJ-5。
 - `PATCH` の応答は `{ video, became_ready, job_id }` に変えた (画面が「解析に使える状態になった」を出すため)。
+
+## 実装での差分 (VU-5 #136、2026-12-21) 🔵
+
+- **purge の経路**: `POST /api/internal/videos/purge` (`GET` も同じ。Vercel Cron `30 18 * * *`、`Authorization: Bearer <CRON_SECRET>` か `x-cron-secret`)。候補は `video_delete_candidates()`、候補ごとに「同じ `storage_key` の未削除の行が他に無い」ときだけ `DeleteObject`、台帳は常に `video_mark_deleted`。`uploading` は `AbortMultipartUpload`。1 件の失敗は `errors` に積んで続ける。
+- **バケットの孤児** (作者の決定 2026-12-14): `files/md5/` の下で、未削除の行が参照せず、最終更新から 24 時間以上たったオブジェクトを purge のついでに消す (`orphanKeys`)。`analysis/` は触らない。
+- **Group 削除 + DVC 登録済み** (EDGE-103): 消さずに `dvc_orphaned` イベントを 1 回だけ残し、応答の `needs_operator` に載せる。版の破棄は badkichi-ai 側 (運営者)。
+- **評価専用** (REQ-106): `PATCH /api/videos/:id/eval { on }` は運営者だけ (`runtimeConfig.analysis.operatorUserIds`)。学習同意が有効でなければ 409 `video.learning_required`。利用者は外せない (ルートが無い)。
+- **学習同意の取り消し** (REQ-108 / EDGE-104): `learning` と `eval` を外し、`learning_consent_revoked_at` を書く。原本は消さない。再同意は `learning` を付け直す。
+- **運営者の使用量** (REQ-302): `GET /api/videos/admin/usage` → `/admin/videos`。service role なので全 Group。
+- **画面**: 原本カードに「動画を削除」(2 段階の確認、ブラウザの confirm は使わない)、学習提供のオン・オフ、削除予定日 (REQ-103)。
+- DVC の登録 (REQ-105) は設計どおり badkichi-ai が `video_register_dvc` を service role で呼ぶ (本体にルートは置かない)。削除漏れの検知 (NFR-301) は保留のまま。

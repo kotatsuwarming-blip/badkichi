@@ -71,7 +71,8 @@ async function addEvent(service: ServiceClient, matchVideoId: string, kind: Data
 }
 
 /** 同じキーを参照する未削除の行が他にあるか (物理削除の条件、設計 §オブジェクトのキー) */
-async function keyShared(service: ServiceClient, key: string, exceptId: string): Promise<boolean> {
+/** 同じ storage_key を参照する未削除の行が他にあるか (消してよいかの判定。設計 §保持の理由と削除) */
+export async function keyShared(service: ServiceClient, key: string, exceptId: string): Promise<boolean> {
   const r = await service.from('match_videos').select('id', { count: 'exact', head: true }).eq('storage_key', key).is('deleted_at', null).neq('id', exceptId)
   if (r.error) apiError(500, 'db_error', r.error.message)
   return (r.count ?? 0) > 0
