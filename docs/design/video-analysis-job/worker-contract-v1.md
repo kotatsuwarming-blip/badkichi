@@ -17,6 +17,7 @@
 {
   "contract_version": 1,
   "job_id": "7f3a…-uuid",
+  "match_id": "4b7c…-uuid",
   "stage": "serve",
   "video": {
     "url": "https://<r2>/files/md5/ab/…?X-Amz-…",
@@ -49,6 +50,7 @@
 | 項目 | 必須 | 意味 |
 |---|---|---|
 | `stage` | ○ | `serve` (1 段目: サーブ候補) / `shots` (2 段目: 打刻・打者・球種) |
+| `match_id` | ○ | 取り込み先の試合 (2 段目の下書き JSON の `match_id` に写す。本体は自分のジョブの試合と一致するものだけ取り込む)。2026-12-22 追加 (任意項目の追加なので版は 1 のまま) |
 | `video.url` | ○ | 原本の署名 GET URL (12 時間)。**最初に全部取得してローカルに置く** (期限内に取り切る) |
 | `video.*` のメタデータ | ○ | video-upload の台帳の値。`rotation` に従って回す (REQ-007) |
 | `court_corners` | ○ | 原本のピクセル座標 4 点 (手前左→手前右→奥右→奥左)。`out_of_frame` が true の点は延長線上の推定値 (video-upload EDGE-002) |
