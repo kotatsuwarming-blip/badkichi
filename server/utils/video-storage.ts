@@ -6,7 +6,7 @@
  */
 import {
   S3Client, CreateMultipartUploadCommand, UploadPartCommand, ListPartsCommand, CompleteMultipartUploadCommand,
-  AbortMultipartUploadCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand
+  AbortMultipartUploadCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { apiError } from './video-errors'
@@ -33,6 +33,10 @@ export interface VideoStorage {
   deleteObject(key: string): Promise<void>
   /** 読み取りの署名 URL (契約 1、VU-4 が ready の判定の後で使う)。URL はログに出さない (NFR-102) */
   presignGetUrl(key: string, ttlSec: number): Promise<string>
+  /** 書き込みの署名 URL (解析の成果物 analysis/<job_id>/*、VAJ-3) */
+  presignPutUrl(key: string, ttlSec: number): Promise<string>
+  /** オブジェクトを文字列で読む (成果物の JSON。本体が読んで取り込む。利用者には URL を渡さない) */
+  getObjectText(key: string): Promise<string>
 }
 
 export function createVideoStorage(cfg: VideoStorageConfig): VideoStorage {
@@ -86,6 +90,14 @@ export function createVideoStorage(cfg: VideoStorageConfig): VideoStorage {
     },
     presignGetUrl(Key, ttlSec) {
       return getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn: ttlSec })
+    },
+    presignPutUrl(Key, ttlSec) {
+      return getSignedUrl(client, new PutObjectCommand({ Bucket, Key }), { expiresIn: ttlSec })
+    },
+    async getObjectText(Key) {
+      const r = await client.send(new GetObjectCommand({ Bucket, Key }))
+      if (!r.Body) throw new Error(`GetObject: empty body (${Key})`)
+      return r.Body.transformToString('utf-8')
     }
   }
 }

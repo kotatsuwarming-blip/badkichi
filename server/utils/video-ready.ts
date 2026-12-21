@@ -30,9 +30,17 @@ export interface ReadyOutcome {
  * ready のフック: video-analysis-job (VAJ-2) の 1 段目のジョブを作る。基盤の起動 (Modal) は VAJ-3 がジョブを拾って行う。
  * 既に動いているジョブがあれば何もしない (二重実行の防止は analysis_job_create 側)
  */
-export async function onVideoReady(service: ServiceClient, matchVideoId: string): Promise<string | null> {
+export type ReadyStarter = (service: ServiceClient, matchVideoId: string) => Promise<{ ok: true, jobId: string } | { ok: false, error: string }>
+
+/** 既定の起動: 台帳に queued を作るだけ (VAJ-2)。Nitro のルートは VAJ-3 の startServeStage を渡す (基盤の起動まで) */
+export const queueOnlyStarter: ReadyStarter = async (service, matchVideoId) => {
   const r = await createServeJob(service, { matchVideoId, by: VIDEO_UPLOAD_ACTOR })
-  if (r.ok) return r.data.id
+  return r.ok ? { ok: true, jobId: r.data.id } : { ok: false, error: r.error }
+}
+
+export async function onVideoReady(service: ServiceClient, matchVideoId: string, start: ReadyStarter = queueOnlyStarter): Promise<string | null> {
+  const r = await start(service, matchVideoId)
+  if (r.ok) return r.jobId
   if (r.error === 'active_job_exists') return null
   // ジョブが作れなくても ready 自体は成立させる (再実行は VAJ-5 の利用者操作で)。原因はイベントに残す
   await service.from('match_video_events').insert({ match_video_id: matchVideoId, kind: 'ready', actor: VIDEO_UPLOAD_ACTOR, payload: { job_error: r.error } as never })
@@ -40,7 +48,7 @@ export async function onVideoReady(service: ServiceClient, matchVideoId: string)
 }
 
 /** 条件が揃っていれば ready にする。揃っていなければ何もしない (行をそのまま返す) */
-export async function evaluateReady(service: ServiceClient, row: Row, actor = VIDEO_UPLOAD_ACTOR): Promise<ReadyOutcome> {
+export async function evaluateReady(service: ServiceClient, row: Row, actor = VIDEO_UPLOAD_ACTOR, start: ReadyStarter = queueOnlyStarter): Promise<ReadyOutcome> {
   const missing = readyMissing(toMatchVideo(row))
   if (missing.length > 0) return { row, became_ready: false, job_id: null }
 
@@ -59,7 +67,7 @@ export async function evaluateReady(service: ServiceClient, row: Row, actor = VI
     if (!h2.ok) apiError(500, 'db_error', String((h2.error as { message?: string })?.message ?? h2.error))
   }
 
-  const jobId = await onVideoReady(service, row.id)
+  const jobId = await onVideoReady(service, row.id, start)
   return { row: upd.data, became_ready: true, job_id: jobId }
 }
 
