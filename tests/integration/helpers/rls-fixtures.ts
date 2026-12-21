@@ -351,7 +351,7 @@ export const TEST_GROUP_NAME = 'UserB-Test-Group'
 /**
  * 【掃除】: 前の実行が途中で止まって (時間切れ・キャンセル) 残ったテスト用 Group を消す。
  * 固定の batch_id (`batch-a` など) を使うテストは残骸があると「duplicate」になって全部落ちる (2026-12-19 の dev の run)。
- * 1 時間より古い `UserB-Test-Group` だけを対象にし、いま走っている別の run の Group は触らない。
+ * 既定は 1 時間より古い `UserB-Test-Group` だけ (いま走っている別の run の Group は触らない)。CI は olderThanMs = 0 で全部 (同時実行は concurrency で 1 本)。
  * @returns 消した Group の数
  */
 export async function sweepStaleFixtures(client: SupabaseClient, olderThanMs = 60 * 60 * 1000): Promise<number> {

@@ -180,7 +180,7 @@ describe.skipIf(skip)('ai-draft 取り込み (applyImport): ADR-020-A3', () => {
       }
     }
     expect(results).toEqual([false, false, false, false, false, false, false, false, false, true])
-  })
+  }, 90_000) // 10 試合を順に作って取り込む (dev DB への往復 50 回超)。CI では 30 秒を超えることがある (2026-12-21)
 
   it('TC-A3-I04: 無い rally を指す予測はスキップされ、他は取り込まれる (EDGE-001)', async () => {
     const s = await applyImport(service, draft('batch-d', 'hash-d', [

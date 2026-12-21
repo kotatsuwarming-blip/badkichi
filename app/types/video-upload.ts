@@ -86,6 +86,8 @@ export interface MatchVideoView {
   active_holds: HoldKind[]
   recent_events: MatchVideoEvent[]
   last_deleted: Pick<MatchVideo, 'deleted_at' | 'delete_reason'> | null
+  /** 校正がまだ無いときの提案 (VU-4) */
+  reusable_corners: ReusableCorners | null
 }
 
 // ---------- アップロード API (server/api/videos/uploads) ----------
@@ -114,10 +116,25 @@ export interface UploadInitResponse {
 export interface UploadPartUrl { part_number: number, url: string, expires_at: string }
 export interface UploadPartsResponse { parts: UploadPartUrl[] }
 
-/** PATCH /api/videos/:id。VU-3 は区間だけ。校正 (court_corners) と ready の判定は VU-4 */
+/** PATCH /api/videos/:id。区間 (VU-3) と校正 (VU-4)。保存後にサーバーが ready を判定する (REQ-007) */
 export interface MatchVideoPatch {
   first_serve_ms?: number
   match_end_ms?: number | null
+  court_corners?: CourtCorners
+}
+
+/** PATCH の応答: 台帳の行と、ready になったときに作った解析ジョブ (VAJ-2) */
+export interface MatchVideoPatchResponse {
+  video: MatchVideo
+  became_ready: boolean
+  /** 1 段目のジョブ id (作れたとき)。既に動いているジョブがあれば null */
+  job_id: string | null
+}
+
+/** 再利用できる校正 (REQ-005): 同じ試合の前の原本か、グループの直近の原本 (解像度と向きが同じ) */
+export interface ReusableCorners {
+  source: 'previous_video' | 'group_recent'
+  corners: CourtCorners
 }
 
 // ---------- 値 (runtimeConfig.public.video、ブラウザが検査に使う) ----------

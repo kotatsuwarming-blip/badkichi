@@ -5,12 +5,13 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../app/types/supabase'
-import type { ConsentTerms, MatchVideo, MatchVideoView, UploadInitRequest, UploadInitResponse, UploadPartUrl, VideoMeta } from '../../app/types/video-upload'
+import type { ConsentTerms, CourtCorners, MatchVideo, MatchVideoPatch, MatchVideoPatchResponse, MatchVideoView, UploadInitRequest, UploadInitResponse, UploadPartUrl, VideoMeta } from '../../app/types/video-upload'
 import { storageKeyFor } from '../../app/utils/video-upload/storage-key'
 import { checkFile } from '../../app/utils/video-upload/file-check'
 import { consentComplete } from '../../app/utils/video-upload/consent'
 import { partCount } from '../../app/utils/video-upload/parts'
 import { validateSegment } from '../../app/utils/video-upload/segment'
+import { isValidCorners, pickReusableCorners, type ReusableSource } from '../../app/utils/video-upload/corners'
 import { markDeleted } from '../../app/utils/video-upload/holds'
 import type { VideoStorage } from './video-storage'
 import type { VideoServerConfig } from './video-config'
@@ -200,16 +201,44 @@ export async function abortUpload(deps: UploadDeps, row: Row): Promise<void> {
   if (del.error) apiError(500, 'db_error', del.error.message)
 }
 
-/** PATCH /api/videos/:id — 試合区間 (REQ-006)。校正と ready の判定は VU-4 */
-export async function patchSegment(service: ServiceClient, row: Row, patch: { first_serve_ms?: number, match_end_ms?: number | null }): Promise<MatchVideo> {
+/**
+ * PATCH /api/videos/:id — 試合区間 (REQ-006) と校正 (REQ-005)。保存後に ready を判定する (REQ-007、VU-4)。
+ * evaluateReady は循環 import を避けるため引数で受ける (server/utils/video-ready.ts)
+ */
+export async function patchVideo(
+  service: ServiceClient, row: Row, patch: MatchVideoPatch,
+  evaluate: (service: ServiceClient, row: Row) => Promise<{ row: Row, became_ready: boolean, job_id: string | null }>
+): Promise<MatchVideoPatchResponse> {
   if (row.status === 'uploading' || row.status === 'deleted') apiError(409, 'video.not_uploaded')
   const firstServe = patch.first_serve_ms ?? row.first_serve_ms
   const matchEnd = patch.match_end_ms === undefined ? row.match_end_ms : patch.match_end_ms
   const err = validateSegment(firstServe, matchEnd, row.duration_ms)
   if (err) apiError(400, `video.${err}`)
-  const upd = await service.from('match_videos').update({ first_serve_ms: firstServe, match_end_ms: matchEnd }).eq('id', row.id).select('*').single()
+  const update: Database['public']['Tables']['match_videos']['Update'] = { first_serve_ms: firstServe, match_end_ms: matchEnd }
+  if (patch.court_corners !== undefined) {
+    if (!isValidCorners(patch.court_corners, row.width, row.height)) apiError(400, 'video.bad_corners')
+    update.court_corners = patch.court_corners as unknown as Database['public']['Tables']['match_videos']['Update']['court_corners']
+  }
+  const upd = await service.from('match_videos').update(update).eq('id', row.id).select('*').single()
   if (upd.error || !upd.data) apiError(500, 'db_error', upd.error?.message)
-  return toMatchVideo(upd.data)
+  const outcome = await evaluate(service, upd.data)
+  return { video: toMatchVideo(outcome.row), became_ready: outcome.became_ready, job_id: outcome.job_id }
+}
+
+/** 校正の再利用の候補 (REQ-005): 同じ試合の前の原本 (削除済みを含む) と、同じグループの直近の原本 */
+async function reusableCorners(service: ServiceClient, live: Row): Promise<MatchVideoView['reusable_corners']> {
+  if (live.court_corners) return null
+  const m = await service.from('matches').select('group_id').eq('id', live.match_id).maybeSingle()
+  if (m.error || !m.data) return null
+  const [prev, group] = await Promise.all([
+    service.from('match_videos').select('court_corners, width, height, rotation, created_at').eq('match_id', live.match_id).neq('id', live.id).not('court_corners', 'is', null).order('created_at', { ascending: false }).limit(3),
+    service.from('match_videos').select('court_corners, width, height, rotation, created_at, matches!inner(group_id)').eq('matches.group_id', m.data.group_id).neq('id', live.id).not('court_corners', 'is', null).order('created_at', { ascending: false }).limit(10)
+  ])
+  const cands: ReusableSource[] = []
+  for (const r of prev.data ?? []) cands.push({ corners: r.court_corners as unknown as CourtCorners, width: r.width, height: r.height, rotation: r.rotation, created_at: r.created_at, source: 'previous_video' })
+  for (const r of group.data ?? []) cands.push({ corners: r.court_corners as unknown as CourtCorners, width: r.width, height: r.height, rotation: r.rotation, created_at: r.created_at, source: 'group_recent' })
+  const pick = pickReusableCorners(cands, { width: live.width, height: live.height, rotation: live.rotation as VideoMeta['rotation'] })
+  return pick ? { source: pick.source, corners: pick.corners } : null
 }
 
 /** GET /api/videos/by-match/:matchId — 画面向けのまとめ */
@@ -217,11 +246,12 @@ export async function viewByMatch(service: ServiceClient, matchId: string): Prom
   const live = await liveRow(service, matchId)
   if (!live) {
     const last = await service.from('match_videos').select('deleted_at, delete_reason').eq('match_id', matchId).not('deleted_at', 'is', null).order('deleted_at', { ascending: false }).limit(1).maybeSingle()
-    return { video: null, active_holds: [], recent_events: [], last_deleted: last.data ? { deleted_at: last.data.deleted_at, delete_reason: last.data.delete_reason as MatchVideo['delete_reason'] } : null }
+    return { video: null, active_holds: [], recent_events: [], last_deleted: last.data ? { deleted_at: last.data.deleted_at, delete_reason: last.data.delete_reason as MatchVideo['delete_reason'] } : null, reusable_corners: null }
   }
-  const [holds, events] = await Promise.all([
+  const [holds, events, reusable] = await Promise.all([
     service.from('match_video_holds').select('kind').eq('match_video_id', live.id).is('cleared_at', null),
-    service.from('match_video_events').select('id, kind, actor, payload, created_at').eq('match_video_id', live.id).order('seq', { ascending: false }).limit(10)
+    service.from('match_video_events').select('id, kind, actor, payload, created_at').eq('match_video_id', live.id).order('seq', { ascending: false }).limit(10),
+    reusableCorners(service, live)
   ])
   if (holds.error) apiError(500, 'db_error', holds.error.message)
   if (events.error) apiError(500, 'db_error', events.error.message)
@@ -229,6 +259,7 @@ export async function viewByMatch(service: ServiceClient, matchId: string): Prom
     video: toMatchVideo(live),
     active_holds: (holds.data ?? []).map(h => h.kind as MatchVideoView['active_holds'][number]),
     recent_events: (events.data ?? []).map(e => ({ id: e.id, kind: e.kind as MatchVideoView['recent_events'][number]['kind'], actor: e.actor, payload: e.payload as Record<string, unknown> | null, created_at: e.created_at })),
-    last_deleted: null
+    last_deleted: null,
+    reusable_corners: reusable
   }
 }
