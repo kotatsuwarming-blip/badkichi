@@ -2,7 +2,7 @@
  * セット終了・再取り込み・排他の純関数 (SSA-4 #119)。REQ-110 / 203 / 112 / 205、EDGE-108。境界値と分岐だけ
  */
 import { describe, expect, it } from 'vitest'
-import { cameraSuspect, lastRallyWinner, liveRecordedRallies, planCloseSet, staleJudgments } from '~/utils/serve-assist/set-end'
+import { lastRallyWinner, liveRecordedRallies, planCloseSet, staleJudgments } from '~/utils/serve-assist/set-end'
 import type { RallyHistoryItem } from '~/types/match-recording'
 import type { ReviewCandidate } from '~/utils/serve-assist/queue'
 
@@ -43,7 +43,7 @@ describe('planCloseSet (REQ-203 / 009)', () => {
   })
 })
 
-describe('staleJudgments (REQ-112) / liveRecordedRallies (REQ-205) / cameraSuspect (EDGE-108)', () => {
+describe('staleJudgments (REQ-112) / liveRecordedRallies (REQ-205)', () => {
   const cand = (status: ReviewCandidate['status']): ReviewCandidate => ({ id: 'c', startMs: 0, slot: 'nearR', slotRanked: null, score: 0.9, tier: 'normal', status, startPredictionId: 'p1', slotPredictionId: 'p2', endHintMs: null, box: null, rallyId: null })
   it('ラリーがあり、過去の写しがあり、いまの列に confirmed が無ければ古い。始める前 (ラリー無し) や写し無しは古くない', () => {
     expect(staleJudgments([rally(1)], [cand('open')], 2)).toBe(true)
@@ -55,10 +55,5 @@ describe('staleJudgments (REQ-112) / liveRecordedRallies (REQ-205) / cameraSuspe
     const ids = new Map([[1, 'r1'], [2, 'r2']])
     expect(liveRecordedRallies([rally(1), rally(2)], n => ids.get(n), new Set(['r1'])).map(r => r.rallyNumber)).toEqual([2])
     expect(liveRecordedRallies([rally(3)], n => ids.get(n), new Set())).toEqual([]) // id が引けないラリーは数えない
-  })
-  it('3 回続けてチーム違いで疑う', () => {
-    expect(cameraSuspect(2)).toBe(false)
-    expect(cameraSuspect(3)).toBe(true)
-    expect(cameraSuspect(1, 1)).toBe(true)
   })
 })

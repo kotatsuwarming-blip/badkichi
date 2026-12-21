@@ -19,7 +19,7 @@ import { buildCandidateQueue, nextCandidate, remainingCount, type ReviewCandidat
 import { slotToTeamSide, compareServe, type TeamSide, type ServeMismatch } from '~/utils/serve-assist/slot'
 import { previousPointWinner, stateForNextRally, type ServeDecision } from '~/utils/serve-assist/decision'
 import { persistServeDecision, persistReject, persistManualServe, undoServe, loadReviewSource, closeSet as persistCloseSet, archiveSetRallies } from '~/utils/serve-assist/persist'
-import { planCloseSet, staleJudgments, liveRecordedRallies, cameraSuspect as isCameraSuspect, type CloseSetBlock } from '~/utils/serve-assist/set-end'
+import { planCloseSet, staleJudgments, liveRecordedRallies, type CloseSetBlock } from '~/utils/serve-assist/set-end'
 import {
   DEFAULT_GAP_SETTINGS, gapPosition, measureGap, exceedsGap, intervalSuspicion, mismatchSuspicion, duplicateSetup, duplicateSuspicion,
   countCheck, rankGaps, candidatesIn, addSuspicion, setSuspicionStatus, closeSuspicionsCovering, openSuspicionAt, suspicionId,
@@ -100,9 +100,6 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   const liveRallies = ref<RallyHistoryItem[]>([])
   /** 再取り込みで判断が古い (REQ-112)。人が「やり直す / 続ける」を選ぶまで立つ */
   const stale = ref(false)
-  /** 続けてチーム違いの候補が出た回数 (EDGE-108)。同じ候補の再提示では数えない */
-  const teamMismatchStreak = ref(0)
-  let lastCountedCandidateId: string | null = null
   const closedWinner = ref<Team | null>(null)
 
   // ---- 導出 ----
@@ -176,7 +173,6 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   /** 疑い区間の中の候補 (低しきい値を含む、REQ-103) */
   const rangeCandidates = computed(() => activeSuspicion.value ? candidatesIn(queue.value, activeSuspicion.value.fromMs, activeSuspicion.value.toMs, offsetMs.value) : [])
   const unresolved = computed(() => suspicions.value.filter(s => s.status === 'open'))
-  const cameraSuspect = computed(() => isCameraSuspect(teamMismatchStreak.value))
   /** 候補 0 件 (EDGE-202): 開始はできるが全部手動追加 */
   const zeroCandidates = computed(() => !!importCounts.value && importCounts.value.normal + importCounts.value.low === 0)
 
@@ -308,7 +304,6 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       }
       // 再取り込み (REQ-112): 記録を始めた後に候補が置き換わっていれば、人に確認してから捨てる。始める前なら黙って最新 (loadQueue が最新を読む)
       stale.value = staleJudgments(history.value, queue.value, copiesCount)
-      teamMismatchStreak.value = 0
       closedWinner.value = null
       status.value = current.value ? 'ready' : 'done'
       startCandidate()
@@ -336,12 +331,6 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     playbackMs.value = currentPlaybackMs.value
     override.value = false
     events = [{ t: now(), kind: 'focus' }]
-    // 最初の候補が続けてチーム違いなら、カメラの手前チームの設定を疑う (EDGE-108)。一致が出たら数え直す
-    if (c && detected.value && c.id !== lastCountedCandidateId) {
-      lastCountedCandidateId = c.id
-      if (mismatch.value === 'team') teamMismatchStreak.value += 1
-      else if (mismatch.value === 'none') teamMismatchStreak.value = 0
-    }
     // 間隔の疑い (REQ-102) は候補を出した時点で自動に足す。疑い区間から選んだ候補では足さない
     const g = gap.value
     const prev = prevRally.value
@@ -658,7 +647,6 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     // 次のセットは両チームがエンドを替えるので、カメラの手前チームは前のセットの開始時の逆を既定にする (V で直せる)
     const prevStart = currentSet.value?.cameraNearTeamAtStart ?? cameraNearTeam.value
     if (prevStart) cameraNearTeam.value = prevStart === 'A' ? 'B' : 'A'
-    lastCountedCandidateId = null
     currentSet.value = null
     gameState.value = null
     history.value = []
@@ -671,7 +659,6 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   function toggleCourtChange(): void {
     if (!cameraNearTeam.value) return
     cameraNearTeam.value = cameraNearTeam.value === 'A' ? 'B' : 'A'
-    teamMismatchStreak.value = 0
     servingTeam.value = detected.value?.team ?? servingTeam.value
     if (!canChooseTeam.value && gameState.value) servingTeam.value = gameState.value.servingTeam
     activity()
@@ -726,7 +713,7 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     gapSettings, gap, intervalNote, currentSuspicion, duplicate, suspicions, unresolved, activeSuspicion, rangeCandidates, pinned,
     finalScore, count, gapRanges,
     // セット終了・再取り込み・排他 (SSA-4)
-    closePlan, closedWinner, stale, liveRallies, cameraSuspect, zeroCandidates,
+    closePlan, closedWinner, stale, liveRallies, zeroCandidates,
     load, configureSet, closeSet, startNextSet, toggleCourtChange, redoSetForReimport, keepJudgments,
     setServingTeam, toggleServingTeam, setOverride, nudge, setPlaybackMs, resetTime, activity, visibility,
     confirm, confirmLet, reject, undo,
