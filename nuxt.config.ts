@@ -21,7 +21,32 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
 
   runtimeConfig: {
+    // video-upload (VU-3、ADR-010 追補 2026-12-08): 本体で初めてのサーバー処理。
+    // 秘密は Vercel の Encrypted env / CI Secrets でだけ渡す (NUXT_VIDEO_S3_ENDPOINT / _BUCKET / _ACCESS_KEY_ID / _SECRET_ACCESS_KEY)。
+    // .env.* には書かない (feedback_strict_secret_policy)。値の根拠は docs/design/video-upload/architecture.md §値
+    video: {
+      s3Endpoint: '',
+      s3Bucket: '',
+      s3AccessKeyId: '',
+      s3SecretAccessKey: '',
+      maxBytes: 4 * 1024 ** 3, // 4 GiB (REQ-404)
+      maxDurationMs: 3 * 3600_000, // 3 時間 (REQ-404)
+      partSizeBytes: 32 * 1024 ** 2, // 32 MiB (R2 の最小 5 MiB、4 GiB で 128 パート)
+      uploadTtlHours: 24, // REQ-102
+      partUrlTtlSec: 3600, // パートの署名 URL は 1 時間
+      signedUrlTtlSec: 43_200, // 読み取りの署名 URL は 12 時間 (NFR-102、VU-4)
+      graceDays: 7, // REQ-103
+      staleDays: 90, // REQ-104
+      learningDefaultOn: true // REQ-002 (4) / REQ-009。公開前に見直す
+    },
     public: {
+      // ブラウザ側の検査 (REQ-404 / EDGE-001) と同意の既定値 (REQ-002 (4))。上と同じ値
+      video: {
+        maxBytes: 4 * 1024 ** 3,
+        maxDurationMs: 3 * 3600_000,
+        partSizeBytes: 32 * 1024 ** 2,
+        learningDefaultOn: true
+      },
       sentry: {
         dsn: ''
       },

@@ -220,3 +220,14 @@ migration `20261213120000_video_upload_match_videos.sql` は本設計の DDL を
 | hold を `match_videos` の jsonb 列に持つ | 付け外しの履歴 (誰がいつ) を REQ-008 が求める。表の方が照合も簡単 |
 | `correction` を候補の取り込み時に付ける | `ready` 直後〜取り込みまでの間に hold が 0 になり削除予定が立つ隙間ができる。`ready` で付ける方が単純 |
 | 削除の定期ジョブ + 漏れ検知を最初から作る | NFR-301 は保留 (作者 2026-12-06)。Vercel Cron の 1 日 1 回の purge だけにする |
+
+## 実装での差分 (VU-3 #134、2026-12-21) 🔵
+
+- **完了 (`POST /api/videos/uploads/:id/complete`) はパートの一覧をバケットの `ListParts` から取る。** 設計ではブラウザが ETag の列を送る形だったが、再開 (REQ-101) で前の回の ETag を持っていないため、サーバーが一覧を取って `CompleteMultipartUpload` する。本文は不要 (送られても無視)。パート数が合わなければ `video.parts_incomplete`、大きさが合わなければオブジェクトと行を消して `video.size_mismatch` (やり直し)。
+- サーバールートの共通処理は `server/utils/video-auth.ts` (`requireMatchMember` / `requireVideoMember`: 利用者 401 → 試合 404 → メンバー 403 → service role)。エラーは `createError({ statusCode, statusMessage: code, data: { code } })` で、`code` は i18n の `video.errors.*` に対応。
+- バケットの操作は `server/utils/video-storage.ts` の `createVideoStorage(cfg)` (設定を引数で受け、統合テストが dev バケットに対して直接呼ぶ)。サーバールートは `useVideoStorage()` (runtimeConfig。鍵が無ければ 503 `video.storage_not_configured`)。
+- 台帳の操作 (開始・再開・重複・置き換え・完了・取りやめ・区間・画面向けのまとめ) は `server/utils/video-upload.ts` に集め、ルートは薄い。`PATCH /api/videos/:id` は区間だけ (校正と `ready` は VU-4 がここに足す)。
+- 同じ md5 のオブジェクトが既にあるときの `uploaded` 扱いは、`HeadObject` の大きさが申告と一致するときだけ。
+- メタデータは `mediainfo.js` (WASM、ヘッダだけ)、md5 は `hash-wasm`。どちらも動的 import でブラウザだけが読む (`app/utils/video-upload/browser.ts`)。
+- 値は `runtimeConfig.video` (サーバー) と `runtimeConfig.public.video` (ブラウザの検査と同意の既定値) の 2 か所に同じ値を置く。`partUrlTtlSec` (1 時間) を追加。
+- 試合区間は `<video>` でローカルの File を再生して「ここ」で取る。ファイルが手元に無いとき (開き直し) は秒数を直接入れる。

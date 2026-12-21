@@ -11,7 +11,8 @@
  *   セキュリティ・個人情報: マイグレーションの POLICY / GRANT / REVOKE / SECURITY DEFINER、server/api、認証、法務・同意の文言、ワークフロー、ハーネスの権限
  *   取り消せない変更: マイグレーションの DROP / DELETE / UPDATE / TRUNCATE / 型変更、既存マイグレーションの改変
  *   ストーリーが曖昧: docs/spec の user-stories.md / requirements.md / acceptance-criteria.md の変更 (ストーリーと要件は人の所有)
- * 「(b) 🟡🔴 を推測で埋めた」「(c) 受け入れ条件に無い画面」「(d) 体験を変える既定値」は機械では見えないので、実行係が自己申告でラベルを付ける。
+ * 「(b) 🟡🔴 を推測で埋めた」「(c) 受け入れ条件に無い画面」「(d) 体験を変える既定値」は機械では見えないので、実行係が自己申告でラベルを付ける
+ *   (既に利用者が使っている機能の挙動を変えるときだけ human。新機能の中の既定値は auto。ADR-003 決定 10)。
  * 本スクリプトは「auto と言っているのに機械で human の信号がある」を止めるだけ (human と言っていれば常に通す)。
  */
 import { readFileSync } from 'node:fs'
