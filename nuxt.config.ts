@@ -39,6 +39,21 @@ export default defineNuxtConfig({
       staleDays: 90, // REQ-104
       learningDefaultOn: true // REQ-002 (4) / REQ-009。公開前に見直す
     },
+    // video-analysis-job (VAJ-3): 解析ワーカーの基盤 (Modal) とコールバック。秘密は env だけ
+    // (NUXT_ANALYSIS_PROVIDER_API_KEY / NUXT_ANALYSIS_CALLBACK_SECRET / NUXT_ANALYSIS_CALLBACK_BASE_URL / NUXT_ANALYSIS_PROVIDER_ENDPOINT)
+    analysis: {
+      provider: 'modal', // modal | fake (CI の統合テストは fake)
+      providerEndpoint: '', // Modal の web endpoint (badkichi-ai がデプロイする run_job の URL)
+      providerApiKey: '', // Modal の `<token id>:<token secret>`
+      callbackSecret: '', // ジョブトークンの HMAC (NFR-102)
+      callbackBaseUrl: '', // ワーカーから見た本体の URL (Production: https://badkichi.vercel.app)
+      signedUrlTtlSec: 43_200, // 動画の GET と成果物の PUT の署名 URL (12 時間)
+      progressIntervalSec: 30, // NFR-002
+      gpuPricePerSec: 0.000167, // T4 $0.6/h の桁 (REQ-303。運用で更新)
+      etaFactor: 1.5 // NFR-202 (VAJ-5)
+    },
+    // Vercel Cron / 内部ルートの合言葉 (NUXT_CRON_SECRET。video-upload の purge と共通)
+    cronSecret: '',
     public: {
       // ブラウザ側の検査 (REQ-404 / EDGE-001) と同意の既定値 (REQ-002 (4))。上と同じ値
       video: {

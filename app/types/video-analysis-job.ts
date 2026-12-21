@@ -1,6 +1,6 @@
 /**
  * video-analysis-job の型 (VAJ-1 設計 docs/design/video-analysis-job/interfaces.ts の台帳の部分。VAJ-2 #137)
- * ワーカー契約 v1 の型 (WorkerJobInput など) は VAJ-3 で足す
+ * ワーカー契約 v1 の型 (WorkerJobInput など) は VAJ-3 (#138) で追加。docs/design/video-analysis-job/worker-contract-v1.md
  */
 import type { CourtCorners, VideoMeta } from './video-upload'
 
@@ -113,4 +113,62 @@ export interface AnalysisUsageRow {
   done_count: number
   gpu_sec: number | null
   cost_estimate: number | null
+}
+
+// ---------- ワーカー契約 v1 (VAJ-3)。docs/design/video-analysis-job/worker-contract-v1.md ----------
+
+export const WORKER_CONTRACT_VERSION = 1 as const
+
+/** 特徴量のファイル名 (署名 PUT URL を名前ごとに渡す。契約 §1 の `features_prefix_put` テンプレートの代わり) */
+export const FEATURE_FILE_NAMES = ['pose.parquet', 'shuttle.parquet', 'court.json', 'audio_onsets.parquet', 'identity.parquet'] as const
+export type FeatureFileName = typeof FEATURE_FILE_NAMES[number]
+
+export interface WorkerJobInput {
+  contract_version: 1
+  job_id: string
+  stage: AnalysisStage
+  video: {
+    /** 原本の署名 GET URL (12 時間)。最初に全部取得する */
+    url: string
+    expires_at: string
+    duration_ms: number
+    fps: number
+    width: number
+    height: number
+    rotation: number
+    content_md5: string
+  }
+  court_corners: CourtCorners
+  segment: { from_ms: number, to_ms: number } | null
+  segments: RallySegment[] | null
+  camera_near_team: 'A' | 'B' | null
+  players: PlayerBox[] | null
+  /** 1 段目の特徴量のマニフェスト (署名 GET)。2 段目で任意 */
+  features_from: { manifest_url: string } | null
+  requested_outputs: RequestedOutput[]
+  outputs: {
+    /** analysis/<job_id>/ */
+    prefix: string
+    put_urls: {
+      candidates: string | null
+      draft: string | null
+      features_manifest: string | null
+      /** 特徴量のファイルごとの署名 PUT URL (名前は FEATURE_FILE_NAMES) */
+      features: Partial<Record<FeatureFileName, string>> | null
+      log: string
+    }
+    expires_at: string
+  }
+  callback: { base_url: string, token: string }
+  limits: { deadline_at: string, progress_interval_sec: number }
+}
+
+export interface WorkerProgress { processed_ms: number }
+export type WorkerFailureKind = Exclude<AnalysisErrorKind, 'timeout' | 'provider'>
+export interface WorkerFailure { error_kind: WorkerFailureKind, detail: string }
+
+/** 完了処理の結果 (complete の応答) */
+export interface CompleteJobResult {
+  status: 'done'
+  imported: Record<string, unknown> | null
 }
