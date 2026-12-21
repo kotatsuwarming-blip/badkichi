@@ -88,8 +88,13 @@ describe.skipIf(skip)('抜けの手動追加の保存 (persistManualServe): SSA-
     expect(prev.data).toEqual({ point_winner: 'B', is_point_confirmed: true })
 
     // 取り消し (REQ-010): 2 本目を消し、1 本目の得点者を外す
-    const u = await undoServe(userA, { rallyId: r2.data.rallyId, shotId: r2.data.shotId, overrideId: null, prevRallyId: r1.data.rallyId })
+    const u = await undoServe(userA, { matchId, rallyId: r2.data.rallyId, shotId: r2.data.shotId, overrideId: null, prevRallyId: r1.data.rallyId, candidate: null })
     expect(u.ok).toBe(true)
+    // ADL-5: 手動追加の取り消しは rally の 3 項目に prediction_id null の void
+    const voids = await userA.from('human_resolutions').select('field, prediction_id, value').eq('match_id', matchId).eq('target_id', r2.data.rallyId).eq('kind', 'void').order('field')
+    expect(voids.data!.map(v => [v.field, v.prediction_id, v.value])).toEqual([['server_position', null, null], ['serving_team', null, null], ['start_ms', null, null]])
+    const exported = await service.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    expect(exported.data!.some(r => r.target_id === r2.data.rallyId)).toBe(false)
     const after = await userA.from('rallies').select('id, point_winner, is_point_confirmed').eq('set_id', setId).is('deleted_at', null)
     expect(after.data).toEqual([{ id: r1.data.rallyId, point_winner: null, is_point_confirmed: false }])
   })
