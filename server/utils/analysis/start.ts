@@ -55,6 +55,7 @@ export async function buildWorkerInput(deps: StartDeps, job: AnalysisJob): Promi
   return {
     contract_version: WORKER_CONTRACT_VERSION,
     job_id: job.id,
+    match_id: job.match_id,
     stage: job.stage,
     video: { url: video.url, expires_at: video.expires_at, ...job.input.video },
     court_corners: job.input.court_corners,

@@ -126,6 +126,8 @@ export type FeatureFileName = typeof FEATURE_FILE_NAMES[number]
 export interface WorkerJobInput {
   contract_version: 1
   job_id: string
+  /** 取り込み先の試合 (2 段目の draft.json の match_id。契約 v1 への任意項目の追加、2026-12-22) */
+  match_id: string
   stage: AnalysisStage
   video: {
     /** 原本の署名 GET URL (12 時間)。最初に全部取得する */
