@@ -235,3 +235,12 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - **完了処理** (`complete.ts`): マニフェストの検査 (版、要求した成果物の揃い、**キーが `analysis/<job_id>/` の下か**) → `output_received` イベント → 成果物を service role で読み sha256 を照合 → 1 段目は `importCandidates` (batch_id = job_id、`ai_model_version` は候補ファイルの `source.model_version` が優先、無ければ `worker_version`)、2 段目は `applyImport` → `imported` イベント → `done` (outputs、duration_sec、gpu_sec、cost_estimate = gpu_sec × `gpuPricePerSec`)。検査や照合に失敗したら `failed` にして 422 を返す。
 - **掃除** (`POST|GET /api/internal/analysis/sweep`): `x-cron-secret` か `Authorization: Bearer` (Vercel Cron は `CRON_SECRET` を Bearer で送るので、Vercel の env `CRON_SECRET` と `NUXT_CRON_SECRET` に同じ値を入れる)。`vercel.json` の `crons` に 1 日 1 回 (18:00 UTC = 03:00 JST)。
 - `renew-urls` は作っていない (12 時間で足りる見込み。必要になったら)。運営者の手動 fail と再実行の利用者ルートは VAJ-5。
+
+## 実装での差分 (VAJ-4 #139、2026-12-21) 🔵
+
+- **起動の契機**: ラリー確認で**セットを閉じた**とき (`useRallyReview.closeSet` 成功後、`onSetClosed` → `POST /api/analysis/jobs { match_id, stage: 'shots', set_id }`)。best effort で、起動に失敗しても閉じる操作は成立する (再実行は VAJ-5)。
+- **区間** (`buildShotsSegments`): そのセットの未削除ラリーのうち打刻 (`video_start_timestamp_ms`) のあるものを打刻順に並べ、開始 = 打刻、終了 = 次の打刻 (最後は +15 秒、動画の末尾で切る)。`serving_team` を添える。`server_slot` は rallies に無いので渡さない。
+- **特徴量の再利用**: 同じ原本の 1 段目で `done` かつ `outputs.files.features` があれば `features_from_job_id` に入れ、要求する出力は `draft` だけ。無ければ `draft` + `features` (動画から)。
+- **原本が ready でなければ起こさない** (v1)。契約の `video.url` が必須のため。REQ-004 の「原本が消えても特徴量で動く」は、特徴量だけで完走できるワーカーができてから `video.url` を任意にする。
+- `POST /api/analysis/jobs` は `stage: 'serve'` も受ける (再実行の口。画面の導線は VAJ-5)。
+- 完了処理の 2 段目は `parseDraftJson` + `match_id` / `batch_id` の照合 (VAJ-3 の security-review) のまま。該当ラリーの下書きだけが入り、確定済みの値は `applyImport` の規則で上書きされない (REQ-103)。
