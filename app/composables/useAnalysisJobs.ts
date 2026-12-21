@@ -5,8 +5,9 @@
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { AnalysisJob } from '~/types/video-analysis-job'
+import type { PublicOutputs } from '~/utils/video-analysis-job/status'
 
-export type JobPublic = Omit<AnalysisJob, 'error_detail' | 'cost_estimate' | 'gpu_sec'>
+export type JobPublic = Omit<AnalysisJob, 'error_detail' | 'cost_estimate' | 'gpu_sec' | 'outputs'> & { outputs: PublicOutputs }
 export interface JobsByMatch {
   jobs: JobPublic[]
   latest: { serve: JobPublic | null, shots: JobPublic | null }

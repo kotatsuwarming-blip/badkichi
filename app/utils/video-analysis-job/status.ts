@@ -51,8 +51,17 @@ export function unseenCompletion(events: Array<{ kind: string, created_at: strin
   return { kind: latest.kind as 'done' | 'failed', at: latest.created_at }
 }
 
-/** 利用者向けの応答から運営者だけの列を落とす (REQ-303) */
-export function stripOperatorFields<T extends Partial<AnalysisJob>>(j: T): Omit<T, 'error_detail' | 'cost_estimate' | 'gpu_sec'> {
-  const { error_detail: _d, cost_estimate: _c, gpu_sec: _g, ...rest } = j
-  return rest
+/** 利用者に見せる outputs: 候補の件数と警告だけ (マニフェストの gpu_sec / duration_sec / worker_version / キーは出さない) */
+export type PublicOutputs = { files: { candidates: { counts: Record<string, number> | null } | null }, warnings: string[] } | null
+
+export function publicOutputs(outputs: unknown): PublicOutputs {
+  const m = outputs as AnalysisOutputManifest | null | undefined
+  if (!m) return null
+  return { files: { candidates: m.files?.candidates ? { counts: m.files.candidates.counts ?? null } : null }, warnings: m.warnings ?? [] }
+}
+
+/** 利用者向けの応答から運営者だけの列を落とす (REQ-303)。outputs も公開用の形に絞る */
+export function stripOperatorFields<T extends Partial<AnalysisJob>>(j: T): Omit<T, 'error_detail' | 'cost_estimate' | 'gpu_sec' | 'outputs'> & { outputs: PublicOutputs } {
+  const { error_detail: _d, cost_estimate: _c, gpu_sec: _g, outputs, ...rest } = j
+  return { ...rest, outputs: publicOutputs(outputs) }
 }
