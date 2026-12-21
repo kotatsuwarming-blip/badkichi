@@ -225,3 +225,13 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - 候補ファイルの手動登録 (旧 REQ-302) は作らない (運営が手で入る経路は無い。作者決定 2026-12-13)。Issue #137 の完了条件に残っていた項目はこの理由で対象外。
 - TS: `app/utils/video-analysis-job/jobs.ts` (`buildServeInput` 純関数 = 入力の写し、区間 = first_serve − 5 秒 〜 match_end か末尾。`createServeJob` / `transitionJob` / `progressJob` / `sweepTimeouts` / `analysisUsage` の包み)、型 `app/types/video-analysis-job.ts` と `app/types/video-upload.ts` (設計の interfaces.ts の台帳の部分)。例外の文言 `'<code>: ...'` を `jobErrorCode` で読み替える。
 - `server/api/analysis/**` のルートと `runtimeConfig.analysis` は VAJ-3 / VAJ-5 で。本単位は SQL 関数 + 包みまで (VU-2 と同じ切り方)。
+
+## 実装での差分 (VAJ-3 #138、2026-12-21) 🔵
+
+- **起動の入口**: `server/utils/analysis/start.ts` の `startServeStage(deps, matchVideoId, by)` = `createServeJob` (queued、VAJ-2) → `launchJob` (`buildWorkerInput` → `provider.startJob` → `running`)。video-upload の `evaluateReady` は起動の関数を引数で受け (`ReadyStarter`)、Nitro のルートが `startServeStage` を渡す。統合テストは queued だけの既定のまま。
+- **基盤の設定が無ければ queued のまま** (`providerConfigured`)。本番に Modal の鍵 (#202) が入るまでジョブは溜まる。入った後に溜まった queued を起動する口は VAJ-5 の再実行で (本 PR では `launchJob` を関数として置くだけ)。
+- **Modal の呼び方** (`provider.ts`): badkichi-ai がデプロイする web endpoint に `POST <endpoint>/jobs { input, timeout_sec }` → `{ call_id }`、`POST <endpoint>/jobs/<call_id>/cancel`。認証は Modal の proxy auth (`Modal-Key` / `Modal-Secret`、鍵は `<token id>:<token secret>`)。SDK は使わない (Node から Python 関数を spawn する公式の口が無い)。ワーカー側の endpoint の実装は badkichi-ai (#142 の扱い)。
+- **特徴量の PUT URL** は `features_prefix_put` のテンプレートではなく、ファイル名ごと (`FEATURE_FILE_NAMES`: pose / shuttle / court / audio_onsets / identity) に署名 URL を渡す (S3 の署名はキーを固定するため)。契約 v1 §1 の 🟡 を確定。
+- **完了処理** (`complete.ts`): マニフェストの検査 (版、要求した成果物の揃い、**キーが `analysis/<job_id>/` の下か**) → `output_received` イベント → 成果物を service role で読み sha256 を照合 → 1 段目は `importCandidates` (batch_id = job_id、`ai_model_version` は候補ファイルの `source.model_version` が優先、無ければ `worker_version`)、2 段目は `applyImport` → `imported` イベント → `done` (outputs、duration_sec、gpu_sec、cost_estimate = gpu_sec × `gpuPricePerSec`)。検査や照合に失敗したら `failed` にして 422 を返す。
+- **掃除** (`POST|GET /api/internal/analysis/sweep`): `x-cron-secret` か `Authorization: Bearer` (Vercel Cron は `CRON_SECRET` を Bearer で送るので、Vercel の env `CRON_SECRET` と `NUXT_CRON_SECRET` に同じ値を入れる)。`vercel.json` の `crons` に 1 日 1 回 (18:00 UTC = 03:00 JST)。
+- `renew-urls` は作っていない (12 時間で足りる見込み。必要になったら)。運営者の手動 fail と再実行の利用者ルートは VAJ-5。
