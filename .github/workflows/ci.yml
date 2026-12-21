@@ -335,4 +335,6 @@ jobs:
       - name: merge-gate (ラベルと信号の突き合わせ)
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: node scripts/harness/merge-gate.mjs --labels "$LABELS" --diff diff.patch < changed.txt
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # --base: package.json は依存の名前の差で、鍵の名前は base に無いものだけを cost とする (HARNESS-9)
+        run: node scripts/harness/merge-gate.mjs --labels "$LABELS" --diff diff.patch --base "$BASE" < changed.txt
