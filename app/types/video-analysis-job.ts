@@ -145,8 +145,8 @@ export interface WorkerJobInput {
   segments: RallySegment[] | null
   camera_near_team: 'A' | 'B' | null
   players: PlayerBox[] | null
-  /** 1 段目の特徴量のマニフェスト (署名 GET)。2 段目で任意 */
-  features_from: { manifest_url: string } | null
+  /** 1 段目の特徴量 (署名 GET)。2 段目で任意。`files` はファイル名ごとの署名 GET URL (VAJ-3c: 2 段目がラリーの終わりを pose から決めるために要る。任意項目の追加、契約 v1 のまま) */
+  features_from: { manifest_url: string, files?: Partial<Record<FeatureFileName, string>> } | null
   requested_outputs: RequestedOutput[]
   outputs: {
     /** analysis/<job_id>/ */

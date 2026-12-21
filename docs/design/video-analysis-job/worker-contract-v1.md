@@ -58,7 +58,7 @@
 | `segments[]` | 2 段目で ○ | 確定した rally の区間。`{ rally_id, from_ms, to_ms, serving_team?, server_slot? }`。`to_ms` は次の rally の `from_ms` か終了の参考値、最後は `+15000` を上限 🟡 |
 | `camera_near_team` | | セット設定の手前チーム (スロット → チームの参考。出力はスロットのまま) |
 | `players[]` | | `{ box: [x1,y1,x2,y2], player_id, team, position }`。最初のサーブ時点の 4 人の枠と選手の対応 (serve-start-assist REQ-304)。無ければ打者は `hit_player_id` を出さずスロットで返す |
-| `features_from` | | 1 段目の特徴量のマニフェストの署名 GET URL。あれば動画の再取得・再検出を省いてよい 🟡 |
+| `features_from` | | 1 段目の特徴量のマニフェストの署名 GET URL (`manifest_url`) と、ファイル名ごとの署名 GET URL (`files`、`FEATURE_FILE_NAMES` の名前。2026-12-22 追加、任意)。あれば動画の再取得・再検出を省いてよい 🟡。2 段目はこの `pose.parquet` + `court.json` からラリーの終わりを推定する (VAJ-3c) |
 | `requested_outputs[]` | ○ | `candidates` (1 段目) / `draft` (2 段目) / `features`。要求されたものは必ず出す (出せなければ `fail`) |
 | `outputs.put_urls` | ○ | 成果物ごとの署名 PUT URL。`features_prefix_put` は `{name}` を置き換えて使うテンプレート 🟡 (実装で「名前の一覧を先に要求」に変える余地) |
 | `callback` | ○ | 進捗・完了・失敗の送り先とトークン |
