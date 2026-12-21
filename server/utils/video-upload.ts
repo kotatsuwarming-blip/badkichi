@@ -216,7 +216,7 @@ export async function patchVideo(
   if (err) apiError(400, `video.${err}`)
   const update: Database['public']['Tables']['match_videos']['Update'] = { first_serve_ms: firstServe, match_end_ms: matchEnd }
   if (patch.court_corners !== undefined) {
-    if (!isValidCorners(patch.court_corners, row.width, row.height)) apiError(400, 'video.bad_corners')
+    if (!isValidCorners(patch.court_corners, row.width, row.height) || patch.court_corners.frame_ms > row.duration_ms) apiError(400, 'video.bad_corners')
     update.court_corners = patch.court_corners as unknown as Database['public']['Tables']['match_videos']['Update']['court_corners']
   }
   const upd = await service.from('match_videos').update(update).eq('id', row.id).select('*').single()
