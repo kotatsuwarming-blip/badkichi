@@ -253,7 +253,8 @@
     },
     "playerALabel": "Player A",
     "playerBLabel": "Player B",
-    "review": "Review"
+    "review": "Review",
+    "video": "Video"
   },
   "record": {
     "back": "Back",
@@ -865,6 +866,107 @@
       "ratio": "{ratio}× expected",
       "openRange": "Open this range",
       "closeHint": "Closing the set (deciding the winner) comes in the next cycle."
+    }
+  },
+  "video": {
+    "title": "Upload video (for analysis)",
+    "back": "Back to matches",
+    "intro": "Upload the match video and the AI drafts serves and rallies. Playback still uses YouTube.",
+    "guide": {
+      "title": "How to shoot",
+      "p1": "Fix the camera behind the court, high up (tripod)",
+      "p2": "Frame the whole court including the near line, with room above",
+      "p3": "Shoot in landscape",
+      "p4": "Do not move the camera during the match",
+      "more": "Details",
+      "details": "Recommended: 1920×1080, 60 fps, landscape, one file per match (limits 4 GB, 3 hours). Shooting from the side, from the floor, in portrait, or moving the camera breaks the analysis."
+    },
+    "consent": {
+      "title": "Before uploading (4 points of consent)",
+      "upload": "The video of this match will be uploaded to badkichi's servers.",
+      "analyze": "The uploaded video is analyzed on the server to draft rallies and shots. Numeric data from the analysis and your confirmations and corrections are used to improve accuracy.",
+      "delete_after_input": "When input is finished and there is no reason to keep it, the video is deleted from the server (after a 7-day grace period).",
+      "learning_opt_in": "Also allow the video itself (footage) to be used to improve (train) the analysis model. You can withdraw at any time.",
+      "privacy_link": "See the privacy policy, section \"Match video\", for details.",
+      "submit": "Agree and start upload"
+    },
+    "file": {
+      "label": "Video file (mp4 / mov / webm)",
+      "select": "Choose a file",
+      "info": "{duration} · {size} · {width}×{height} · {fps} fps",
+      "replaceWarning": "This match already has a video. Uploading a new one deletes and replaces the previous video.",
+      "resumeHint": "If the upload stops, choose the same file again to resume."
+    },
+    "phase": {
+      "checking": "Checking the file",
+      "hashing": "Computing the content hash",
+      "initializing": "Preparing the upload",
+      "uploading": "Uploading {done} / {total}",
+      "completing": "Finishing",
+      "uploaded": "Upload complete"
+    },
+    "actions": {
+      "cancel": "Pause",
+      "discard": "Discard",
+      "replace": "Replace with another video",
+      "replaceCancel": "Keep the current video"
+    },
+    "segment": {
+      "title": "Match segment",
+      "hint": "Play the video and press \"Here\" at the first serve and at the end of the match. First serve is required; match end is optional (defaults to the end of the video).",
+      "firstServe": "First serve",
+      "matchEnd": "Match end",
+      "here": "Here",
+      "clear": "Clear",
+      "seconds": "s",
+      "save": "Save segment",
+      "saved": "Segment saved",
+      "noLocalFile": "To play the video, choose the uploaded file again above (or type the seconds directly)."
+    },
+    "status": {
+      "label": "Status",
+      "uploading": "Uploading",
+      "uploaded": "Uploaded (calibration and segment lead to analysis)",
+      "ready": "Ready for analysis",
+      "deleted": "Deleted",
+      "learningOn": "Footage may be used for training.",
+      "learningOff": "Footage is not used for training (confirmations and numeric data are)."
+    },
+    "deleted": {
+      "notice": "The video was deleted on {date} (reason: {reason}). Upload it again to re-run the analysis."
+    },
+    "delete": {
+      "reason": {
+        "no_hold": "input completed",
+        "stale": "no input for 90 days",
+        "user_request": "user request",
+        "replaced": "replaced by a new video",
+        "upload_expired": "upload never completed",
+        "group_deleted": "group deleted"
+      }
+    },
+    "errors": {
+      "unsupported_format": "Choose a video file (mp4 / mov / webm).",
+      "too_large": "The file is too large (limit {max}).",
+      "too_long": "The video is too long (limit {max}).",
+      "unreadable": "Could not read this video. Convert it to mp4 (H.264) and try again.",
+      "consent_required": "Please tick the three required consent items.",
+      "upload_failed": "Upload failed. Choose the same file again to resume.",
+      "not_uploading": "This upload has already finished or was cancelled.",
+      "parts_incomplete": "Some parts are missing. Choose the same file again to send the rest.",
+      "size_mismatch": "The uploaded size does not match. Please upload again.",
+      "bad_request": "Invalid input.",
+      "bad_part_range": "Invalid input.",
+      "not_uploaded": "The upload is not complete.",
+      "storage_not_configured": "Video storage is not configured in this environment.",
+      "first_serve_required": "Enter the time of the first serve.",
+      "first_serve_out_of_range": "The first serve is outside the video.",
+      "match_end_out_of_range": "The match end is outside the video.",
+      "match_end_before_first_serve": "The match end must be after the first serve.",
+      "unauthorized": "Please sign in.",
+      "forbidden": "You cannot modify this match.",
+      "not_found": "Match not found.",
+      "server_not_configured": "The server is not configured in this environment (service role key missing)."
     }
   }
 }

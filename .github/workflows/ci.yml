@@ -266,6 +266,11 @@ jobs:
       NUXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       NUXT_PUBLIC_SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
       NUXT_SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      # video-upload (VU-3): dev バケット (Cloudflare R2) の鍵。無ければ storage の統合テストは skip
+      NUXT_VIDEO_S3_ENDPOINT: ${{ secrets.NUXT_VIDEO_S3_ENDPOINT }}
+      NUXT_VIDEO_S3_BUCKET: ${{ secrets.NUXT_VIDEO_S3_BUCKET }}
+      NUXT_VIDEO_S3_ACCESS_KEY_ID: ${{ secrets.NUXT_VIDEO_S3_ACCESS_KEY_ID }}
+      NUXT_VIDEO_S3_SECRET_ACCESS_KEY: ${{ secrets.NUXT_VIDEO_S3_SECRET_ACCESS_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
