@@ -11,7 +11,7 @@ import { WORKER_CONTRACT_VERSION } from '../../../app/types/video-analysis-job'
 import { transitionJob } from '../../../app/utils/video-analysis-job/jobs'
 import { importCandidates } from '../../../app/utils/serve-assist/import-candidates'
 import { applyImport } from '../../../app/utils/ai-draft/import-apply'
-import type { DraftJsonV1 } from '../../../app/utils/ai-draft/draft-json'
+import { parseDraftJson } from '../../../app/utils/ai-draft/draft-json'
 import type { VideoStorage } from '../video-storage'
 import { outputPrefix } from './start'
 
@@ -92,9 +92,15 @@ export async function completeJob(deps: CompleteDeps, job: AnalysisJob, manifest
     imported = { status: r.status, counts: r.counts, predictions: r.predictions, import_id: r.importId }
   } else if (job.stage === 'shots' && manifest.files.draft) {
     const text = await readVerified(deps, job, manifest.files.draft)
-    const json = parseJson(text) as DraftJsonV1 | undefined
-    if (json === undefined) return fail(deps, job, 'internal', 'draft.json is not JSON')
-    const s = await applyImport(deps.service, json)
+    const raw = parseJson(text)
+    if (raw === undefined) return fail(deps, job, 'internal', 'draft.json is not JSON')
+    const parsed = parseDraftJson(raw)
+    if (!parsed.ok) return fail(deps, job, 'internal', `draft.json: ${parsed.errors.join('; ')}`)
+    // ワーカーが書いた match_id / batch_id は信用しない: このジョブの試合・ジョブ id と一致するものだけ取り込む (別の試合へ書けないように)
+    if (parsed.json.match_id !== job.match_id || parsed.json.batch_id !== job.id) {
+      return fail(deps, job, 'internal', 'draft.json match_id/batch_id does not match the job')
+    }
+    const s = await applyImport(deps.service, parsed.json)
     imported = { status: s.status, predictions: s.predictions, skipped: s.skipped.length }
   }
   if (imported) await addEvent(deps, job, 'imported', imported)
