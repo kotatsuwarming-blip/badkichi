@@ -49,7 +49,7 @@ export default defineNuxtConfig({
       callbackBaseUrl: '', // ワーカーから見た本体の URL (Production: https://badkichi.vercel.app)
       signedUrlTtlSec: 43_200, // 動画の GET と成果物の PUT の署名 URL (12 時間)
       progressIntervalSec: 30, // NFR-002
-      gpuPricePerSec: 0.000167, // T4 $0.6/h の桁 (REQ-303。運用で更新)
+      gpuPricePerSec: 0.025, // 円/秒。T4 $0.6/h ≒ 90 円/h の桁 (REQ-303。cost_estimate は numeric(10,2) の円。運用で更新)
       etaFactor: 1.5 // NFR-202 (VAJ-5)
     },
     // Vercel Cron / 内部ルートの合言葉 (NUXT_CRON_SECRET。video-upload の purge と共通)
