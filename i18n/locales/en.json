@@ -891,7 +891,6 @@
       "keep": "Keep going"
     },
     "camera": {
-      "suspect": "The first candidates keep disagreeing on the team. The camera's near-team setting may be reversed.",
       "flip": "Swap near and far",
       "courtChange": "Court change (swap near and far)",
       "current": "Near: {team}"
