@@ -305,3 +305,8 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - **採用**: `tracknet_union.py` は既定で縮小した動画を TrackNet に渡し (`BADKICHI_TRACKNET_DOWNSCALE=1`)、座標を ×(W/512, H/288) で戻す。`UNION_TIME_FACTOR` 4.5 → 2.0。5 分で 539〜543 秒 (区間の 1.8 倍)。44 分に外挿で **約 80 分・約 $0.8 / 試合** (元 3.6 時間・$2.1)。
 - **精度の差**: 元の解像度 12/12・余分 2 (スロット 11/12) → 縮小 11/12・余分 3 (スロット 11/11)。落ちた 1 本 (730.6 秒) は分類器の候補としては出ているが、`serve_combine --min-rest 6` の「後 2 秒の TrackNet 可視数が多い方を残す」規則で、縮小後の可視の分布が変わって別の候補が残った。12 本の標本なので差は目安。費用を優先して縮小を既定にし、`BADKICHI_TRACKNET_DOWNSCALE=0` で元に戻せる (覆せる)。
 - **観察**: 既定値 (環境変数なし) で縮小が効かなかった実行が 1 回あった (job aa20、デプロイ直後)。明示 (`_worker_opts`) では効いた。デプロイ直後の呼び出しが前の版のコンテナに乗った可能性。次に出たら追う。
+
+## 実装での差分 (VAJ-3g #249、2026-12-23) 🔵 — 特徴量 shuttle.parquet
+
+- 和集合が走ったジョブ (Modal、TrackNet 有り) は、TrackNet の予測を `features/shuttle.parquet` (列 `t_ms` [元動画の先頭からの ms], `x`, `y` [正規化した 1280 幅の画像座標。512×288 で推論した値を戻したもの], `visible`, `conf` [TrackNet の csv に確信度が無いので null]) として PUT し、`features/manifest.json` の `tables` に `shuttle`、`extractors` に `shuttle: TrackNetV3 (MIT)` を載せる。和集合を飛ばしたジョブ (予算不足・Mac 版・失敗) では出さない。
+- Modal T4 の 60 秒で確認: 1800 行、可視 640、polars で読める。所要 127 秒 (コンテナが温まっていたため)。
