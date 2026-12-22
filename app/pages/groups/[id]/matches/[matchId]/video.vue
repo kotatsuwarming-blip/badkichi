@@ -228,7 +228,11 @@ const analysisText = computed(() => {
   if (!v) return null
   if (!j) return v.status === 'ready' ? t('video.analysis.none') : null
   if (j.status === 'queued') return t('video.analysis.queued')
-  if (j.status === 'running') return t('video.analysis.running', { pct: analysisPct.value })
+  if (j.status === 'running') {
+    // 段階 (VAJ-5b): 取得・準備の間は % を出さない (0% のまま止まって見えるため)
+    if (j.phase === 'download' || j.phase === 'prepare') return t(`video.analysis.phase.${j.phase}`)
+    return t('video.analysis.running', { pct: analysisPct.value })
+  }
   if (j.status === 'done') return zeroCandidates(j) ? t('video.analysis.doneZero') : t('video.analysis.done')
   return t('video.analysis.failed', { kind: t(`video.analysis.errorKind.${j.error_kind ?? 'internal'}`) })
 })
@@ -339,7 +343,7 @@ async function rerunServe() {
             </p>
             <UProgress
               v-if="latestJob?.status === 'running'"
-              :model-value="analysisPct"
+              :model-value="latestJob.phase === 'download' || latestJob.phase === 'prepare' ? null : analysisPct"
               :max="100"
               size="sm"
               data-testid="analysis-progress"
