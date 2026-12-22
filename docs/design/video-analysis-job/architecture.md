@@ -288,3 +288,13 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - **本体**: `analysis_jobs.phase` 列 (追記マイグレーション `20261223100000`)。進捗ルートは `phase` が変わったときだけ service role で更新 (running の行だけ)。`JobsByMatch` と `GET /api/videos/by-match` の `latest_job` に含める。イベントには残さない (進捗と同じ扱い。設計の「進捗はイベントにしない」に合わせた)。
 - **画面**: 取得中・準備中は % を出さず文言だけ (`video.analysis.phase.*`)、進捗バーは不定 (indeterminate)。解析中は従来どおり n%。
 - **ワーカーの守り**: 起動直後の `/progress` は本体がまだ running に遷移していない瞬間に 409 になり得る (基盤の受け付け → 遷移の順)。進捗の 409 は「連続 3 回かつ開始から 60 秒以降」で初めて停止と見なす。
+
+## 実装での差分 (VAJ-3d #236、2026-12-23) 🔵 — Modal (GPU) 版の 1 段目に追跡由来の候補との和集合
+
+- **何を足したか**: `badkichi_worker/tracknet_union.py`。CUDA があるとき (Modal の T4)、または `BADKICHI_TRACKNET=1` のとき、分類器の候補に追跡由来の候補を合わせる: TrackNetV3 (`external/TrackNetV3/predict.py`、**InpaintNet 無し**) → `shuttle_track.py` (種は TrackNet の可視区間、run_clip.py と同じ) → `hitter_from_track.py` → `serve_detect_3still.py --pattern ab1 --still-px 1.0 --min-rest 6 --server-rule moving_rel` → `serve_combine.py --mode union --min-rest 6` (HANDOFF §9-16 の最良)。既存スクリプトはそのまま、作業ディレクトリ `ws/` に HANDOFF と同じ配置 (`track/<clip>_*.csv`、`train/manual/pre_<clip>/<clip>_ball.csv`、`train/H_f600.npy` = 入力の 4 隅から作った H) を作ってサブプロセスで呼ぶ。追跡由来の候補のスロットは側 (near/far) と左右 (サーバー自身から見た) から `server_slot_clf.slot_of` と同じ対応で付け、分類器だけの候補は分類器のスロット。失敗したら分類器単独に戻し、マニフェストの warnings に `tracknet_union_failed`。
+- **InpaintNet は使わない**: 補間で可視率がほぼ 100% になり、「TrackNet が見えているか」を手掛かりにする規則 (serve_combine の min-rest の tnfollow、shuttle_track の「人物枠の中の候補は TrackNet 由来だけ」) が壊れ、Modal の 60 秒の検証で 3/3 → 1/3 (余分 3) に落ちた。HANDOFF の数字は生の TrackNet (可視率 26%) のもの。
+- **Modal の image**: TrackNetV3 のコードと重み (`ckpts/TrackNet_best.pt` 136 MB、InpaintNet の重みは使わないが同梱)、`shuttle_track.py` ほか 4 本、pip に tqdm / pandas / pillow / parse / pycocotools。`run_job` の memory を 16 GB に。検証用に `modal run … ::test_job --input-path <json>` (コールバック無し、dev R2 の署名 URL で入出力)。
+- **Mac では動かさない**: TrackNet の実行中に Mac が落ちた (2026-12-23、人の判断: ローカルで重い処理はしない)。Mac 版は分類器単独のまま。
+- **結果 (Modal T4、戸塚 590〜650 秒、正解 3 サーブ)**: 和集合 **3/3・余分 0**、スロット 3/3 (分類器単独は 3/3・余分 1)。TrackNet の可視率 30%。所要 246 秒 (取得 45 秒 [700 MB の原本全体]、姿勢 25 秒 = 72 fps、TrackNet 157 秒、追跡 42 秒)。5 分の区間の計測は進捗ファイルに。
+- **結果 (Modal T4、戸塚 590〜890 秒 = 5 分、正解 12 サーブ)**: 和集合 **12/12・余分 2**、スロット 11/12 (分類器単独は 17 件 = 余分 5)。所要 1463 秒 = 区間の 4.9 倍: 取得 6 秒、姿勢 106 秒 (85 fps)、**TrackNet 1120 秒 (実時間の 3.7 倍)**、追跡 199 秒。44 分に外挿すると約 3.6 時間、T4 $0.000164/秒で **約 $2.1 / 試合**。期限 (5 × 区間) と同じ桁なので、ワーカーは残り時間が「4.5 × 区間 + 5 分」に満たなければ和集合を飛ばして分類器単独にする (warnings に `tracknet_union_skipped_budget`)。
+- **次の手 (費用・時間)**: TrackNet は predict.py が CPU でフレームを読む構造なので cpu を増やす (4 → 8) か、TrackNet を候補の前後 (分類器の候補 ± 15 秒) だけに限る (HANDOFF の採点はクリップ単位だったので同等の精度が見込める)。どちらかで 44 分を 1 時間以内に収めるのが目標。
