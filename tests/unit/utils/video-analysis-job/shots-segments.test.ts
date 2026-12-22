@@ -1,0 +1,20 @@
+/** buildShotsSegments (VAJ-4 #139): 確定したラリーの区間。契約 v1 §1 segments。REQ-107。境界値と分岐だけ */
+import { describe, expect, it } from 'vitest'
+import { buildShotsSegments } from '~/utils/video-analysis-job/jobs'
+
+const r = (id: string, n: number, t: number | null, team: 'A' | 'B' = 'A') => ({ id, rally_number: n, video_start_timestamp_ms: t, serving_team: team })
+
+describe('buildShotsSegments', () => {
+  it('開始は打刻、終了は次の打刻。最後は +15 秒を動画の末尾で切る。打刻の無いラリーは除く。並びは打刻順', () => {
+    const segs = buildShotsSegments([r('b', 2, 30_000, 'B'), r('a', 1, 10_000), r('x', 3, null), r('c', 4, 50_000)], 60_000)
+    expect(segs).toEqual([
+      { rally_id: 'a', from_ms: 10_000, to_ms: 30_000, serving_team: 'A' },
+      { rally_id: 'b', from_ms: 30_000, to_ms: 50_000, serving_team: 'B' },
+      { rally_id: 'c', from_ms: 50_000, to_ms: 60_000, serving_team: 'A' }
+    ])
+  })
+  it('同じ打刻のラリーは長さ 0 になるので落とす。空なら空', () => {
+    expect(buildShotsSegments([r('a', 1, 5_000), r('b', 2, 5_000)], 60_000)).toEqual([{ rally_id: 'b', from_ms: 5_000, to_ms: 20_000, serving_team: 'A' }])
+    expect(buildShotsSegments([], 60_000)).toEqual([])
+  })
+})

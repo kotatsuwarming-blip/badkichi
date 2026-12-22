@@ -58,14 +58,19 @@ const videoReady = computed(() => {
   return s === 'paused' || s === 'playing' || s === 'ended'
 })
 
-const session = useRallyReview(matchId)
+// セットを閉じたら 2 段目 (ショットの下書き) の解析ジョブを起こす (video-analysis-job REQ-107)。失敗しても閉じる操作は成立する
+const session = useRallyReview(matchId, {
+  onSetClosed: async (setId) => {
+    await $fetch('/api/analysis/jobs', { method: 'POST', body: { match_id: matchId, stage: 'shots', set_id: setId } })
+  }
+})
 const {
   status, pending, gameState, history, cameraNearTeam, current, remaining, importCounts,
   detected, expected, mismatch, nextState, canChooseTeam, servingTeam, playbackMs, override, currentPlaybackMs,
   offsetMs, lengthAlign, needsOffset, canUndo, currentSet,
   gap, intervalNote, currentSuspicion, duplicate, unresolved, activeSuspicion, rangeCandidates, pinned, gapSettings,
   finalScore, count, gapRanges,
-  closePlan, closedWinner, stale, liveRallies, cameraSuspect, zeroCandidates
+  closePlan, closedWinner, stale, liveRallies, zeroCandidates
 } = session
 
 const serverName = computed(() => {
@@ -402,25 +407,6 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
                 @click="session.keepJudgments()"
               >
                 {{ t('review.reimport.keep') }}
-              </UButton>
-            </template>
-          </UAlert>
-          <!-- カメラの手前チームの設定を疑う (EDGE-108、TC-108-E01) -->
-          <UAlert
-            v-if="cameraSuspect"
-            color="warning"
-            variant="soft"
-            icon="i-lucide-camera"
-            :title="t('review.camera.suspect')"
-            data-testid="camera-suspect"
-          >
-            <template #actions>
-              <UButton
-                size="sm"
-                data-testid="camera-flip"
-                @click="courtChange"
-              >
-                {{ t('review.camera.flip') }}
               </UButton>
             </template>
           </UAlert>

@@ -235,3 +235,48 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - **完了処理** (`complete.ts`): マニフェストの検査 (版、要求した成果物の揃い、**キーが `analysis/<job_id>/` の下か**) → `output_received` イベント → 成果物を service role で読み sha256 を照合 → 1 段目は `importCandidates` (batch_id = job_id、`ai_model_version` は候補ファイルの `source.model_version` が優先、無ければ `worker_version`)、2 段目は `applyImport` → `imported` イベント → `done` (outputs、duration_sec、gpu_sec、cost_estimate = gpu_sec × `gpuPricePerSec`)。検査や照合に失敗したら `failed` にして 422 を返す。
 - **掃除** (`POST|GET /api/internal/analysis/sweep`): `x-cron-secret` か `Authorization: Bearer` (Vercel Cron は `CRON_SECRET` を Bearer で送るので、Vercel の env `CRON_SECRET` と `NUXT_CRON_SECRET` に同じ値を入れる)。`vercel.json` の `crons` に 1 日 1 回 (18:00 UTC = 03:00 JST)。
 - `renew-urls` は作っていない (12 時間で足りる見込み。必要になったら)。運営者の手動 fail と再実行の利用者ルートは VAJ-5。
+
+## 実装での差分 (VAJ-4 #139、2026-12-21) 🔵
+
+- **起動の契機**: ラリー確認で**セットを閉じた**とき (`useRallyReview.closeSet` 成功後、`onSetClosed` → `POST /api/analysis/jobs { match_id, stage: 'shots', set_id }`)。best effort で、起動に失敗しても閉じる操作は成立する (再実行は VAJ-5)。
+- **区間** (`buildShotsSegments`): そのセットの未削除ラリーのうち打刻 (`video_start_timestamp_ms`) のあるものを打刻順に並べ、開始 = 打刻、終了 = 次の打刻 (最後は +15 秒、動画の末尾で切る)。`serving_team` を添える。`server_slot` は rallies に無いので渡さない。
+- **特徴量の再利用**: 同じ原本の 1 段目で `done` かつ `outputs.files.features` があれば `features_from_job_id` に入れ、要求する出力は `draft` だけ。無ければ `draft` + `features` (動画から)。
+- **原本が ready でなければ起こさない** (v1)。契約の `video.url` が必須のため。REQ-004 の「原本が消えても特徴量で動く」は、特徴量だけで完走できるワーカーができてから `video.url` を任意にする。
+- `POST /api/analysis/jobs` は `stage: 'serve'` も受ける (再実行の口。画面の導線は VAJ-5)。
+- 完了処理の 2 段目は `parseDraftJson` + `match_id` / `batch_id` の照合 (VAJ-3 の security-review) のまま。該当ラリーの下書きだけが入り、確定済みの値は `applyImport` の規則で上書きされない (REQ-103)。
+
+## 実装での差分 (VAJ-5 #140、2026-12-21) 🔵
+
+- **進捗の更新** (REQ-202 / NFR-002): Realtime は使わず、`useAnalysisJobs` が queued / running の間だけ 30 秒ごとに `GET /api/analysis/by-match/:matchId` を読み直す。読み出し時に `deadline_at` を過ぎた running を `failed (timeout)` に落とす (`failTimedOut`)。
+- **推定時間** (NFR-202): `eta_sec = 残り区間 (ms) / 1000 × etaFactor (1.5)`。queued は全体、running は残り。
+- **失敗の案内** (NFR-201): `failureAdvice`: video_unreadable → 再アップロード、calibration_missing → 再校正、internal / timeout / provider → 再実行 (続くなら運営へ)、contract_mismatch → 運営が対応中。候補 0 件 (REQ-105) は `outputs.files.candidates.counts.normal = 0` で判定し撮り方の案内。
+- **完了通知** (REQ-301): 試合一覧が `analysis_job_events` (RLS) を埋め込み、done / failed のうち端末の既読 (`localStorage` の `analysis-seen:<match_id>`) より新しいものをバッジに。動画ページを開くと既読。
+- **再実行** (REQ-101): 動画ページの「再実行」→ `POST /api/analysis/jobs { stage: 'serve' }` (done / failed のとき)。2 段目の再実行はセットを閉じ直す経路のまま (ボタンは無し)。
+- **運営者** (NFR-302 / REQ-303): `GET /api/analysis/admin/jobs` (全 Group、`error_detail` と費用つき)、`POST /api/analysis/jobs/:id/fail` (running / queued を手で failed に)、`POST /api/analysis/admin/launch-queued` (鍵の投入後に溜まった queued を起動)。画面は `/admin/analysis`。運営者は `runtimeConfig.analysis.operatorUserIds` (`NUXT_ANALYSIS_OPERATOR_USER_IDS`、カンマ区切りの auth.users.id)。
+- 利用者向けの応答からは `error_detail` / `cost_estimate` / `gpu_sec` を落とす (`stripOperatorFields`)。billing の上限 (REQ-201) は未導入のまま。
+
+## 実装での差分 (VAJ-3b #225、2026-12-22) 🔵 — ワーカー側 (badkichi-ai) の Mac 版
+
+人の決定 (2026-12-22): badkichi-ai 側の作業もこのキューで扱う (#142 = 扱う)。順番は **Mac をワーカーにして dev で先に通し、Modal (#202 の鍵) は後**。
+
+- **置き場所**: `~/dev/badkichi-ai/badkichi_worker/` (公開リポジトリの外、git 管理なし。README に使い方)。入口は契約どおり `python -m badkichi_worker.run_job input.json`。
+- **受け口 (Mac)**: `python -m badkichi_worker.server` (`badkichi_worker/run_server.sh` で起動) が 127.0.0.1:8787 で Modal の web endpoint と同じ形 (`POST /jobs { input, timeout_sec }` → `{ call_id }`、`POST /jobs/<call_id>/cancel`) を受け、`run_job` をサブプロセスで起動する。認証は本体と同じ `Modal-Key` / `Modal-Secret` ヘッダ (値はキーチェーンの `NUXT_ANALYSIS_PROVIDER_API_KEY` を両者が読む)。同時 1 本。本体の `provider.ts` は無変更 (`provider = modal` のまま endpoint を Mac に向けるだけ)。
+- **1 段目の中身 (v1 = `badkichi-ai@2026-12-22+serve-clf-v1`)**: 動画を全部取得 → ffmpeg で区間を 1280 幅・30 fps に正規化 (回転はコンテナのタグに任せる) → YOLO11n-pose (imgsz 960、MPS) で全フレームの枠と 17 点 → コートの 4 隅からホモグラフィ (`court_homography.py` と同じ座標系: x 0〜6.1、y 手前 +6.7 / 奥 −6.7) → 姿勢の分類器 `totsuka/serve_clf60.pkl` (HANDOFF §9-11 (3)、thr 0.3・min-run 8 = normal、min-run 5 で増える分 = low) → スロットの分類器 `totsuka/server_slot.pkl` ([−20, +2] フレームの平均) → 候補ファイル v1 (`id` は uuid、`src = clf`、`box` = 採用スロットの枠、`rally_end_hint_ms` は無し)。
+- **入れていないもの (覆せる)**: 追跡 (TrackNet) 由来の候補との和集合 (20/23) は、TrackNet が M2 で実時間の 13 倍かかるため Mac 版では外した。分類器単独 (18/23・余分 8) で出す。2 段目 (`shots`) は未対応で `/fail internal` を返す。`gpu_sec` は null (Mac は課金なし)。`renew-urls` は使わない。
+- **特徴量**: `pose.parquet` (t_ms, frame, det, box, conf, kp_x[17], kp_y[17], kp_conf[17]、polars zstd)、`court.json` (H と座標系)、`manifest.json` (抽出器とライセンス: yolo11n-pose AGPL-3.0、scikit-learn BSD)。shuttle / audio_onsets / identity は出さない (マニフェストの tables に無いものは無いと読む)。
+- **速さ**: 戸塚 (1280×720 30 fps) の 60 秒区間で 68 秒 (取得と正規化込み)。44 分の試合は 45〜60 分の見込み。
+- **本体 (dev) の設定**: キーチェーン (`scripts/harness/dev-env.sh`) に `NUXT_ANALYSIS_PROVIDER_ENDPOINT = http://127.0.0.1:8787`、`NUXT_ANALYSIS_CALLBACK_BASE_URL = http://localhost:3000`、`NUXT_ANALYSIS_PROVIDER_API_KEY` / `NUXT_ANALYSIS_CALLBACK_SECRET` / `NUXT_CRON_SECRET` (ランダム)、`NUXT_ANALYSIS_OPERATOR_USER_IDS` (運営画面用、この PR で名前を追加)。dev サーバーは `dev-env.sh run` で起動する。
+- **Modal 版へ**: 同じ `run_job` を Modal の関数で包み、web endpoint を `server.py` と同じ形で出す。GPU になれば TrackNet の和集合と 2 段目を足す (次の周、#202 の後)。
+- **2 段目 (shots) の Mac 版 (同日追加)**: 音だけで打刻の下書きを出す (`badkichi_worker/shots.py` / `audio.py`、HANDOFF §9-14 / §9-15)。区間をまとめて覆う範囲の音声を 16 kHz で抜き、`audio_common.py` の立ち上がりのピーク (1.5 sd、間隔 0.35 秒) をピークの分類器 `totsuka/audio/audio_hit_clf.pkl` (しきい値 0.3) で絞り、打刻 = ピーク − 0.06 秒。shot 1 (サーブ) は人が確定した `from_ms`。**ラリーの終わりは入力に無い** (`to_ms` は次のサーブ or +15 秒) ので、採用したピークの間隔が 2.0 秒を超えたら終わりとみなす (手元 5 ラリー 36 打: 無制限 再現 31/36・適合 31/77 → 2.0 秒 29/36・29/58)。打者・球種・打点は出さない。`rally.end_ms` は最後の打刻。特徴量は `audio_onsets.parquet`。処理は数秒。
+- **契約 v1 に `match_id` を追加** (任意項目の追加、版は 1 のまま): 2 段目の draft.json に `match_id` が要るが、`WorkerJobInput` に無かった (統合テストのフェイクは知っていたので気づかなかった)。`buildWorkerInput` が `job.match_id` を渡す。
+- **Modal 版の骨組み** `badkichi_worker/modal_app.py` (未デプロイ): 同じ `run_job` を T4 の関数に包み、`POST /jobs` / `POST /jobs/<id>/cancel` を `fastapi_endpoint(requires_proxy_auth=True)` で出す。#202 の鍵が入ってから `modal deploy` して検証する。
+- **次の改善の種**: ラリーの終わりを 1 段目の `pose.parquet` (`features_from`) の静止から決めれば、音の打刻の適合が 71〜82% (区間既知のときの数字) に戻る見込み。
+
+## 実装での差分 (VAJ-3c #233、2026-12-22) 🔵 — 2 段目のラリーの終わりを 1 段目の姿勢から決める
+
+- **問題**: 2 段目の `segments[].to_ms` は次のサーブ (または +15 秒) なので、音の打刻はラリー後のシャトル拾い・靴音まで拾い、適合 56〜58% (#231)。
+- **探索 (戸塚 100 ラリー、dev の 1 段目の `pose.parquet`、正解の last_hit_ms と比較)**: 「全員の静止の始まり」(`serve_common.stillness` と同じ定義) は次のサーブ直前にしか現れず中央値 +8.3 秒・検出 43/100 で不採用。「コート内の選手の足元の平均移動 (px/フレーム、1280 幅・30 fps) の 1.5 秒移動平均が 3.0 を下回る最初の時刻」(開始 + 1.5 秒以降) は 97/100 で見つかり中央値 +0.69 秒、|誤差| ≤ 2 秒 75/97、2 秒以上早い 7。手首の速さを足しても改善しない (ラリー中の足元移動 中央値 4.3 px/f、終了後 2.0)。
+- **採用**: ワーカー `badkichi_worker/rally_end.py` (`PoseMotion.end_of`)。`run_job.trim_segments_by_pose` が `features_from.files` の `pose.parquet` + `court.json` を読み、`to_ms = min(to_ms, 推定の終わり + 1000 ms)`。特徴量が無い・読めないときは従来どおり (失敗にしない)。
+- **契約 v1 の任意項目の追加**: `features_from.files` (ファイル名ごとの署名 GET URL)。これまでマニフェストの署名 URL しか渡しておらず、ワーカーは表 (pose.parquet) を読めなかった。`buildWorkerInput` が `FEATURE_FILE_NAMES` ぶん presign する。
+- **結果 (戸塚 第 1 セット 39 ラリー・正解 284 打、±0.25 秒、手元の評価)**: 切り詰めなし + 間隔 2.0 秒の規則 = 再現 80% / 適合 58% → 終わりの推定 + 余裕 1000 ms = **再現 76% / 適合 71%** (余裕 500 ms なら 76% / 74%、1500 ms なら 77% / 69%)。
+- **残る誤差の種**: 2 秒以上早く切る 7/97 (長いラリーの途中の静かな打ち合い) と、ネット前の短い応酬 (0.35 秒の最小間隔)。次は終わりの推定に音 (最後のピークの後に静かになる) を組み合わせる余地。

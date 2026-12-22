@@ -5,13 +5,16 @@
  * md5 と再開可能アップロード (REQ-003 / 101) → 区間 (REQ-006) → コート 4 隅の校正 (REQ-005、VU-4) → ready (REQ-007)。2 回目は置き換え (REQ-107)。
  * 文言はすべて i18n (REQ-406)。Supabase 直叩きはせず、サーバールートだけを呼ぶ (ADR-010 追補)。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useMatchForRecording } from '~/composables/useMatchForRecording'
 import { useMatchVideo } from '~/composables/useMatchVideo'
 import { createUploadIo, useVideoUpload } from '~/composables/useVideoUpload'
 import { useCourtCalibration } from '~/composables/useCourtCalibration'
+import { useAnalysisJobs } from '~/composables/useAnalysisJobs'
+import { failureAdvice, progressPercent, zeroCandidates } from '~/utils/video-analysis-job/status'
+import { markSeen } from '~/utils/video-analysis-job/seen'
 import { formatBytes, formatDuration } from '~/utils/video-upload/file-check'
 import type { VideoLimits } from '~/types/video-upload'
 
@@ -205,18 +208,46 @@ async function toggleLearning() {
     retentionBusy.value = false
   }
 }
-// 解析の状態 (いま何が起きているか)。進捗の画面は VAJ-5。ここは 1 行だけ
-const latestJob = computed(() => video.data.value?.latest_job ?? null)
+// 解析の状態 (video-analysis-job REQ-002 / 101 / 105 / 202、NFR-201 / 202、VAJ-5): 進捗・推定時間・失敗の案内・再実行。30 秒ごとに更新
+const analysis = useAnalysisJobs(matchId)
+onMounted(() => {
+  analysis.refresh()
+  markSeen(matchId) // 完了通知 (REQ-301) はこの画面を開いたら既読
+})
+const latestJob = computed(() => analysis.data.value?.latest.serve ?? video.data.value?.latest_job ?? null)
+const latestShots = computed(() => analysis.data.value?.latest.shots ?? null)
+const analysisPct = computed(() => latestJob.value ? progressPercent(latestJob.value) : 0)
+const etaText = computed(() => {
+  const s = analysis.data.value?.eta_sec
+  if (s == null) return null
+  return s < 60 ? t('video.analysis.etaSec', { n: s }) : t('video.analysis.etaMin', { n: Math.ceil(s / 60) })
+})
 const analysisText = computed(() => {
   const j = latestJob.value
   const v = current.value
   if (!v) return null
   if (!j) return v.status === 'ready' ? t('video.analysis.none') : null
   if (j.status === 'queued') return t('video.analysis.queued')
-  if (j.status === 'running') return t('video.analysis.running', { pct: j.total_ms > 0 ? Math.round((j.progress_ms / j.total_ms) * 100) : 0 })
-  if (j.status === 'done') return t('video.analysis.done')
+  if (j.status === 'running') return t('video.analysis.running', { pct: analysisPct.value })
+  if (j.status === 'done') return zeroCandidates(j) ? t('video.analysis.doneZero') : t('video.analysis.done')
   return t('video.analysis.failed', { kind: t(`video.analysis.errorKind.${j.error_kind ?? 'internal'}`) })
 })
+const adviceText = computed(() => latestJob.value?.status === 'failed' ? t(`video.analysis.advice.${failureAdvice(latestJob.value.error_kind)}`) : null)
+const canRerun = computed(() => !!current.value && current.value.status === 'ready' && !!latestJob.value && (latestJob.value.status === 'failed' || latestJob.value.status === 'done'))
+const rerunning = ref(false)
+const rerunMessage = ref<string | null>(null)
+async function rerunServe() {
+  rerunning.value = true
+  rerunMessage.value = null
+  try {
+    const r = await analysis.rerun('serve')
+    rerunMessage.value = r.started ? t('video.analysis.rerunStarted') : t('video.analysis.rerunQueued')
+  } catch (e) {
+    rerunMessage.value = errorText(e)
+  } finally {
+    rerunning.value = false
+  }
+}
 </script>
 
 <template>
@@ -289,21 +320,78 @@ const analysisText = computed(() => {
               class="mr-1 inline-block align-text-bottom"
             />{{ scheduledText }}
           </p>
-          <p
+          <div
             v-if="analysisText"
-            class="text-sm"
+            class="mt-2 space-y-1 text-sm"
             data-testid="analysis-status"
           >
-            <UIcon
-              :name="latestJob?.status === 'done' ? 'i-lucide-check-circle' : latestJob?.status === 'failed' ? 'i-lucide-circle-x' : 'i-lucide-hourglass'"
-              class="mr-1 inline-block align-text-bottom"
-            />{{ analysisText }}
-            <NuxtLink
-              v-if="latestJob?.status === 'done'"
-              :to="`/groups/${groupId}/matches/${matchId}/review`"
-              class="ml-1 underline"
-            >{{ t('video.analysis.toReview') }}</NuxtLink>
-          </p>
+            <p>
+              <UIcon
+                :name="latestJob?.status === 'done' ? 'i-lucide-check-circle' : latestJob?.status === 'failed' ? 'i-lucide-circle-x' : 'i-lucide-hourglass'"
+                class="mr-1 inline-block align-text-bottom"
+              />{{ analysisText }}
+              <NuxtLink
+                v-if="latestJob?.status === 'done'"
+                :to="`/groups/${groupId}/matches/${matchId}/review`"
+                class="ml-1 underline"
+                data-testid="to-review"
+              >{{ t('video.analysis.toReview') }}</NuxtLink>
+            </p>
+            <UProgress
+              v-if="latestJob?.status === 'running'"
+              :model-value="analysisPct"
+              :max="100"
+              size="sm"
+              data-testid="analysis-progress"
+            />
+            <p
+              v-if="etaText"
+              class="text-xs text-muted"
+              data-testid="analysis-eta"
+            >
+              {{ etaText }}
+            </p>
+            <p
+              v-if="adviceText"
+              class="text-xs"
+              data-testid="analysis-advice"
+            >
+              {{ adviceText }}
+            </p>
+            <p
+              v-if="latestJob && zeroCandidates(latestJob)"
+              class="text-xs"
+              data-testid="analysis-zero"
+            >
+              {{ t('video.analysis.zeroAdvice') }}
+            </p>
+            <p
+              v-if="latestShots"
+              class="text-xs text-muted"
+              data-testid="analysis-shots"
+            >
+              {{ t(`video.analysis.shots.${latestShots.status}`) }}
+            </p>
+            <div
+              v-if="canRerun"
+              class="flex items-center gap-2"
+            >
+              <UButton
+                size="xs"
+                variant="soft"
+                icon="i-lucide-rotate-cw"
+                :loading="rerunning"
+                data-testid="rerun-serve"
+                @click="rerunServe"
+              >
+                {{ t('video.analysis.rerun') }}
+              </UButton>
+              <span
+                v-if="rerunMessage"
+                class="text-xs"
+              >{{ rerunMessage }}</span>
+            </div>
+          </div>
         </div>
         <div
           v-if="!upload.busy.value"

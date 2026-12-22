@@ -254,7 +254,9 @@
     "playerALabel": "Player A",
     "playerBLabel": "Player B",
     "review": "Review",
-    "video": "Video"
+    "video": "Video",
+    "analysisDone": "Analysis done",
+    "analysisFailed": "Analysis failed"
   },
   "record": {
     "back": "Back",
@@ -891,10 +893,10 @@
       "keep": "Keep going"
     },
     "camera": {
-      "suspect": "The first candidates keep disagreeing on the team. The camera's near-team setting may be reversed.",
       "flip": "Swap near and far",
       "courtChange": "Court change (swap near and far)",
-      "current": "Near: {team}"
+      "current": "Near: {team}",
+      "suspect": "The first candidates keep disagreeing on the team. The camera's near-team setting may be reversed."
     },
     "zeroHint": "There are no candidates, so every rally is added manually. Pause the video at the serve and press \"Serve here\".",
     "manualHere": "Serve here",
@@ -1062,7 +1064,57 @@
         "timeout": "timed out",
         "contract_mismatch": "contract version mismatch",
         "provider": "backend rejected the job"
+      },
+      "doneZero": "Analysis finished, but no serve candidates were found.",
+      "zeroAdvice": "Check the camera position, height and direction against \"How to shoot\"; re-shooting often fixes this.",
+      "etaSec": "About {n} s remaining",
+      "etaMin": "About {n} min remaining",
+      "advice": {
+        "reupload": "What you can do: convert the video (mp4 / H.264) and upload it again.",
+        "recalibrate": "What you can do: redo the court calibration, then re-run.",
+        "retry": "What you can do: press Re-run. If it keeps failing, contact the operator.",
+        "contact": "The operator is looking into it. Please wait."
+      },
+      "rerun": "Re-run",
+      "rerunStarted": "Analysis started.",
+      "rerunQueued": "Queued for analysis.",
+      "shots": {
+        "queued": "Shot drafts: queued",
+        "running": "Shot drafts: analyzing",
+        "done": "Shot drafts: ready (check in the annotation studio)",
+        "failed": "Shot drafts: failed"
       }
+    },
+    "admin": {
+      "title": "Analysis jobs (operator)",
+      "forbidden": "Only operators can see this page.",
+      "providerOff": "The analysis backend is not configured. Jobs that become ready stay queued.",
+      "launchQueued": "Launch all queued",
+      "launched": "Launched {n}",
+      "columns": {
+        "created": "Created",
+        "group": "Group",
+        "match": "Match",
+        "stage": "Stage",
+        "status": "Status",
+        "progress": "Progress",
+        "duration": "Duration (s)",
+        "gpu": "GPU (s)",
+        "cost": "Cost (JPY)",
+        "error": "Error",
+        "actions": "Actions"
+      },
+      "failButton": "Mark failed",
+      "failed": "Marked as failed",
+      "filter": {
+        "all": "All",
+        "queued": "Queued",
+        "running": "Running",
+        "done": "Done",
+        "failed": "Failed"
+      },
+      "empty": "No jobs",
+      "summary": "{n} jobs, {failed} failed, total duration {dur} min, total cost {cost} JPY"
     },
     "retention": {
       "scheduled": "Input is complete, so this video is scheduled for deletion on {date} ({days} days). Resuming review before then cancels it.",
@@ -1090,9 +1142,6 @@
         "learning": "Training",
         "eval": "Evaluation"
       }
-    },
-    "admin": {
-      "forbidden": "Only operators can see this page."
     }
   }
 }

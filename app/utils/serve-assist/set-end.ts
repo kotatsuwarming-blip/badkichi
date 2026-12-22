@@ -78,10 +78,3 @@ export function liveRecordedRallies(history: RallyHistoryItem[], rallyIdOf: (ral
     return !!id && !resolvedRallyIds.has(id)
   })
 }
-
-export const CAMERA_SUSPECT_STREAK = 3
-
-/** 続けてチーム違いの候補が出た回数が閾値以上 → カメラの手前チームの設定を疑う (EDGE-108) */
-export function cameraSuspect(teamMismatchStreak: number, threshold = CAMERA_SUSPECT_STREAK): boolean {
-  return teamMismatchStreak >= threshold
-}
