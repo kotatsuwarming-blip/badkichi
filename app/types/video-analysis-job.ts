@@ -9,6 +9,9 @@ export type AnalysisStatus = 'queued' | 'running' | 'done' | 'failed'
 export type RequestedOutput = 'candidates' | 'draft' | 'features'
 export type AnalysisErrorKind = 'video_unreadable' | 'calibration_missing' | 'internal' | 'timeout' | 'contract_mismatch' | 'provider'
 export type AnalysisProvider = 'modal' | 'runpod' | 'fly' | 'fake'
+/** 解析の段階 (VAJ-5b #235): download = 動画の取得、prepare = 正規化、analyze = 解析 */
+export type AnalysisPhase = 'download' | 'prepare' | 'analyze'
+export const ANALYSIS_PHASES: AnalysisPhase[] = ['download', 'prepare', 'analyze']
 
 /** 2 段目の入力: 確定した rally の区間 (REQ-107) */
 export interface RallySegment {
@@ -77,6 +80,8 @@ export interface AnalysisJob {
   provider: AnalysisProvider
   provider_call_id: string | null
   progress_ms: number
+  /** 解析の段階 (VAJ-5b)。running の間だけ意味を持つ。ワーカーの /progress の任意項目 */
+  phase: AnalysisPhase | null
   total_ms: number
   started_at: string | null
   finished_at: string | null
@@ -165,7 +170,7 @@ export interface WorkerJobInput {
   limits: { deadline_at: string, progress_interval_sec: number }
 }
 
-export interface WorkerProgress { processed_ms: number }
+export interface WorkerProgress { processed_ms: number, phase?: AnalysisPhase }
 export type WorkerFailureKind = Exclude<AnalysisErrorKind, 'timeout' | 'provider'>
 export interface WorkerFailure { error_kind: WorkerFailureKind, detail: string }
 

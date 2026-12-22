@@ -20,7 +20,7 @@ export const manifestSchema = z.object({
   warnings: z.array(z.string().max(256)).max(100)
 })
 
-export const progressSchema = z.object({ processed_ms: z.number().int().min(0) })
+export const progressSchema = z.object({ processed_ms: z.number().int().min(0), phase: z.enum(['download', 'prepare', 'analyze']).optional() })
 
 export const failureSchema = z.object({
   error_kind: z.enum(['video_unreadable', 'calibration_missing', 'internal', 'contract_mismatch']),

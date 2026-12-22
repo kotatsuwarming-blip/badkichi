@@ -6,6 +6,7 @@ import { bearerOf, jobToken, verifyJobToken } from '../../../../server/utils/ana
 import { checkManifest, sha256Hex } from '../../../../server/utils/analysis/complete'
 import { deadlineFor, outputPrefix } from '../../../../server/utils/analysis/start'
 import { providerConfigured } from '../../../../server/utils/analysis/config'
+import { progressSchema } from '../../../../server/utils/analysis/schemas'
 import { fakeProvider, modalProvider } from '../../../../server/utils/analysis/provider'
 import type { AnalysisOutputManifest } from '~/types/video-analysis-job'
 
@@ -74,5 +75,14 @@ describe('deadlineFor (REQ-106) / providerConfigured / provider', () => {
     expect(h['Modal-Secret']).toBe('sec')
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ input: { job_id: JOB }, timeout_sec: 90 })
     expect(calls[0]!.init.body as string).not.toContain('id:sec')
+  })
+})
+
+describe('progressSchema (契約 v1 §4、phase は任意: VAJ-5b #235)', () => {
+  it('phase 無しと既知の phase を受け、未知の phase は拒む', () => {
+    expect(progressSchema.safeParse({ processed_ms: 1000 }).success).toBe(true)
+    expect(progressSchema.safeParse({ processed_ms: 1000, phase: 'download' }).success).toBe(true)
+    expect(progressSchema.safeParse({ processed_ms: 1000, phase: 'upload' }).success).toBe(false)
+    expect(progressSchema.safeParse({ processed_ms: -1 }).success).toBe(false)
   })
 })
