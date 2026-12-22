@@ -895,7 +895,8 @@
     "camera": {
       "flip": "手前と奥を入れ替える",
       "courtChange": "コートチェンジ (手前と奥を入れ替え)",
-      "current": "手前: {team}"
+      "current": "手前: {team}",
+      "suspect": "最初の候補が続けてチーム違いです。カメラの手前チームの設定 (どちらが手前か) が逆かもしれません。"
     },
     "zeroHint": "候補が 0 件なので、すべて手動で追加します。動画をサーブの位置で止めて「ここをサーブにする」を押してください。",
     "manualHere": "ここをサーブにする",
@@ -1016,7 +1017,9 @@
       "not_found": "試合が見つかりません。",
       "server_not_configured": "この環境ではサーバー側の設定 (service role の鍵) がありません。",
       "bad_corners": "校正の 4 点が正しくありません。もう一度タップしてください。",
-      "not_ready": "この動画はまだ解析に使える状態ではありません。"
+      "not_ready": "この動画はまだ解析に使える状態ではありません。",
+      "already_deleted": "この動画は既に削除されています。",
+      "learning_required": "学習提供の同意が無い動画は評価専用にできません。"
     },
     "calibration": {
       "title": "コートの 4 隅 (校正)",
@@ -1112,6 +1115,33 @@
       },
       "empty": "ジョブはありません",
       "summary": "{n} 件、失敗 {failed} 件、処理時間の合計 {dur} 分、費用の合計 {cost} 円"
+    },
+    "retention": {
+      "scheduled": "入力が完了したため、{date} ({days} 日後) に動画を削除する予定です。それまでに確認・訂正を再開すると取り消されます。",
+      "delete": "動画を削除",
+      "deleteConfirm": "この動画をいま削除します。解析結果と入力は残ります。よろしいですか？",
+      "deleteYes": "削除する",
+      "deleteNo": "やめる",
+      "deleted": "動画を削除しました。再解析するにはもう一度アップロードしてください。",
+      "revokeLearning": "学習への提供をやめる",
+      "grantLearning": "学習への提供を許可する",
+      "learningRevoked": "映像を学習に使わない設定にしました。動画はこのまま残ります。",
+      "learningGranted": "映像を学習に使うことを許可しました。"
+    },
+    "usage": {
+      "title": "動画の保管量 (運営者)",
+      "summary": "{groups} グループ、{videos} 本、合計 {size}",
+      "empty": "保管中の動画はありません",
+      "columns": {
+        "group": "グループ",
+        "videos": "本数",
+        "size": "保管量"
+      },
+      "holds": {
+        "correction": "入力中",
+        "learning": "学習提供",
+        "eval": "評価専用"
+      }
     }
   }
 }

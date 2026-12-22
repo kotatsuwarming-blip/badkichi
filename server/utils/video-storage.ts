@@ -6,7 +6,7 @@
  */
 import {
   S3Client, CreateMultipartUploadCommand, UploadPartCommand, ListPartsCommand, CompleteMultipartUploadCommand,
-  AbortMultipartUploadCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand
+  AbortMultipartUploadCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand, ListObjectsV2Command
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { apiError } from './video-errors'
@@ -20,6 +20,8 @@ export interface VideoStorageConfig {
 
 export interface UploadedPart { part_number: number, etag: string, size: number }
 
+export interface StoredObject { key: string, size: number, last_modified: string }
+
 export interface VideoStorage {
   createMultipart(key: string): Promise<string>
   /** パートの PUT 用の署名 URL (REQ-003)。ブラウザが直接 PUT する */
@@ -31,6 +33,8 @@ export interface VideoStorage {
   /** オブジェクトの大きさ。無ければ null */
   headObject(key: string): Promise<{ size: number } | null>
   deleteObject(key: string): Promise<void>
+  /** 接頭辞の下のオブジェクト (孤児の掃除、VU-5)。maxKeys まで */
+  listObjects(prefix: string, maxKeys?: number): Promise<StoredObject[]>
   /** 読み取りの署名 URL (契約 1、VU-4 が ready の判定の後で使う)。URL はログに出さない (NFR-102) */
   presignGetUrl(key: string, ttlSec: number): Promise<string>
   /** 書き込みの署名 URL (解析の成果物 analysis/<job_id>/*、VAJ-3) */
@@ -87,6 +91,18 @@ export function createVideoStorage(cfg: VideoStorageConfig): VideoStorage {
     },
     async deleteObject(Key) {
       await client.send(new DeleteObjectCommand({ Bucket, Key }))
+    },
+    async listObjects(Prefix, maxKeys = 1000) {
+      const out: StoredObject[] = []
+      let ContinuationToken: string | undefined
+      do {
+        const r = await client.send(new ListObjectsV2Command({ Bucket, Prefix, ContinuationToken, MaxKeys: Math.min(1000, maxKeys - out.length) }))
+        for (const o of r.Contents ?? []) {
+          if (o.Key) out.push({ key: o.Key, size: Number(o.Size ?? 0), last_modified: (o.LastModified ?? new Date(0)).toISOString() })
+        }
+        ContinuationToken = r.IsTruncated ? r.NextContinuationToken : undefined
+      } while (ContinuationToken && out.length < maxKeys)
+      return out
     },
     presignGetUrl(Key, ttlSec) {
       return getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn: ttlSec })

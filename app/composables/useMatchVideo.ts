@@ -18,5 +18,17 @@ export function useMatchVideo(matchId: string) {
     return r.data
   }
 
-  return { ...view, save }
+  /** 利用者の削除要求 (REQ-010)。hold があっても直ちに消える。解析結果は残る */
+  async function remove(matchVideoId: string): Promise<void> {
+    await $fetch(`/api/videos/${matchVideoId}`, { method: 'DELETE' })
+    await view.refresh()
+  }
+
+  /** 学習提供の同意の変更 (REQ-108)。取り消しても原本は消えない */
+  async function setLearning(matchVideoId: string, granted: boolean): Promise<void> {
+    await $fetch(`/api/videos/${matchVideoId}/learning-consent`, { method: 'PATCH', body: { granted } })
+    await view.refresh()
+  }
+
+  return { ...view, save, remove, setLearning }
 }
