@@ -162,6 +162,7 @@ export type Database = {
           match_id: string
           match_video_id: string
           outputs: Json | null
+          phase: string | null
           progress_ms: number
           provider: string
           provider_call_id: string | null
@@ -189,6 +190,7 @@ export type Database = {
           match_id: string
           match_video_id: string
           outputs?: Json | null
+          phase?: string | null
           progress_ms?: number
           provider: string
           provider_call_id?: string | null
@@ -216,6 +218,7 @@ export type Database = {
           match_id?: string
           match_video_id?: string
           outputs?: Json | null
+          phase?: string | null
           progress_ms?: number
           provider?: string
           provider_call_id?: string | null
@@ -1307,6 +1310,7 @@ export type Database = {
           match_id: string
           match_video_id: string
           outputs: Json | null
+          phase: string | null
           progress_ms: number
           provider: string
           provider_call_id: string | null
@@ -1352,6 +1356,7 @@ export type Database = {
           match_id: string
           match_video_id: string
           outputs: Json | null
+          phase: string | null
           progress_ms: number
           provider: string
           provider_call_id: string | null
@@ -1388,6 +1393,7 @@ export type Database = {
           match_id: string
           match_video_id: string
           outputs: Json | null
+          phase: string | null
           progress_ms: number
           provider: string
           provider_call_id: string | null

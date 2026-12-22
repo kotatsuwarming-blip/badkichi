@@ -253,7 +253,7 @@ export async function viewByMatch(service: ServiceClient, matchId: string): Prom
     service.from('match_video_holds').select('kind').eq('match_video_id', live.id).is('cleared_at', null),
     service.from('match_video_events').select('id, kind, actor, payload, created_at').eq('match_video_id', live.id).order('seq', { ascending: false }).limit(10),
     reusableCorners(service, live),
-    service.from('analysis_jobs').select('id, stage, status, progress_ms, total_ms, error_kind, created_at').eq('match_video_id', live.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
+    service.from('analysis_jobs').select('id, stage, status, progress_ms, total_ms, error_kind, created_at, phase').eq('match_video_id', live.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
   ])
   if (holds.error) apiError(500, 'db_error', holds.error.message)
   if (events.error) apiError(500, 'db_error', events.error.message)
@@ -264,6 +264,6 @@ export async function viewByMatch(service: ServiceClient, matchId: string): Prom
     recent_events: (events.data ?? []).map(e => ({ id: e.id, kind: e.kind as MatchVideoView['recent_events'][number]['kind'], actor: e.actor, payload: e.payload as Record<string, unknown> | null, created_at: e.created_at })),
     last_deleted: null,
     reusable_corners: reusable,
-    latest_job: job.data ? { id: job.data.id, stage: job.data.stage as 'serve' | 'shots', status: job.data.status as 'queued' | 'running' | 'done' | 'failed', progress_ms: job.data.progress_ms, total_ms: job.data.total_ms, error_kind: job.data.error_kind, created_at: job.data.created_at } : null
+    latest_job: job.data ? { id: job.data.id, stage: job.data.stage as 'serve' | 'shots', status: job.data.status as 'queued' | 'running' | 'done' | 'failed', progress_ms: job.data.progress_ms, total_ms: job.data.total_ms, error_kind: job.data.error_kind, created_at: job.data.created_at, phase: (job.data.phase ?? null) as 'download' | 'prepare' | 'analyze' | null } : null
   }
 }

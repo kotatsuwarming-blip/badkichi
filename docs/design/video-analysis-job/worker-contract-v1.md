@@ -130,7 +130,7 @@
 
 | パス | 本文 | 頻度 | 本体の処理 |
 |---|---|---|---|
-| `/progress` | `{ "processed_ms": 1230000 }` | 30 秒に 1 回以上 (`limits.progress_interval_sec`) | `progress_ms` を更新 |
+| `/progress` | `{ "processed_ms": 1230000, "phase": "analyze" }` (`phase` は任意: `download` = 動画の取得、`prepare` = 正規化、`analyze` = 解析。2026-12-23 追加、VAJ-5b) | 30 秒に 1 回以上 (`limits.progress_interval_sec`)。段階が変わるときは即時に 1 回 | `progress_ms` を更新。`phase` があれば `analysis_jobs.phase` も更新 |
 | `/complete` | マニフェスト | 1 回 | 版の検査 → 成果物の読み込みと照合 → 取り込み → `done`。二重に来たら 409 |
 | `/fail` | `{ "error_kind": "video_unreadable" \| "calibration_missing" \| "internal" \| "contract_mismatch", "detail": "…" }` | 1 回 | `failed`。`detail` は運営者にだけ見せる |
 | `/renew-urls` 🟡 | `{}` | 必要時 | 新しい PUT URL を返す (処理が 12 時間を超えたとき)。VAJ-3 で必要になれば実装 |
