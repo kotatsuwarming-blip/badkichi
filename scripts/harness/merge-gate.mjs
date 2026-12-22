@@ -59,7 +59,17 @@ const nameExistsInBase = (name) => {
   }
 }
 
-const reasons = detectSignals({ files, diff, basePackageJson, headPackageJson, nameExistsInBase })
+const functionExistsInBase = (name) => {
+  if (!mergeBase) return false
+  try {
+    git('grep', '-q', '-i', '-E', `FUNCTION[[:space:]]+(public\\.)?${name}[[:space:]]*\\(`, mergeBase, '--', 'supabase/migrations/*.sql')
+    return true
+  } catch {
+    return false
+  }
+}
+
+const reasons = detectSignals({ files, diff, basePackageJson, headPackageJson, nameExistsInBase, functionExistsInBase })
 const r = judge(reasons, labels)
 
 console.log(`merge-gate: 機械判定 = ${r.required}${reasons.length ? '' : ' (人の信号なし)'}${mergeBase ? '' : ' (base 無し: package.json は行の追加で判定)'}`)
