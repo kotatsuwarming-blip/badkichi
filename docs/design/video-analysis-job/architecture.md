@@ -245,6 +245,16 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 - `POST /api/analysis/jobs` は `stage: 'serve'` も受ける (再実行の口。画面の導線は VAJ-5)。
 - 完了処理の 2 段目は `parseDraftJson` + `match_id` / `batch_id` の照合 (VAJ-3 の security-review) のまま。該当ラリーの下書きだけが入り、確定済みの値は `applyImport` の規則で上書きされない (REQ-103)。
 
+## 実装での差分 (VAJ-5 #140、2026-12-21) 🔵
+
+- **進捗の更新** (REQ-202 / NFR-002): Realtime は使わず、`useAnalysisJobs` が queued / running の間だけ 30 秒ごとに `GET /api/analysis/by-match/:matchId` を読み直す。読み出し時に `deadline_at` を過ぎた running を `failed (timeout)` に落とす (`failTimedOut`)。
+- **推定時間** (NFR-202): `eta_sec = 残り区間 (ms) / 1000 × etaFactor (1.5)`。queued は全体、running は残り。
+- **失敗の案内** (NFR-201): `failureAdvice`: video_unreadable → 再アップロード、calibration_missing → 再校正、internal / timeout / provider → 再実行 (続くなら運営へ)、contract_mismatch → 運営が対応中。候補 0 件 (REQ-105) は `outputs.files.candidates.counts.normal = 0` で判定し撮り方の案内。
+- **完了通知** (REQ-301): 試合一覧が `analysis_job_events` (RLS) を埋め込み、done / failed のうち端末の既読 (`localStorage` の `analysis-seen:<match_id>`) より新しいものをバッジに。動画ページを開くと既読。
+- **再実行** (REQ-101): 動画ページの「再実行」→ `POST /api/analysis/jobs { stage: 'serve' }` (done / failed のとき)。2 段目の再実行はセットを閉じ直す経路のまま (ボタンは無し)。
+- **運営者** (NFR-302 / REQ-303): `GET /api/analysis/admin/jobs` (全 Group、`error_detail` と費用つき)、`POST /api/analysis/jobs/:id/fail` (running / queued を手で failed に)、`POST /api/analysis/admin/launch-queued` (鍵の投入後に溜まった queued を起動)。画面は `/admin/analysis`。運営者は `runtimeConfig.analysis.operatorUserIds` (`NUXT_ANALYSIS_OPERATOR_USER_IDS`、カンマ区切りの auth.users.id)。
+- 利用者向けの応答からは `error_detail` / `cost_estimate` / `gpu_sec` を落とす (`stripOperatorFields`)。billing の上限 (REQ-201) は未導入のまま。
+
 ## 実装での差分 (VAJ-3b #225、2026-12-22) 🔵 — ワーカー側 (badkichi-ai) の Mac 版
 
 人の決定 (2026-12-22): badkichi-ai 側の作業もこのキューで扱う (#142 = 扱う)。順番は **Mac をワーカーにして dev で先に通し、Modal (#202 の鍵) は後**。
