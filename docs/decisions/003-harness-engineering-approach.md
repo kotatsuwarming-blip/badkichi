@@ -280,7 +280,7 @@ dev への push と同じコミットの PR の run が二重に統合テスト�
 |---|---|---|
 | 1 | CI が全部緑 (統合テスト・マイグレーション検査・merge-gate を含む) | 必須チェック |
 | 2 | 費用・契約・ベンダーに触れない | 機械: `package.json` の依存追加、鍵の名前 (`NUXT_*_KEY` / `_SECRET` / `_TOKEN`) の追加、ADR の新規 |
-| 3 | セキュリティ・個人情報に触れない | 機械: マイグレーションの `POLICY` / `GRANT` / `REVOKE` / `SECURITY DEFINER`、`server/api/**`、認証、法務・同意の文言、`.github/workflows/**`、`.claude/settings*` |
+| 3 | セキュリティ・個人情報に触れない | 機械: マイグレーションの `POLICY` / `GRANT` / `REVOKE` / RLS、**新しい** `SECURITY DEFINER` 関数、`server/api` / `server/utils` の**認可の部品** (`require*` の定義、service role / HMAC / cookie / Authorization を直接触る行、`require*` を呼ばない新しいルート、auth・token の utils)、認証、法務・同意の文言、`.github/workflows/**`、`.claude/settings*` (決定 11 で `server/api/**` 全体から絞った) |
 | 4 | 取り消せない変更がない | 機械: マイグレーションの `DROP` / `DELETE` / `UPDATE` / `TRUNCATE` / 型変更、既存マイグレーションの改変 |
 | 5 | ユーザーストーリーが明確 | 機械: (a) `user-stories.md` / `requirements.md` / `acceptance-criteria.md` を書き換える。自己申告 (決定 10 で範囲を狭めた): (b) 🟡🔴 の要件を推測で埋めた、(c) 受け入れ条件 (TC) に無い画面・操作を足した、(d) 利用者の体験を変える既定値を実行係が選んだ、のいずれかが**既に利用者が使っている機能**の挙動を変える場合 |
 
@@ -332,6 +332,16 @@ action はすべて full-length SHA で固定し (Dependabot が更新 PR を出
 `merge:auto` にし、PR の「決めたこと (覆せる)」に 1 行ずつ書き、マージ報告 (決定 7) で人が後から読んで、覆すものは修正の PR を
 実行係に出させる。条件 2〜4 (費用・契約・ベンダー / セキュリティ・個人情報 / 取り消せない変更) と条件 5 の (a) は変えない。
 見直す時期: R2 と Modal が入り、利用者 (チームメイト) が新機能を使い始めたとき。その時点で「既に使っている機能」の範囲を広げる。
+
+**決定 11: セキュリティの機械の信号を「認可の部品に触れたとき」に絞る (HARNESS-10 #242、2026-12-23 作者の指示)。** 決定 2 の条件 3 の
+「`server/api/**` を触った」と「マイグレーションに `SECURITY DEFINER` がある」は、実行係が決定 8 の `/security-review` を回して問題なしと書いた PR でも
+機械的に `merge:human` にしていた。12-19〜23 の `merge:human` 20 件のうち、#241 (既存ルートに任意項目を 1 つ足した) と #239 (既存関数を同じ属性で
+置き換えた) はこの信号だけが理由で、人が見ても確認することが無かった。そこで条件 3 の機械の信号を次に絞る。
+(1) `server/api` / `server/utils`: 認可の関数 `require*` の定義・変更、service role / HMAC / cookie / Authorization を直接触る行の追加、
+`require*` の呼び出しが無い新しいルート、`server/utils` の auth・token を名に持つファイル。既存のルートの手直しや、既存の `require*` を使う新しいルートは出さない
+(新しい攻撃面は決定 8 のセキュリティレビューで見る。レビューの要約は PR 本文に残る)。
+(2) マイグレーションの `SECURITY DEFINER` は、base に同名の関数があれば出さない (置き換え)。新しい関数と `POLICY` / `GRANT` / `REVOKE` / RLS は従来どおり。
+条件 2・4・5 と自己申告 (b)〜(d) は変えない。
 
 **作者の操作 (順に)**
 
