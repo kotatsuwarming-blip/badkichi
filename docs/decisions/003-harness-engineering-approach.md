@@ -343,6 +343,17 @@ action はすべて full-length SHA で固定し (Dependabot が更新 PR を出
 (2) マイグレーションの `SECURITY DEFINER` は、base に同名の関数があれば出さない (置き換え)。新しい関数と `POLICY` / `GRANT` / `REVOKE` / RLS は従来どおり。
 条件 2・4・5 と自己申告 (b)〜(d) は変えない。
 
+**決定 12: 検証環境は Vercel の `dev` ブランチ Preview、localhost は補助 (HARNESS-11 #255、2026-12-25 作者の判断 #250)。** これまで「dev で動作確認」は
+Mac の localhost:3000 (`../badkichi-dev` を `dev-env.sh run` で host) を指していた。12-23 に TrackNet の実行中に Mac が落ち、作者が「ローカルを使いたくない」と
+判断したため、dev の解析は Modal の `dev` 環境へ (VAJ-6a #254)、検証環境そのものも Vercel が `dev` ブランチから自動で配備する固定 URL の Preview
+`https://badkichi-git-dev-kotatsu-s-projects.vercel.app` へ移す。手順 3 の `dev` への push がそのまま配備の引き金になるので、実行係の手順は増えない。
+Preview は dev の Supabase / dev の R2 / Modal `dev` を向く (Preview スコープの環境変数は作者が入れる。一覧は `docs/design/video-analysis-job/architecture.md` VAJ-6a)。
+Preview が dev を向いていることの確認: `curl -s https://badkichi-git-dev-kotatsu-s-projects.vercel.app/login | grep -o 'https://[a-z]*\.supabase\.co'` が
+`https://fjfuurlxgijuqpoebtbg.supabase.co` (dev) を返す (本番は `https://novhoxtyidbmoqihiurz.supabase.co`)。公開 runtimeConfig は HTML に埋まるので、ログイン無しで分かる。
+localhost:3000 は見た目を HMR で速く回す補助に格下げし、PR 本文の「検証」には Preview で確認した操作を書く。Mac では重い処理 (解析・姿勢・TrackNet) を動かさない。
+変えないもの: `dev` ブランチと `../badkichi-dev` の worktree (配備元)、統合テストは CI (dev の DB)、本番は `main` → Vercel Production。
+見直す時期: Preview の配備待ち (1〜2 分) が周回の律速になったら、または Vercel Hobby の制限 (同時ビルド 1、Cron 1 日 1 回) に当たったら。
+
 **作者の操作 (順に)**
 
 1. GitHub App `badkichi-loop` を作り (Webhook OFF、権限は上記、Only on this account)、badkichi だけにインストールする。秘密鍵は
