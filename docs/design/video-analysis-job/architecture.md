@@ -310,3 +310,48 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 
 - 和集合が走ったジョブ (Modal、TrackNet 有り) は、TrackNet の予測を `features/shuttle.parquet` (列 `t_ms` [元動画の先頭からの ms], `x`, `y` [正規化した 1280 幅の画像座標。512×288 で推論した値を戻したもの], `visible`, `conf` [TrackNet の csv に確信度が無いので null]) として PUT し、`features/manifest.json` の `tables` に `shuttle`、`extractors` に `shuttle: TrackNetV3 (MIT)` を載せる。和集合を飛ばしたジョブ (予算不足・Mac 版・失敗) では出さない。
 - Modal T4 の 60 秒で確認: 1800 行、可視 640、polars で読める。所要 127 秒 (コンテナが温まっていたため)。
+
+## 実装での差分 (VAJ-6a #254、2026-12-25) 🔵 — dev の解析先を Modal `dev` 環境に、検証環境を Vercel Preview に
+
+人の判断 (#250、2026-12-25): dev の解析は Modal の `dev` 環境で動かし、コールバック先は Vercel の `dev` ブランチ Preview にする (案 A)。Mac は解析にも検証にも使わない (TrackNet の実行中に Mac が落ちた、#248)。検証環境そのものを localhost から Preview に移す文書の改訂は HARNESS-11 (#255)。
+
+### 環境の表
+
+| 環境 | 本体 (コールバック先 = `NUXT_ANALYSIS_CALLBACK_BASE_URL`) | Supabase | R2 バケット | Modal 環境 | ワーカーの endpoint (`NUXT_ANALYSIS_PROVIDER_ENDPOINT`) |
+|---|---|---|---|---|---|
+| prd | `https://badkichi.vercel.app` (Vercel Production、`main`) | prd `novhoxtyidbmoqihiurz` | `badkichi-videos-prd` | `prd` | `https://kotatsuwarming-blip-prd--badkichi-worker-endpoint.us-east.modal.run` |
+| dev | `https://badkichi-git-dev-kotatsu-s-projects.vercel.app` (Vercel Preview、`dev` ブランチの固定 URL) | dev | `badkichi-videos-dev` | `dev` | `https://kotatsuwarming-blip-dev--badkichi-worker-endpoint.us-east.modal.run` |
+
+- Modal の環境は同じワークスペースの中の名前空間。アプリ名はどちらも `badkichi-worker`、デプロイは `modal deploy -e <env> badkichi_worker/modal_app.py` (badkichi-ai の README)。コードは同じで、違うのは呼び出し元 (本体) と、本体が渡す署名 URL の先 (R2 の dev / prd) だけ。ワーカー自身は DB にも R2 の鍵にも触らない (契約 v1) ので、環境ごとの秘密は Modal 側には無い。
+- Proxy Auth Token (`Modal-Key` / `Modal-Secret`) は 1 本を `prd` と `dev` の両方に許可した (`modal workspace proxy-tokens allow <id> dev`)。本体の `NUXT_ANALYSIS_PROVIDER_API_KEY` は Production / Preview で同じ値でよい。分けたくなったらトークンをもう 1 本作って Preview だけ差し替える (覆せる)。
+- 2026-12-25 の確認: `dev` にデプロイ済み (`modal app list -e dev` で deployed)。`/health` はトークン無しで 401 (proxy auth が効いている)。トークン付きの 200 は Preview の環境変数が入ってから本体経由で確かめる (手元のキーチェーンの `NUXT_ANALYSIS_PROVIDER_API_KEY` は Mac ワーカー用の乱数で、Modal のトークンではない)。
+
+### Vercel Preview に入れる環境変数 (値の投入は人、#250)
+
+Vercel の環境変数の一覧 (2026-12-25 に読み取り) では、Supabase の公開 URL / 公開キー / 環境ラベルと `NUXT_SUPABASE_SECRET_KEY`、`NUXT_ANALYSIS_PROVIDER_ENDPOINT` が **Production だけ**にあり、Preview には無い。つまり今の Preview は Supabase に繋がらない (本番の DB を向いている心配は無い)。Preview を dev の検証環境にするには次を Preview スコープに足す / 直す。
+
+| 変数 | Preview の値 | 出どころ | 公開 / 秘密 | 今の Preview |
+|---|---|---|---|---|
+| `NUXT_PUBLIC_SUPABASE_URL` | dev プロジェクトの URL | `.env.development` と同じ | 公開 | 無い → 足す |
+| `NUXT_PUBLIC_SUPABASE_KEY` | dev の `sb_publishable_…` | `.env.development` と同じ | 公開 | 無い → 足す |
+| `NUXT_PUBLIC_ENV` | `development` | `.env.development` と同じ | 公開 | 無い → 足す |
+| `NUXT_SUPABASE_SECRET_KEY` | dev の `sb_secret_…` | Supabase Dashboard (dev) → API Keys | 秘密 | 無い → 足す |
+| `NUXT_ANALYSIS_PROVIDER_ENDPOINT` | 上の表の dev の endpoint | この文書 | 公開 | 無い → 足す |
+| `NUXT_ANALYSIS_CALLBACK_BASE_URL` | `https://badkichi-git-dev-kotatsu-s-projects.vercel.app` | この文書 | 公開 | 本番の URL が入っている → 直す |
+| `NUXT_ANALYSIS_PROVIDER_API_KEY` | Production と同じ (トークンは `dev` にも許可済み) | 既に Preview にある | 秘密 | そのまま |
+| `NUXT_ANALYSIS_CALLBACK_SECRET` / `NUXT_CRON_SECRET` / `CRON_SECRET` / `NUXT_ANALYSIS_OPERATOR_USER_IDS` | 既に Preview にある | — | 秘密 / 公開 | そのまま (運営者 ID は dev の `auth.users.id` であることを確認) |
+| `NUXT_VIDEO_S3_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | 既に Preview にある (dev バケット) | — | 公開 / 秘密 | そのまま (`_BUCKET` が `badkichi-videos-dev` であることを確認) |
+
+環境変数のほかに、Preview を外から叩けるようにする設定が 3 つ要る (どれも人の操作):
+
+1. **Vercel の Deployment Protection**: 今は Preview 全体に Vercel Authentication (Standard Protection) が掛かっていて、Preview の URL は Vercel にログインしたブラウザ以外 302 になる。このままだと Modal からのコールバック (`POST /api/analysis/...`) と Vercel Cron が届かない。Settings → Deployment Protection → **Deployment Protection Exceptions** に `badkichi-git-dev-kotatsu-s-projects.vercel.app` を足す (dev ブランチの URL だけ公開、ほかの Preview は保護のまま)。Exceptions がプランで使えなければ Vercel Authentication 自体を off にする (Preview は本番と同じくアプリのログインで守られる)。
+2. **Supabase dev の Auth → URL Configuration**: Redirect URLs に `https://badkichi-git-dev-kotatsu-s-projects.vercel.app/confirm` を足す (Google ログインの戻り先。ADR-014 Runbook B-4 と同じ)。
+3. **R2 dev バケットの CORS**: `AllowedOrigins` に `https://badkichi-git-dev-kotatsu-s-projects.vercel.app` を足す (ブラウザが署名 URL でパートを直接 PUT する。`docs/design/video-upload/r2-setup.md`。無いと Preview でアップロードが CORS で落ちる、#134 の記録)。
+
+Preview 側の環境変数は Vercel が次のデプロイから反映する。入れたら `dev` ブランチを push し直す (空コミットで可) か、Deployments から Redeploy する。確認は Preview の URL でログイン → 動画をアップロード → 解析 (Modal `dev`) → 進捗 → 完了まで 1 本 (3 分の抜粋で可)。
+
+### 決めたこと (覆せる)
+
+- Preview スコープは「すべての Preview」に dev の値を入れる (Vercel のブランチ別の Preview 変数は使わない)。feature ブランチの Preview も dev を向くので、誤って本番を触る経路が無い。ブランチ別にしたくなったら Vercel 側で `dev` ブランチに限定できる。
+- Deployment Protection は dev ブランチの URL だけ例外にする (他の Preview は保護のまま)。
+- Proxy Auth Token は prd / dev で共用 (上記)。
