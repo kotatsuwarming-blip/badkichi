@@ -200,3 +200,14 @@ VAJ-1 (#129) の設計で、解析ジョブの起動・完了処理 (ADR-010 追
 | `NUXT_ANALYSIS_CALLBACK_BASE_URL` | 本体の URL (`https://badkichi.vercel.app`) | ワーカーから見た本体。Preview で試すときは Preview の URL |
 
 Cron は video-upload の purge と同じ `vercel.json` の `crons` に `/api/internal/analysis/sweep` (1 日 1 回) を足す。
+
+## 追補 (2026-12-25): `dev` ブランチの Preview を検証環境にする (HARNESS-11 #255)
+
+ADR-003 決定 12。これまで「検証に使うなら Preview に dev の値」(2026-12-08 追補) は任意だったが、Mac を検証機・ワーカーに使わない判断 (#250) により**前提**にする。
+
+- Vercel は `dev` ブランチの push ごとに固定 URL `https://badkichi-git-dev-kotatsu-s-projects.vercel.app` へ配備する。これが検証環境。feature ブランチの Preview も同じ Preview スコープの値 (dev) を向く。
+- Preview スコープの環境変数: §3 の公開系 3 つ (`NUXT_PUBLIC_SUPABASE_URL` / `NUXT_PUBLIC_SUPABASE_KEY` = dev、`NUXT_PUBLIC_ENV=development`) と、2026-12-08 / 12-13 追補の秘密 (dev の値) をすべて入れる。一覧と現状 (2026-12-25 に読み取り: 公開系 3 つ・`NUXT_SUPABASE_SECRET_KEY`・`NUXT_ANALYSIS_PROVIDER_ENDPOINT` が Preview に無い) は `docs/design/video-analysis-job/architecture.md` VAJ-6a。
+- Deployment Protection: Preview 全体の Vercel Authentication は残し、`dev` ブランチの URL だけ **Deployment Protection Exceptions** で公開する (Modal のコールバックと Cron が届くため。Exceptions が使えなければ Vercel Authentication を off)。
+- Supabase dev の Redirect URLs に `https://badkichi-git-dev-kotatsu-s-projects.vercel.app/confirm`、R2 dev バケットの CORS `AllowedOrigins` に同じ origin を足す (Runbook B-4 と `docs/design/video-upload/r2-setup.md` の dev 版)。
+- 向き先の確認: `curl -s <Preview>/login | grep -o 'https://[a-z]*\.supabase\.co'` が `https://fjfuurlxgijuqpoebtbg.supabase.co` を返す。
+- Vercel Cron は Production だけで動く (Preview では動かない)。dev の掃除 (`/api/internal/analysis/sweep`、`/api/internal/videos/purge`) は必要なときに合言葉 (`NUXT_CRON_SECRET`、`requireCronSecret` が読む形) を付けて手で叩く。

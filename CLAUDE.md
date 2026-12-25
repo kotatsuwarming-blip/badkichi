@@ -29,7 +29,7 @@ Badminton analytics app for team use. Built with Nuxt 4 (Vue 3) + Nuxt UI + Type
 ## Branch & PR workflow
 
 - `main` is the source of truth and the production branch (Vercel auto-deploys `main`).
-- `dev` is an integration branch for local verification only — never use it as a PR base.
+- `dev` is an integration branch for verification only — never use it as a PR base. Vercel builds it as the fixed Preview `https://badkichi-git-dev-kotatsu-s-projects.vercel.app` (the verification environment, decided 2026-12-25 in #250).
 - Always branch off `main`, named by purpose:
   - `feature/xxx` — new features
   - `fix/xxx` — bug fixes
@@ -38,10 +38,11 @@ Badminton analytics app for team use. Built with Nuxt 4 (Vue 3) + Nuxt UI + Type
   1. Branch off `main`.
   2. Make the change.
   3. Merge the branch into `dev` (direct merge, no PR) and push.
-  4. Host `dev` locally and verify the behavior.
+  4. Verify the behavior on the `dev` Preview (`https://badkichi-git-dev-kotatsu-s-projects.vercel.app`, deployed automatically from the push in step 3; it points at the dev Supabase / dev R2 / Modal `dev`). Hosting `dev` locally is only an aid for quick HMR iteration, never the verification of record.
   5. Once it works, open a PR from the branch to `main`.
 - Keep each PR to a single logical unit.
-- Local dev hosting: serve `dev` at `http://localhost:3000` from a dedicated git worktree pinned to `dev` (a sibling `badkichi-dev/`), so switching branches in the main checkout never changes what is hosted. Run `pnpm dev` there. Because `dev` lives in that worktree, do the step-3 merge from it: `git -C ../badkichi-dev merge <branch> && git -C ../badkichi-dev push` — the running server (HMR) then reflects the integration.
+- The `dev` branch lives in a dedicated git worktree (a sibling `badkichi-dev/`), so switching branches in the main checkout never touches it. Do the step-3 merge from it: `git -C ../badkichi-dev merge <branch> && git -C ../badkichi-dev push` — the push is what triggers the Preview deployment.
+- Optional local hosting: `scripts/harness/dev-env.sh run` in `badkichi-dev/` serves `dev` at `http://localhost:3000` with HMR, for fast iteration on UI details. Do not run heavy processing (video analysis, pose / TrackNet) on the Mac; analysis runs on Modal (`dev` environment) and is driven from the Preview.
 
 ## Directory Structure
 
