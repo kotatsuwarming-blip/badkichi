@@ -49,7 +49,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 
 - コードを含む場合: `pnpm lint` / `pnpm typecheck` / `pnpm test` を通す。Stop hook が同じ検証を行うが、先に自分で通す。
 - 作業ブランチを dev にマージして push する: `git -C ../badkichi-dev merge <branch> && git -C ../badkichi-dev push`。
-- 画面に関わる変更は localhost:3000 (dev) で動作を確認し、確認した操作を PR 本文に書く。確認できない場合はその旨を書く。
+- 画面に関わる変更は **dev の Preview** `https://badkichi-git-dev-kotatsu-s-projects.vercel.app` (dev への push で Vercel が自動で配備。dev の Supabase / R2 / Modal `dev` を向く) で動作を確認し、確認した操作を PR 本文に書く。Preview の配備は `gh pr checks` の `Vercel` か `git -C ../badkichi-dev log -1` のコミットが Preview のフッター / Vercel の Deployments に出ているかで待つ。localhost:3000 (`scripts/harness/dev-env.sh run`) は細かい見た目を速く回すときの補助で、確認の記録にはしない (ADR-003 決定 12)。確認できない場合はその旨を書く。
 
 ## 4. 出口 (a): PR と後始末
 

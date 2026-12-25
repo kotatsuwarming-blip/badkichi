@@ -19,7 +19,7 @@
 ## 検証
 
 - [ ] `pnpm lint` / `pnpm typecheck` / `pnpm test` 通過 (Stop hook の結果を含む)
-- [ ] `dev` にマージして localhost:3000 で動作確認 (確認した画面・操作を書く)
+- [ ] `dev` にマージして dev の Preview (`https://badkichi-git-dev-kotatsu-s-projects.vercel.app`) で動作確認 (確認した画面・操作を書く)
 - [ ] マイグレーションを含む場合: additive のみ、既存マイグレーションは未改変
 - [ ] 文書のみの変更 (上の 2 つは不要)
 
