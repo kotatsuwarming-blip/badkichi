@@ -80,6 +80,29 @@ export function useLogin() {
     }
   }
 
-  // 【戻り値】: UseLoginReturn に従い login / logout / pending / notice を expose 🔵
-  return { login, logout, pending, notice }
+  /**
+   * 【機能概要】: メールのリンク (token_hash) でセッションを確立する
+   * 【実装方針】: Supabase の SSR 推奨形 (/confirm?token_hash=…&type=…) を verifyOtp で交換する。
+   *              PKCE のクライアントは URL の #access_token (implicit) を受け付けないため、Admin API の generateLink で
+   *              作ったリンクは hashed_token をこの経路で渡す (HARNESS-12 #259: Preview の確認をテスト用利用者で行う)。
+   *              本番は Google のみ (ADR-009) なので利用者の画面からは届かないが、正しい token_hash 以外は Supabase が拒む
+   * @returns 成功したら true。失敗は setNotice に流して false
+   */
+  async function verifyEmailLink(tokenHash: string, type: 'magiclink' | 'email'): Promise<boolean> {
+    clear()
+    pending.value = true
+    try {
+      const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type })
+      if (error) {
+        setNotice(error)
+        return false
+      }
+      return true
+    } finally {
+      pending.value = false
+    }
+  }
+
+  // 【戻り値】: UseLoginReturn に従い login / logout / pending / notice を expose (+ verifyEmailLink) 🔵
+  return { login, logout, verifyEmailLink, pending, notice }
 }

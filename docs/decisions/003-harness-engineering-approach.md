@@ -352,7 +352,7 @@ Preview が dev を向いていることの確認: `curl -s https://badkichi-git
 `https://fjfuurlxgijuqpoebtbg.supabase.co` (dev) を返す (本番は `https://novhoxtyidbmoqihiurz.supabase.co`)。公開 runtimeConfig は HTML に埋まるので、ログイン無しで分かる。
 localhost:3000 は見た目を HMR で速く回す補助に格下げし、PR 本文の「検証」には Preview で確認した操作を書く。Mac では重い処理 (解析・姿勢・TrackNet) を動かさない。
 追補 (HARNESS-12 #259、2026-12-27 作者の指示「dev の動作確認が Google ログインで止まることがないように」): Preview のログインは Google ではなく、dev の Supabase に Admin API で用意した
-テスト用利用者 (`loop-tester@badkichi.test`、パスワード無し) の magic link を `scripts/harness/dev-login.mjs` が Chrome で開いて行う (ADR-009: signup OFF でも Admin API は通る。
+テスト用利用者 (`loop-tester@badkichi.test`、パスワード無し) の magic link (hashed_token を `/confirm?token_hash=…` に載せる。本体の PKCE クライアントは `#access_token` を受け付けないため) を `scripts/harness/dev-login.mjs` が 127.0.0.1 の使い捨て URL 経由で実行係のタブに開かせて行う (ADR-009: signup OFF でも Admin API は通る。
 運営のアクセス方針: 代行はテスト用アカウント)。スクリプトは dev の ref 以外を拒み、リンクやトークンを表示しない。テスト用利用者は確認に使うグループのメンバーにする (ADR-006 で 1 人 1 グループ)。
 変えないもの: `dev` ブランチと `../badkichi-dev` の worktree (配備元)、統合テストは CI (dev の DB)、本番は `main` → Vercel Production。
 見直す時期: Preview の配備待ち (1〜2 分) が周回の律速になったら、または Vercel Hobby の制限 (同時ビルド 1、Cron 1 日 1 回) に当たったら。
