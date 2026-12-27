@@ -22,6 +22,8 @@ export interface RallySegment {
   server_slot?: 'nearL' | 'nearR' | 'farL' | 'farR'
   /** サーブ時点の画面のスロット → 選手 uuid (シングルスは 2 鍵、ダブルスは 4 鍵。揃わないラリーは無し。VAJ-4d #273) */
   slot_players?: Partial<Record<'nearL' | 'nearR' | 'farL' | 'farR', string>>
+  /** このラリーで手前側に映るチーム (rallies.camera_near_team)。ワーカーが打順の偶奇でスロットをチームに落とすのに使う (VAJ-4c #274) */
+  camera_near_team?: 'A' | 'B' | null
 }
 
 /** 最初のサーブ時点の「枠 → 選手」(serve-start-assist REQ-304、任意) */
