@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
-  buildRallyDrafts, confirmProgress, focusTargets, isLowConfidence, keyToCorrection,
+  buildRallyDrafts, confirmProgress, focusTargets, hitterChoices, isLowConfidence, keyToCorrection,
   focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, stepFrames
 } from '~/utils/ai-draft/confirm'
 
@@ -166,5 +166,29 @@ describe('focusSeekMs: 焦点の項目で見せる時刻 (ADL-9 #313)', () => {
     expect(focusSeekMs({ ...t, field: 'end_ms', targetType: 'rally' }, toField(field({ target_type: 'rally', target_id: 'r1', field: 'end_ms', predicted_value: 119930, resolved_value: 121000 })), null)).toBe(121000)
     expect(focusSeekMs({ ...t, field: 'hit_player_id' }, toField(field({ field: 'hit_player_id', predicted_value: 'p1' })), null)).toBeNull()
     expect(focusSeekMs(null, null, 5)).toBeNull()
+  })
+})
+
+describe('hitterChoices (ADL-16 #349)', () => {
+  const roster: AnnotationRosterEntry[] = [
+    { playerId: 'A1', name: 'a1', team: 'A' }, { playerId: 'A2', name: 'a2', team: 'A' },
+    { playerId: 'B1', name: 'b1', team: 'B' }, { playerId: 'B2', name: 'b2', team: 'B' }
+  ]
+  // A が手前、A1 が右からサーブ、B1 がレシーブ (対角 = 右コート)
+  const rally = { servingTeam: 'A' as const, serverPosition: 'right' as const, serverPlayerId: 'A1', receiverPlayerId: 'B1', cameraNearTeam: 'A' as const }
+
+  it('奇数打はサーブ側の 2 人、サーブ時点の画面の位置 (手前は右 = 画面右、奥は右 = 画面左) と AI の印が付く', () => {
+    const c = hitterChoices(roster, rally, 1, 'A2')
+    expect(c.map(x => [x.key, x.playerId, x.slot, x.predicted])).toEqual([['1', 'A1', 'nearR', false], ['2', 'A2', 'nearL', true]])
+  })
+
+  it('偶数打はレシーブ側 (奥)。奥の右コートは画面の左', () => {
+    const c = hitterChoices(roster, rally, 2, null)
+    expect(c.map(x => [x.playerId, x.slot, x.predicted])).toEqual([['B1', 'farL', false], ['B2', 'farR', false]])
+  })
+
+  it('カメラ手前が無い / レシーバーが選手に居ないときは位置なし (名前だけ)', () => {
+    expect(hitterChoices(roster, { ...rally, cameraNearTeam: null }, 1, null).map(x => x.slot)).toEqual([null, null])
+    expect(hitterChoices(roster, { ...rally, receiverPlayerId: 'X' }, 1, null).map(x => x.slot)).toEqual([null, null])
   })
 })

@@ -592,6 +592,13 @@
       "courtHint": "コート図をタップで訂正",
       "typeHint": "種別キーで訂正 (1 打目は S/R/D)",
       "hitterHint": "打者を訂正 (キーかタップ)",
+      "slotName": {
+        "nearL": "手前・左",
+        "nearR": "手前・右",
+        "farL": "奥・左",
+        "farR": "奥・右"
+      },
+      "predictedMark": "★AI",
       "reasonHint": "1〜6 で決まり方を訂正",
       "threshold": "低確信度の閾値",
       "idle": "無操作の除外 (秒)",
