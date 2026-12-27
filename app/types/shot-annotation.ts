@@ -193,6 +193,8 @@ export interface AnnotationRally {
   pointWinner: Team | null
   isPointConfirmed: boolean
   videoStartTimestampMs: number | null
+  /** 人がフレームを合わせた終了時刻 (rallies.video_end_timestamp_ms、シャトルが止まった瞬間)。読み込み元が古い場合に備えて任意 (ADL-19 #371) */
+  videoEndTimestampMs?: number | null
   endReason: EndReason | null
   landX: number | null
   landY: number | null
