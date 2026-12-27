@@ -16,6 +16,11 @@ export const FRAME_MS = 1000 / 30
 
 /** 画面に出す順 (ラリー属性 → ショット列)。ここに無い項目は末尾 */
 export const RALLY_FIELD_ORDER = ['start_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land', 'end_ms'] as const
+/** 時刻の項目 (フレーム送りで直し、焦点で動画を止めて見せる)。end_ms は列が無く、値は human_resolutions だけに残る (ADL-12 #323) */
+export const TIME_FIELDS = ['timestamp_ms', 'start_ms', 'end_ms'] as const
+export function isTimeField(field: string | null | undefined): boolean {
+  return field !== null && field !== undefined && (TIME_FIELDS as readonly string[]).includes(field)
+}
 export const SHOT_FIELD_ORDER = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit'] as const
 
 /** 決まり方のキー (クイックパスと同じ割当。REQ-015: 既存配置と衝突させない) */
@@ -228,10 +233,10 @@ export function keyToCorrection(target: FocusTarget, key: string, ctx: KeyContex
 
 /**
  * 焦点の項目で動画を止めて見せる時刻 (ADL-9 #313、作者の指示 2026-12-27)。
- * 打球時刻 / 開始時刻の項目なら、現在の値 (行の値) を優先し、無ければ予測 (訂正済みならその値)。時刻以外の項目は null (動画を動かさない)
+ * 打球時刻 / 開始時刻 / 終了時刻の項目なら、現在の値 (行の値) を優先し、無ければ予測 (訂正済みならその値)。時刻以外の項目は null (動画を動かさない)
  */
 export function focusSeekMs(target: FocusTarget | null, field: DraftField | null, currentValue: string | number | null): number | null {
-  if (!target || (target.field !== 'timestamp_ms' && target.field !== 'start_ms')) return null
+  if (!target || !isTimeField(target.field)) return null
   if (typeof currentValue === 'number') return currentValue
   const p = field ? scalarOf(field.resolved ?? field.predicted) : null
   return typeof p === 'number' ? p : null
