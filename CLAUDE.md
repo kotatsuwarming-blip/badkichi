@@ -38,7 +38,7 @@ Badminton analytics app for team use. Built with Nuxt 4 (Vue 3) + Nuxt UI + Type
   1. Branch off `main`.
   2. Make the change.
   3. Merge the branch into `dev` (direct merge, no PR) and push.
-  4. Verify the behavior on the `dev` Preview (`https://badkichi-git-dev-kotatsu-s-projects.vercel.app`, deployed automatically from the push in step 3; it points at the dev Supabase / dev R2 / Modal `dev`). Hosting `dev` locally is only an aid for quick HMR iteration, never the verification of record.
+  4. Verify the behavior on the `dev` Preview (`https://badkichi-git-dev-kotatsu-s-projects.vercel.app`, deployed automatically from the push in step 3; it points at the dev Supabase / dev R2 / Modal `dev`). Hosting `dev` locally is only an aid for quick HMR iteration, never the verification of record. Sign in to the Preview with the dev test user via `scripts/harness/dev-env.sh run node scripts/harness/dev-login.mjs --group <group id>` (magic link opened in Chrome), not with Google.
   5. Once it works, open a PR from the branch to `main`.
 - Keep each PR to a single logical unit.
 - The `dev` branch lives in a dedicated git worktree (a sibling `badkichi-dev/`), so switching branches in the main checkout never touches it. Do the step-3 merge from it: `git -C ../badkichi-dev merge <branch> && git -C ../badkichi-dev push` — the push is what triggers the Preview deployment.
