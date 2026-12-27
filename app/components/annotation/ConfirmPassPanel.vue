@@ -5,10 +5,11 @@
  *   焦点の項目に応じた訂正の手段 (キー / フレーム送り / コート図) と、一括確認・一括却下・キー一覧を出す。
  *   操作の本体は useConfirmPass。動画は page。
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
 import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
 import type { DraftField, FocusTarget, HitterChoice } from '~/utils/ai-draft/confirm'
+import { scrollFieldIntoView } from '~/utils/annotation/scroll-into-view'
 import { hitterChoices as hitterChoicesOf, scalarOf } from '~/utils/ai-draft/confirm'
 
 const props = defineProps<{
@@ -39,6 +40,14 @@ function display(value: unknown, field: string): string {
 function scoreLabel(f: DraftField): string {
   return f.score === null ? t('annotation.confirm.scoreUnknown') : `${Math.round(f.score * 100)}%`
 }
+
+/** 焦点が動いたら、その行を見える位置へ (ADL-18 #367)。描画後に引くので nextTick */
+const panelRoot = ref<HTMLElement | null>(null)
+watch(() => props.confirm.focused.value, async (f) => {
+  if (!f) return
+  await nextTick()
+  scrollFieldIntoView(panelRoot.value, f)
+})
 
 function isFocused(target: FocusTarget): boolean {
   const f = props.confirm.focused.value
@@ -103,6 +112,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
 
 <template>
   <div
+    ref="panelRoot"
     class="space-y-3"
     data-testid="confirm-pass-panel"
   >
@@ -348,6 +358,13 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           {{ t('annotation.confirm.reasonHint') }}
         </template>
         <template v-else-if="focusedKind === 'frame'">
+          <!-- 終了時刻の定義 (REQ-032、ADL-19 #371): AI の予測は最後の打球のことがあるので、止まった瞬間まで送ってもらう -->
+          <div
+            v-if="confirm.focused.value?.field === 'end_ms'"
+            class="mb-1 text-xs text-neutral-500"
+          >
+            {{ t('annotation.confirm.endMsHint') }}
+          </div>
           <div class="flex flex-wrap items-center gap-2">
             <span>{{ t('annotation.confirm.frameHint') }}</span>
             <span

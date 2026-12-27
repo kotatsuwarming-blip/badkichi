@@ -28,6 +28,7 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
   let shot1: string
   let shot2: string
   let setId: string
+  let evalRallyId: string
   let p2: string
   const pred: Record<string, string> = {}
 
@@ -76,7 +77,8 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     // 評価専用の試合 (REQ-021)
     evalMatchId = await createMatch(service, groupId, [p1, p2, p3, p4])
     const evalSet = await createSet(service, evalMatchId)
-    const evalRally = await createRally(service, evalSet, p1)
+    evalRallyId = await createRally(service, evalSet, p1)
+    const evalRally = evalRallyId
     await service.from('matches').update({ eval_holdout: true }).eq('id', evalMatchId)
     const ep = await insertPrediction(evalMatchId, 'rally', evalRally, 'start_ms', 9000, 0.8, 'batch-eval')
     await service.from('human_resolutions').insert({ prediction_id: ep, match_id: evalMatchId, target_type: 'rally', target_id: evalRally, field: 'start_ms', value: 9100, kind: 'corrected', user_id: users.userA.id })
@@ -397,5 +399,26 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     // 最新の予測は新しい batch のもの、状態と値は人の判断のまま
     expect(byField.start_ms).toMatchObject({ state: 'corrected', prediction_id: new1, predicted_value: 300200, resolved_value: 300500 })
     expect(byField.serving_team).toMatchObject({ state: 'confirmed', prediction_id: new2, predicted_value: 'B', resolved_value: 'A' })
+  })
+
+  it('TC-ADL2-13: ラリーの終了時刻 (end_ms) の訂正は rallies.video_end_timestamp_ms に入り、評価用の書き出しの現在値になる (ADL-19 #371、migration 20261228150000)', async () => {
+    const users = inject('users')
+    const rally13 = await createNthRally(13)
+    const pe = await insertPrediction(matchId, 'rally', rally13, 'end_ms', 400000, 0.5)
+    const { error } = await userA.rpc('resolve_ai_drafts', {
+      p_match_id: matchId,
+      p_items: [{ prediction_id: pe, target_type: 'rally', target_id: rally13, field: 'end_ms', kind: 'corrected', value: 400700, lead_time_ms: 900 }]
+    })
+    expect(error).toBeNull()
+    const r = await service.from('rallies').select('video_end_timestamp_ms').eq('id', rally13).single()
+    expect(r.data?.video_end_timestamp_ms).toBe(400700)
+
+    // 評価用の書き出し: 確定のある end_ms の現在値は列の値 (TC-06 の start_ms と同じ形)
+    const ee = await insertPrediction(evalMatchId, 'rally', evalRallyId, 'end_ms', 20000, 0.5, 'batch-eval')
+    await service.from('human_resolutions').insert({ prediction_id: ee, match_id: evalMatchId, target_type: 'rally', target_id: evalRallyId, field: 'end_ms', value: 20400, kind: 'corrected', user_id: users.userA.id })
+    await service.from('rallies').update({ video_end_timestamp_ms: 20400 }).eq('id', evalRallyId)
+    const { data } = await service.rpc('export_eval_current_values', { p_match_ids: [evalMatchId] })
+    const row = (data as Array<Record<string, unknown>>).find(x => x.field === 'end_ms')
+    expect(row).toMatchObject({ target_type: 'rally', rally_id: evalRallyId, current_value: 20400 })
   })
 })

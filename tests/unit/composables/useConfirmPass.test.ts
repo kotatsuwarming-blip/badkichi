@@ -49,6 +49,19 @@ function setup(rowsRef: { rows: FieldStateRow[] }) {
 }
 
 describe('useConfirmPass', () => {
+  it('終了時刻 (end_ms) の現在の値とループ窓の終わりは、人が合わせた videoEndTimestampMs を予測より優先する (ADL-19 #371)', async () => {
+    const state = { rows: [row('rally', 'r1', 'end_ms', { predicted_value: 18_000 }), row('shot', 's1', 'shot_type')] }
+    const { pass, deps } = setup(state)
+    await pass.load()
+    pass.start()
+    const target = { targetType: 'rally' as const, targetId: 'r1', field: 'end_ms', shotNumber: null }
+    expect(pass.currentValueOf(target)).toBeNull() // 列が空なら無し (予測は「予測」の列に出る)
+    expect(pass.loopWindow.value?.toMs).toBe(18_000)
+    deps.rallies.value = deps.rallies.value.map(r => (r.id === 'r1' ? { ...r, videoEndTimestampMs: 18_400 } : r))
+    expect(pass.currentValueOf(target)).toBe(18_400)
+    expect(pass.loopWindow.value?.toMs).toBe(18_400)
+  })
+
   it('最初の未確認ラリーから始まり、一括確認で lead_time を渡して次の未確認へ移る (REQ-011 / 016)。全部確認済みなら移動だけ (EDGE-005)', async () => {
     const state = { rows: [
       row('rally', 'r1', 'end_reason', { state: 'confirmed', resolution_kind: 'confirmed' }),
