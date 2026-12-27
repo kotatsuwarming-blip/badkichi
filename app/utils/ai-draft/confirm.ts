@@ -10,13 +10,28 @@ import { AUX_SHOT_FIELDS } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
 import { keyToShotType } from '~/utils/annotation/taxonomy'
+import { slotPlayersOf } from '~/utils/video-analysis-job/slot-players'
+import type { ServerSlot } from '~/utils/serve-assist/candidate-file'
 
 export const DEFAULT_LOW_CONFIDENCE = 0.6
 export const FRAME_MS = 1000 / 30
 
 /** 画面に出す順 (ラリー属性 → ショット列)。ここに無い項目は末尾 */
 export const RALLY_FIELD_ORDER = ['start_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land', 'end_ms'] as const
+/** 時刻の項目 (フレーム送りで直し、焦点で動画を止めて見せる)。end_ms は列が無く、値は human_resolutions だけに残る (ADL-12 #323) */
+export const TIME_FIELDS = ['timestamp_ms', 'start_ms', 'end_ms'] as const
+export function isTimeField(field: string | null | undefined): boolean {
+  return field !== null && field !== undefined && (TIME_FIELDS as readonly string[]).includes(field)
+}
 export const SHOT_FIELD_ORDER = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit'] as const
+/**
+ * 手で足したラリー (AI の候補からではない) でも行として出すラリー属性 (ADL-14 #329、作者の報告 2026-12-27)。
+ * 候補から確定したラリーは REQ-026 の写しでこの 3 項目の予測を持つが、手動追加は持たない (prediction_id = null の corrected だけ)。
+ * 予測が無い項目を state = manual の行で補い、焦点でフレームに飛べて、フレーム送りで訂正できるようにする。未確認には数えない
+ */
+export const MANUAL_RALLY_FIELDS = ['start_ms', 'serving_team', 'server_position'] as const
+/** 行の状態。manual = AI の予測が無く人が入れた値だけがある。server = 1 打目の打者をラリーのサーバーで埋める (どちらも DB の state には無い。画面だけの区別) */
+export type DraftFieldState = DraftState | 'manual' | 'server'
 
 /** 決まり方のキー (クイックパスと同じ割当。REQ-015: 既存配置と衝突させない) */
 export const END_REASON_KEYS: ReadonlyArray<[string, EndReason]> = [
@@ -27,13 +42,15 @@ export interface DraftField {
   targetType: Extract<DraftTargetType, 'rally' | 'shot' | 'shot_candidate'>
   targetId: string
   field: string
-  state: DraftState
+  state: DraftFieldState
   predictionId: string | null
   predicted: unknown
   resolved: unknown
   score: number | null
   /** 確信度が閾値未満、または不明 (EDGE-003) */
   low: boolean
+  /** 1 打目の打者の記録がラリーのサーバーと違う (ADL-17 #357)。直すのは人 */
+  serverMismatch?: boolean
 }
 
 export interface DraftShotGroup {
@@ -94,7 +111,9 @@ export function buildRallyDrafts(
   rows: FieldStateRow[],
   anchors: CandidateAnchor[],
   shots: Array<{ id: string, rallyId: string, shotNumber: number }>,
-  threshold = DEFAULT_LOW_CONFIDENCE
+  threshold = DEFAULT_LOW_CONFIDENCE,
+  /** ラリーのサーバー (rallies.server_player_id)。1 打目の打者はこれで埋める (ADL-17 #357)。無ければ従来どおり二択 */
+  serverOf: (rallyId: string) => string | null = () => null
 ): Map<string, RallyDraft> {
   const anchorOf = new Map(anchors.map(a => [a.candidateId, a]))
   const shotOf = new Map(shots.map(s => [s.id, s]))
@@ -133,8 +152,15 @@ export function buildRallyDrafts(
     }
   }
   for (const d of out.values()) {
+    // 手で足したラリーの補い (ADL-14): 予測の無いラリー属性を manual の行で出す (記録の列に人の値が出る)
+    for (const field of MANUAL_RALLY_FIELDS) {
+      if (!d.rallyFields.some(f => f.field === field)) {
+        d.rallyFields.push({ targetType: 'rally', targetId: d.rallyId, field, state: 'manual', predictionId: null, predicted: null, resolved: null, score: null, low: false })
+      }
+    }
     d.rallyFields.sort((x, y) => orderOf(RALLY_FIELD_ORDER, x.field) - orderOf(RALLY_FIELD_ORDER, y.field))
     d.shots.sort((x, y) => x.shotNumber - y.shotNumber || (x.kind === 'shot' ? -1 : 1))
+    applyServerToFirstShot(d, serverOf(d.rallyId))
     for (const g of d.shots) g.fields.sort((x, y) => orderOf(SHOT_FIELD_ORDER, x.field) - orderOf(SHOT_FIELD_ORDER, y.field))
     const all = [...d.rallyFields, ...d.shots.flatMap(g => g.fields)]
     d.unconfirmed = all.filter(f => f.state === 'draft').length
@@ -143,12 +169,50 @@ export function buildRallyDrafts(
   return out
 }
 
-/** 巡回順: ラリー属性 → ショット (打順) の項目 */
+/**
+ * 1 打目 (サーブ) の打者はラリーのサーバーと同じはずなので二択で聞かない (ADL-17 #357、inbox #355)。
+ * - 未確認 (draft) なら state = server にし、値はサーバー。焦点にも未確認にも入れない。一括確認の前に serverFixups で corrected を書く
+ * - 確認・訂正済みでサーバーと違えば serverMismatch を立てる (直すのは人。焦点には残す)
+ */
+function applyServerToFirstShot(d: RallyDraft, server: string | null): void {
+  if (!server) return
+  for (const g of d.shots) {
+    if (g.shotNumber !== 1) continue
+    for (const f of g.fields) {
+      if (f.field !== 'hit_player_id') continue
+      if (f.state === 'draft') {
+        f.state = 'server'
+        f.resolved = server
+        f.low = false
+      } else if (f.state !== 'rejected') {
+        const cur = scalarOf(f.resolved ?? f.predicted)
+        if (cur !== null && cur !== server) f.serverMismatch = true
+      }
+    }
+  }
+}
+
+/** 一括確認の前に書く訂正: state = server の項目で AI の予測がサーバーと違うもの (一括確認は予測の値で確定するため)。同じなら不要 */
+export function serverFixups(draft: RallyDraft | null): ResolutionInput[] {
+  if (!draft) return []
+  const out: ResolutionInput[] = []
+  for (const g of draft.shots) {
+    for (const f of g.fields) {
+      if (f.state !== 'server') continue
+      const server = scalarOf(f.resolved)
+      if (server === null || scalarOf(f.predicted) === server) continue
+      out.push({ prediction_id: f.predictionId, target_type: f.targetType, target_id: f.targetId, field: f.field, kind: 'corrected', value: server, lead_time_ms: 0 })
+    }
+  }
+  return out
+}
+
+/** 巡回順: ラリー属性 → ショット (打順) の項目。サーバーで埋めた項目 (state = server) は飛ばす */
 export function focusTargets(draft: RallyDraft | null): FocusTarget[] {
   if (!draft) return []
   return [
     ...draft.rallyFields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: null })),
-    ...draft.shots.flatMap(g => g.fields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
+    ...draft.shots.flatMap(g => g.fields.filter(f => f.state !== 'server').map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
   ]
 }
 
@@ -195,6 +259,38 @@ export function confirmProgress(order: string[], drafts: Map<string, RallyDraft>
 export function hitterCandidates(roster: AnnotationRosterEntry[], servingTeam: 'A' | 'B', shotNumber: number): AnnotationRosterEntry[] {
   const team = shotNumber % 2 === 1 ? servingTeam : (servingTeam === 'A' ? 'B' : 'A')
   return roster.filter(p => p.team === team)
+}
+
+export interface HitterChoice {
+  key: string
+  playerId: string
+  name: string
+  /** サーブ時点の画面のスロット (手前 / 奥 × 画面の左 / 右)。ラリーの情報が足りなければ null */
+  slot: ServerSlot | null
+  /** AI の予測 (焦点の項目の predicted) と同じ選手 */
+  predicted: boolean
+}
+
+/** 打者の二択に名前・サーブ時点のコート位置・AI の予測の印を添える (ADL-16 #349)。
+ * 位置は rallies の確定値 (サーブ側 / 左右 / サーバー / レシーバー / カメラ手前) とチームの選手から slotPlayersOf (VAJ-4d) で引く。
+ * 引けない (camera_near_team が無い、相方が揃わない) ときは名前だけ */
+export function hitterChoices(
+  roster: AnnotationRosterEntry[],
+  rally: { servingTeam: 'A' | 'B', serverPosition?: 'left' | 'right' | null, serverPlayerId: string, receiverPlayerId: string, cameraNearTeam?: 'A' | 'B' | null },
+  shotNumber: number,
+  predictedPlayerId: string | null
+): HitterChoice[] {
+  const cands = hitterCandidates(roster, rally.servingTeam, shotNumber).slice(0, 2)
+  let slotOf = new Map<string, ServerSlot>()
+  if (rally.serverPosition && rally.cameraNearTeam) {
+    const teams = { A: roster.filter(p => p.team === 'A').map(p => p.playerId), B: roster.filter(p => p.team === 'B').map(p => p.playerId) }
+    const sp = slotPlayersOf({
+      serving_team: rally.servingTeam, server_position: rally.serverPosition, server_player_id: rally.serverPlayerId,
+      receiver_player_id: rally.receiverPlayerId, camera_near_team: rally.cameraNearTeam
+    }, teams)
+    if (sp) slotOf = new Map(Object.entries(sp).map(([slot, pid]) => [pid as string, slot as ServerSlot]))
+  }
+  return cands.map((p, i) => ({ key: String(i + 1), playerId: p.playerId, name: p.name, slot: slotOf.get(p.playerId) ?? null, predicted: predictedPlayerId !== null && p.playerId === predictedPlayerId }))
 }
 
 export interface KeyContext {
@@ -247,6 +343,17 @@ export function rejectCandidateItems(draft: RallyDraft | null, target: FocusTarg
     }
   }
   return items
+}
+
+/**
+ * 焦点の項目で動画を止めて見せる時刻 (ADL-9 #313、作者の指示 2026-12-27)。
+ * 打球時刻 / 開始時刻 / 終了時刻の項目なら、現在の値 (行の値) を優先し、無ければ予測 (訂正済みならその値)。時刻以外の項目は null (動画を動かさない)
+ */
+export function focusSeekMs(target: FocusTarget | null, field: DraftField | null, currentValue: string | number | null): number | null {
+  if (!target || !isTimeField(target.field)) return null
+  if (typeof currentValue === 'number') return currentValue
+  const p = field ? scalarOf(field.resolved ?? field.predicted) : null
+  return typeof p === 'number' ? p : null
 }
 
 /** フレーム送り (30 fps 固定の近似。REQ-013「時刻はフレーム送り」) */

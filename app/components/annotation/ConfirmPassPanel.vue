@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
  * 【機能概要】: 確認モードの入力パネル (ADL-3 #114、REQ-010 / 012 / 013 / 014 / 015)。
- *   ラリーの全項目 (ラリー属性 + ショット列 + 行の無い候補) を現在の値・予測・状態・確信度つきで一覧し、
+ *   ラリーの全項目 (ラリー属性 + ショット列 + 行の無い候補) を記録 (行の値、無ければ人の判断の値)・AI の予測・状態・確信度つきで一覧し、
  *   焦点の項目に応じた訂正の手段 (キー / フレーム送り / コート図) と、一括確認・一括却下・キー一覧を出す。
  *   操作の本体は useConfirmPass。動画は page。
  */
 import { computed, ref } from 'vue'
 import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
 import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
-import type { DraftField, FocusTarget } from '~/utils/ai-draft/confirm'
-import { scalarOf } from '~/utils/ai-draft/confirm'
+import type { DraftField, FocusTarget, HitterChoice } from '~/utils/ai-draft/confirm'
+import { hitterChoices as hitterChoicesOf, scalarOf } from '~/utils/ai-draft/confirm'
 
 const props = defineProps<{
   confirm: UseConfirmPassReturn
@@ -55,10 +55,36 @@ const focusedKind = computed<'type' | 'hitter' | 'reason' | 'frame' | 'court' | 
   if (f.field === 'shot_type') return 'type'
   if (f.field === 'hit_player_id') return 'hitter'
   if (f.field === 'end_reason') return 'reason'
-  if (f.field === 'timestamp_ms' || f.field === 'start_ms') return 'frame'
+  if (f.field === 'timestamp_ms' || f.field === 'start_ms' || f.field === 'end_ms') return 'frame'
   if (f.field === 'hit' || f.field === 'land') return 'court'
   return null
 })
+
+/**
+ * 「記録」の列 (ADL-13 #325): rallies / shots の行の値。行や列が無い項目 (候補、終了時刻) は人の判断の値 (確認・訂正) を出す。
+ * 「予測」の列は AI の予測値だけで、訂正しても変えない (作者の指摘 2026-12-27)
+ */
+function recordedOf(f: DraftField, shotNumber: number | null): string | number | null {
+  if (f.state === 'server') return scalarOf(f.resolved) // 1 打目の打者はサーバーで埋める (ADL-17 #357)
+  const cur = props.confirm.currentValueOf({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber })
+  if (cur !== null) return cur
+  return (f.state === 'corrected' || f.state === 'confirmed') ? scalarOf(f.resolved) : null
+}
+
+/** 打者の二択 (1 / 2) に名前 (ADL-13 #325)、サーブ時点のコート位置と AI の予測の印 (ADL-16 #349) を添える */
+const hitterChoices = computed(() => {
+  const f = props.confirm.focused.value
+  const rally = props.confirm.currentRally.value
+  if (!f || f.field !== 'hit_player_id' || f.shotNumber === null || !rally) return []
+  const predicted = scalarOf(props.confirm.focusedField.value?.predicted)
+  return hitterChoicesOf(props.roster, rally, f.shotNumber, predicted === null ? null : String(predicted))
+})
+/** 「1: 名前 (奥・左) ★AI」 */
+function choiceLabel(c: HitterChoice): string {
+  const slot = c.slot ? ` (${t(`annotation.confirm.slotName.${c.slot}`)})` : ''
+  const mark = c.predicted ? ` ${t('annotation.confirm.predictedMark')}` : ''
+  return `${c.key}: ${c.name}${slot}${mark}`
+}
 
 const courtMarker = computed<CourtPoint | null>(() => {
   const f = props.confirm.focusedField.value
@@ -71,7 +97,7 @@ const courtMarker = computed<CourtPoint | null>(() => {
 })
 
 const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
-  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning'
+  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning', manual: 'neutral', server: 'neutral'
 }
 </script>
 
@@ -225,14 +251,24 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
             >
               <span class="w-20 shrink-0 text-xs opacity-70">{{ fieldLabel(f.field) }}</span>
               <span class="flex-1 truncate">
-                <span class="opacity-60">{{ t('annotation.confirm.current') }}:</span>
-                {{ display(confirm.currentValueOf({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: group.shotNumber }), f.field) }}
+                <span class="opacity-60">{{ t('annotation.confirm.recorded') }}:</span>
+                {{ display(recordedOf(f, group.shotNumber), f.field) }}
               </span>
               <span class="flex-1 truncate">
                 <span class="opacity-60">{{ t('annotation.confirm.predicted') }}:</span>
-                {{ display(f.resolved ?? f.predicted, f.field) }}
+                {{ display(f.predicted, f.field) }}
               </span>
               <UBadge
+                v-if="f.serverMismatch"
+                color="warning"
+                variant="soft"
+                size="sm"
+                data-testid="server-mismatch"
+              >
+                {{ t('annotation.confirm.serverMismatch') }}
+              </UBadge>
+              <UBadge
+                v-if="f.state !== 'manual' && f.state !== 'server'"
                 :color="f.low ? 'warning' : 'neutral'"
                 variant="subtle"
                 size="sm"
@@ -293,7 +329,20 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           {{ t('annotation.confirm.typeHint') }}
         </template>
         <template v-else-if="focusedKind === 'hitter'">
-          {{ t('annotation.confirm.hitterHint') }}
+          <div class="flex flex-wrap items-center gap-2">
+            <span>{{ t('annotation.confirm.hitterHint') }}</span>
+            <UButton
+              v-for="c in hitterChoices"
+              :key="c.key"
+              size="xs"
+              variant="soft"
+              :disabled="confirm.pending.value"
+              :data-testid="`hitter-choice-${c.key}`"
+              @click="confirm.inputKey(c.key)"
+            >
+              {{ choiceLabel(c) }}
+            </UButton>
+          </div>
         </template>
         <template v-else-if="focusedKind === 'reason'">
           {{ t('annotation.confirm.reasonHint') }}

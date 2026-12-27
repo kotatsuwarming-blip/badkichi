@@ -2,7 +2,7 @@
 
 **作成日**: 2026-11-23
 **作業規模**: 大規模（テーブル 2 本 + 取り込み経路 + 確認画面の拡張 + 書き出し + 統計の未確認表示）
-**改訂**: 2026-12-06 ADL-0 (#110、inbox #107): target_type に `rally_candidate` を追加し、確定時に新しい rally へ写す規則と、却下した候補を学習用書き出しの負例に含める規則を追補 (REQ-025〜027、EDGE-007)。同日 ADL-0b (#133、inbox #123): 試合単位の「確認完了」と video-upload の保持の理由 `correction` を外す信号を追補 (REQ-028〜031、EDGE-008 / 009)。同日 作者決定: **下書きの確認・訂正・確認完了は利用者 (グループのメンバー) が行う**。運営の代行は同じ画面を使う 1 利用者として扱う (BL-044 の前倒し、ADR-020 追補)
+**改訂**: 2026-12-06 ADL-0 (#110、inbox #107): target_type に `rally_candidate` を追加し、確定時に新しい rally へ写す規則と、却下した候補を学習用書き出しの負例に含める規則を追補 (REQ-025〜027、EDGE-007)。同日 ADL-0b (#133、inbox #123): 試合単位の「確認完了」と video-upload の保持の理由 `correction` を外す信号を追補 (REQ-028〜031、EDGE-008 / 009)。同日 作者決定: **下書きの確認・訂正・確認完了は利用者 (グループのメンバー) が行う**。運営の代行は同じ画面を使う 1 利用者として扱う (BL-044 の前倒し、ADR-020 追補) 2026-12-28 ADL-10 (#319、inbox #317): ラリーの開始時刻・終了時刻の定義 (開始 = サーブの構え、終了 = シャトルが止まった瞬間) を用語と REQ-032〜035 に追補。作者決定 2026-12-28。
 **位置づけ**: ADR-020「AI 先行入力への転換とループエンジニアリング」の最初の実装単位。
 AI の下書き（予測）と人の確定（確認・訂正）を二層で記録し、人の確定だけが学習と評価に流れる土台を作る。
 **依存単位**: shot-annotation（注釈スタジオと shots / rallies の注釈列。データモデルの土台）、
@@ -71,6 +71,8 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 | 候補（rally_candidate） | 解析ジョブが出したサーブ開始の候補。ラリー行がまだ無い段階の予測の対象で、人が「確定」すると rally 行が作られ、「却下」すると負例として残る（serve-start-assist REQ-001 / REQ-011。追補 2026-12-06） |
 | 候補（shot_candidate） | 2 段目の解析が出した、まだ行の無いショットの予測の対象。宛先（どのラリーの何打目か）を `anchor` に持ち、候補 ID は宛先から決定的に作る。人がラリーを一括確認すると shot 行が作られ、「却下」すると負例として残る（作者決定 2026-12-08: ショット行もラリーと同じく人が確定してから作る） |
 | 写し（carry-over） | 候補の予測を、確定で作られた rally / shot を target にして追記し直した予測行。確定（resolution）はこの写しを参照する |
+| ラリーの開始時刻（`start_ms`） | **サーブの構え**の瞬間（1 段目が姿勢から検出する「全員が止まってサーバーが構えた」時刻）。サーブの打点ではない。打点は 1 打目の shot の `timestamp_ms` が持つ（作者決定 2026-12-28、ADL-10 #319） |
+| ラリーの終了時刻（`end_ms`） | **シャトルが止まった瞬間**: 床・天井・壁につく、ネットにかかる、体に当たる、中断（レット・ネットタッチ・フォルトなど）、2 回触る、のいずれかの瞬間。最後の打球の打点ではない（作者決定 2026-12-28、ADL-10 #319。開始が構えで終了が打点では「ラリーの区切り」として揃わない、という作者の指摘から） |
 | 確認完了（reviewed） | 利用者（グループのメンバー）が「この試合の確認を終えた」と明示した状態。試合の下書き状態の `reviewed`。原本の保持の理由 `correction` を外す起点で、作業時間の終点（REQ-028〜031。追補 2026-12-06） |
 
 ### 対象項目
@@ -78,7 +80,7 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 | target | field | 現在の値の列 | 値の型 |
 |---|---|---|---|
 | rally | `start_ms` | `video_start_timestamp_ms` | integer（動画 ms） |
-| rally | `end_ms` | 列なし（最終ショットの `annotated_timestamp_ms` で代替。取り込み時のショット行生成にのみ使う） | integer |
+| rally | `end_ms` | 列なし（最終ショットの `annotated_timestamp_ms` で代替。取り込み時のショット行生成にのみ使う）。確認モードでは時刻の項目としてフレーム送りで訂正でき、値は `human_resolutions` にだけ残る（ADL-12 #323、2026-12-27）。**意味は「シャトルが止まった瞬間」**（用語、REQ-032。今の予測は最後の打球の打点で、定義より早い。REQ-033） | integer |
 | rally | `serving_team` / `server_player_id` / `server_position` | 同名列（いずれも NOT NULL。予測が欠ける場合の既定値は REQ-008）。人の訂正はここに対して行い、得点者の訂正を兼ねる | text / uuid / text |
 | rally | `point_winner` | `point_winner`（**予測項目ではない**。次のラリーの `serving_team` / `server_player_id` の確定から rule-engine で導出。直前がレットなら導出不可。作者決定 2026-11-23） | text（導出） |
 | rally | `end_reason` | `end_reason` | text |
@@ -100,6 +102,7 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 - REQ-001: システムは、AI の出力を `ai_predictions` に **追記のみ**で保存しなければならない。列は id、match_id、target_type（shot / rally / rally_candidate / shot_candidate。追補 2026-12-06、shot_candidate は 2026-12-08）、target_id、field、value（jsonb）、ai_model_version、score（0 〜 1、null 可）、batch_id、input_hash、source_prediction_id（写しの元候補の予測。通常は null。追補 2026-12-06）、anchor（shot_candidate の宛先 `{ rally_id, shot_number }`。他は null。追補 2026-12-08）、created_at とする。UPDATE と DELETE は提供しない（試合の削除に伴う連鎖削除を除く）🔵 *ADR-020 §2*
 - REQ-002: システムは、人の確定を `human_resolutions` に **追記のみ**で保存しなければならない。列は id、prediction_id（元予測。人が新規に入力した場合は null）、match_id、target_type、target_id、field、value（jsonb。却下のときは null）、kind（confirmed / corrected / rejected）、lead_time_ms（null 可）、user_id、created_at とする 🔵 *ADR-020 §2*
 - REQ-003: システムは、ある項目の下書き状態を次の規則で導出しなければならない。最新の予測に対する確定が無ければ draft、kind = confirmed なら confirmed、kind = corrected なら corrected、kind = rejected なら現在の値は null で状態は rejected（人が見た点では corrected と同じ扱い。統計の未確認には数えない）。状態の列は持たない。**却下が意味を持つのは「存在の否定」だけ**（作者確認 2026-12-08）: 候補（rally_candidate = ここはサーブではない、shot_candidate = ここに打はない）は候補単位で全項目に rejected を書く。値の項目（サーバー・左右・球種・打者・時刻）は訂正だけで却下は出さない（球種が分からなければ `unknown` への訂正）。空でもよい項目（打点・落下点の座標）だけ、項目単位の却下で空に戻せる。rallies の NOT NULL 列への却下は拒む。rally_candidate の状態は、確定が無ければ draft（未判断）、写し先の rally があれば confirmed / corrected（写し先の確定に従う）、kind = rejected の確定があれば rejected とする 🔵 *ADR-020 §2「未変更 ≠ 正解」*
+  - 追補（ADL-11 #320、2026-12-27）: 「最新の予測に対する確定」は、同じ対象・項目（target_type, target_id, field）に対する最新の判断を指し、判断が参照する予測の版（batch_id）は問わない。下書きを再実行して同じ対象・項目に新しい予測が追記されても、人の判断（確認・訂正・却下）は引き継がれ、未確認に戻らない。新しい予測の値が確定済みの値と違っても状態は人の判断のまま（画面は人が見た値を出す。新しい予測を人に見せ直すかは別の要件）🔵 *作者の報告 2026-12-27: 2 段目の再実行で訂正が消えた*
   - 追補 (2026-12-14、inbox #168、ADL-5 #177): `kind` に **`void`（無効）** を足す。人の判断を取り消したとき（serve-start-assist REQ-010 の取り消し）、取り消す判断と同じ対象・項目に `void` を追記する（値は null、`lead_time_ms` は 0）。追記のみの原則は保ち、UPDATE / DELETE は提供しない。状態の導出（REQ-003）は「最新の判断が `void` なら draft と同じ」、書き出し（REQ-020 / 021）は `void` の行と、その後に `void` された判断を含めない、統計の未確認（REQ-023）は draft として数え直す 🔵 *作者決定 2026-12-14（(a) 無効の種類を足す。(c) 取り消しを物理削除にする案は不採用）*
 - REQ-004: システムは、確定が書かれたとき、同じ項目の現在の値（shots / rallies の列）を確定の値で更新しなければならない。`annotation_source` は下書き起点の行では `ai` のまま変えない（人が最初から入力した行は `human`）。`ai_model_version` / `ai_confidence` は採用中の予測のものを保持する 🔵 *ADR-020 §2*
 - REQ-005: システムは、ラリー単位の一括確認を、そのラリーの shots / rallies の未確定の全項目に対する kind = confirmed の確定として記録しなければならない。そのラリーに shot_candidate（行の無いショットの予測）があれば、一括確認で shot 行を作り、候補の予測を新しい shot に写し（REQ-026）、写し先に確定を書く。候補に事前の訂正（kind = corrected）があればその値で行を作る。一括却下は、そのラリーの shot_candidate を候補単位で rejected にし（行は作らず負例として残す）、既存の shots / rallies の未確定の項目は空でもよい項目だけ rejected で null にする（NOT NULL 列は触らない） 🔵 *ADR-020 §1（ラリー単位の全却下）。shot_candidate と却下の範囲は作者決定 2026-12-08*
@@ -110,6 +113,13 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 - REQ-025: システムは、解析ジョブが出したサーブ候補を `ai_predictions` に target_type = `rally_candidate` で保存しなければならない。target_id は候補 ID（**必須**。候補ファイル内で一意。候補ファイルに ID が無い場合は変換側 (serve-start-assist の取り込み) が batch_id と候補の並び順から決定的に生成し、1 候補の全項目に同じ ID を付ける。改訂 2026-12-08: 以前は下書き JSON で null を許していたが、行ごとに別 ID になる穴があったので必須にした）、field は `start_ms` と `server_slot`、ai_model_version は候補ファイルの生成モデル版、batch_id は解析ジョブ ID とする。rally_candidate は現在の値の列を持たず、統計の母数にも入らない 🔵 *serve-start-assist REQ-001（候補の取り込み）、ADR-020 §2。inbox #107*
 - REQ-026: 人が候補を「サーブとして確定」して rally 行が作られたとき、システムは候補の `start_ms` / `server_slot` の予測を、新しい rally を target にした予測行として**追記**しなければならない（target_type = `rally`、target_id = 新しい rally の id、field は `start_ms` と、`server_slot` を `camera_near_team` で変換した `serving_team` / `server_position`。ai_model_version / score / batch_id は元候補と同じ、source_prediction_id = 元候補の予測 id）。確定（kind = confirmed / corrected）はこの写し先の予測を参照し、元の rally_candidate の予測行はそのまま残す。手動追加（候補が無い）の rally は写しを持たず、prediction_id = null の corrected だけを書く。shot_candidate も同じ: ラリーの一括確認で shot 行が作られたとき、候補の各項目の最新の予測を、新しい shot を target にした予測行として追記し（target_type = `shot`、field は同名、source_prediction_id = 元候補の予測 id）、確定はこの写し先を参照する（追補 2026-12-08） 🔵 *serve-start-assist REQ-011（確定で作られたラリーに写す）、REQ-002*
 - REQ-027: 人が候補を「サーブではない」と判断した場合、システムは rally 行を作らず、元候補の予測を参照する kind = rejected の確定を `human_resolutions` に書かなければならない。学習用の書き出し（REQ-020）は、この却下された候補を**負例**（候補の時刻・スロット・score・版、label = not_serve）として含める。未判断（draft）の候補は含めない。「レット」の判断の扱いは serve-start-assist 側（REQ-004）に従い、本単位では rally への写し（REQ-026）として記録する。shot_candidate の却下（ラリーの一括却下、または候補単位の却下）も同様に shot 行を作らず負例（label = no_shot）として書き出す。値の項目の却下（空でもよい項目だけ、REQ-003）は label = wrong_value（予測は誤り、正解は無し）で書き出す（追補 2026-12-08） 🔵 *ADR-020 §2（却下も「人が見た」正例・負例）、inbox #107*
+
+### ラリーの区切り（追補 2026-12-28、ADL-10 #319）
+
+- REQ-032: システムは、rally の `start_ms` を「サーブの構え」の瞬間、`end_ms` を「シャトルが止まった瞬間」（床・天井・壁・ネット・体・中断・2 回触る）として扱わなければならない（用語）。1 打目（サーブ）の shot の `timestamp_ms` は打点であり、`start_ms` とは**別の値**とする。既存のラリー（ライブ記録のタップ、ラリー確認の候補）の `start_ms` は変換しない 🔵 *作者決定 2026-12-28（ADL-10 #319、inbox #317）*
+- REQ-033: 2 段目の下書きが `end_ms` を出すとき、システムは定義（止まった瞬間）を目標とし、「音で拾えた最後の打球の打点」のように定義より系統的に早い（または遅い）と分かっている方法の予測には、その方法で測った誤差に見合う確信度（REQ-014 の閾値 0.6 を下回る値）を付けなければならない。方法の違いは `ai_model_version` で区別できること 🟡 *今の実装は最後の打点を score 0.5 固定で出している。定義に近づける方法は設計（video-analysis-job `rally-end.md`）*
+- REQ-034: 人が確認モードで `end_ms` をフレーム送りで合わせて確定（confirmed / corrected）した値を、システムはこの定義の**正解**として扱い、学習用の書き出し（REQ-020）に rally の `end_ms` の行（予測値・人の値・版・`lead_time_ms`）を含めなければならない。`start_ms` と shot の `timestamp_ms` も同じ書き出しに並ぶので、「構え → サーブの打点 → … → 止まった瞬間」の 1 ラリーの時刻の列が学習側で再構成できること 🔵 *ADR-020 §4 L1（人の訂正が学習データ）。今の書き出しは rally の `end_ms` の現在の値が NULL（列なし）*
+- REQ-035: 終わり方（床 / ネット / 体 / 中断 / 2 回触る）は、既存の `end_reason`（floor / net / not_over / body / service_fault / unknown）と `is_let` で表し、新しい列は持たない。天井・壁は `floor`（場外に落ちたのと同じ「ラリーが終わった接触」）、レットは `is_let`、2 回触る・ネットタッチ・サーブ以外のフォルトは当面 `unknown` とする。語彙を足すのは人の訂正で `unknown` が目立ってからとし、足すときは CHECK 制約の追記のみ（REQ-301）🟡 *分類の追加は推測。作者の提案は「終了の種類ごとに学習できる」で、まず既存の語彙で貯める*
 
 ### 下書きの取り込み
 
