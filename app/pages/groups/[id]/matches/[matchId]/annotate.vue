@@ -205,10 +205,22 @@ function replayWindow(): void {
   playVideo(p)
 }
 
-// 窓が変わったら窓頭から再生 (種別・打点の打球窓は 0.5x スロー、ui-design.md)
+// 窓が変わったら窓頭から再生 (種別・打点の打球窓は 0.5x スロー、ui-design.md)。
+// 確認モードの窓はラリー全体 (REQ-010) で、行の更新 (打刻の確定で窓の終わりが伸びる、確定・訂正で行が作り直される) のたびに
+// 同じ値でも新しいオブジェクトになる。同じラリーの中では窓頭に戻さない: 打刻を入れた直後はそのフレームに留まる (作者の指摘 2026-12-28、ADL-15)。
+// ラリーが変わったとき (N / B / 一括確認後の移動) と、確認モードに入ったときだけ窓頭から再生する
+let loopWindowRallyId: string | null = null
 watch(activeLoopWindow, (window_) => {
   const p = player.value
   if (!window_ || !p) return
+  if (session.mode.value === 'confirm') {
+    const rallyId = confirmPass.currentRally.value?.id ?? null
+    const sameRally = rallyId === loopWindowRallyId
+    loopWindowRallyId = rallyId
+    if (sameRally) return
+  } else {
+    loopWindowRallyId = null
+  }
   p.controls.seekToMs(window_.fromMs)
   if (session.mode.value === 'confirm') p.controls.setPlaybackRate(1)
   else if (session.mode.value !== 'quick') p.controls.setPlaybackRate(0.5)
