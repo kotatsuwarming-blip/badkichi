@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import { slotToTeamSide, teamSideToSlot, compareServe, expectedServe } from '~/utils/serve-assist/slot'
 import { buildCandidateQueue, nextCandidate, remainingCount, type FieldStateRow, type ReviewCandidate } from '~/utils/serve-assist/queue'
-import { buildResolutionItems, buildRejectItems, previousPointWinner, stateForNextRally, shotInputSource, copyValuesFor } from '~/utils/serve-assist/decision'
+import { buildResolutionItems, buildRejectItems, previousPointWinner, stateForNextRally, shotInputSource, copyValuesFor, servingTeamOnPresent } from '~/utils/serve-assist/decision'
 import { createInitialState } from '~/utils/rule-engine/create-initial-state'
 import type { GameState } from '~/utils/rule-engine/types'
 
@@ -122,5 +122,20 @@ describe('decision: 得点者の導出と判断の行 (REQ-005 / 006 / 007 / 011
     expect(copyValuesFor(c, 'A', null)).toEqual({ startMs: 25_000, servingTeam: 'A', serverPosition: 'left' })
     expect(copyValuesFor(c, 'A', -3_000).startMs).toBe(22_000)
     expect(expectedServe(s0)).toEqual({ team: 'A', side: 'right' })
+  })
+})
+
+describe('servingTeamOnPresent: 提示時のサーブ側 (SSA-12 #294)', () => {
+  it('同じ候補に留まる操作 (手動追加・疑いの開閉・固定解除) のあとは人が選んだサーブ側のまま', () => {
+    expect(servingTeamOnPresent({ sameCandidate: true, chosen: 'B', detected: 'A', stateTeam: 'A', canChoose: true })).toBe('B')
+  })
+
+  it('次の候補に進んだら検出チーム。検出が無ければ状態のサーブ側', () => {
+    expect(servingTeamOnPresent({ sameCandidate: false, chosen: 'B', detected: 'A', stateTeam: 'B', canChoose: true })).toBe('A')
+    expect(servingTeamOnPresent({ sameCandidate: false, chosen: null, detected: null, stateTeam: 'B', canChoose: true })).toBe('B')
+  })
+
+  it('直前のラリーの得点者が決まっていて選べないときは、同じ候補でも状態のサーブ側', () => {
+    expect(servingTeamOnPresent({ sameCandidate: true, chosen: 'B', detected: 'B', stateTeam: 'A', canChoose: false })).toBe('A')
   })
 })

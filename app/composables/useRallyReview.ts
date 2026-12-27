@@ -17,7 +17,7 @@ import { createInitialState, applyRally, applyOverride } from '~/utils/rule-engi
 import type { RallyHistoryItem, SetSummary, SetPositionInput, SetSetupInput } from '~/types/match-recording'
 import { buildCandidateQueue, nextCandidate, remainingCount, type ReviewCandidate } from '~/utils/serve-assist/queue'
 import { slotToTeamSide, compareServe, type TeamSide, type ServeMismatch } from '~/utils/serve-assist/slot'
-import { previousPointWinner, stateForNextRally, type ServeDecision } from '~/utils/serve-assist/decision'
+import { previousPointWinner, stateForNextRally, servingTeamOnPresent, type ServeDecision } from '~/utils/serve-assist/decision'
 import { persistServeDecision, persistReject, persistManualServe, undoServe, loadReviewSource, closeSet as persistCloseSet, archiveSetRallies } from '~/utils/serve-assist/persist'
 import { planCloseSet, staleJudgments, liveRecordedRallies, type CloseSetBlock } from '~/utils/serve-assist/set-end'
 import {
@@ -306,6 +306,7 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       stale.value = staleJudgments(history.value, queue.value, copiesCount)
       closedWinner.value = null
       status.value = current.value ? 'ready' : 'done'
+      presentedCandidateId = undefined // 読み直し (再取り込み・セット設定) は提示し直し
       startCandidate()
     } catch (e) {
       error.value = e
@@ -324,10 +325,16 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   }
 
   // ---- 提示 ----
+  /** 直前に提示した候補の id (SSA-12 #294)。同じ候補に留まる操作では人が選んだサーブ側を保つ。undefined = まだ提示していない */
+  let presentedCandidateId: string | null | undefined
   function startCandidate(): void {
     const c = current.value
-    servingTeam.value = c && detected.value ? detected.value.team : (gameState.value?.servingTeam ?? null)
-    if (!canChooseTeam.value && gameState.value) servingTeam.value = gameState.value.servingTeam
+    const sameCandidate = presentedCandidateId !== undefined && presentedCandidateId === (c?.id ?? null)
+    presentedCandidateId = c?.id ?? null
+    servingTeam.value = servingTeamOnPresent({
+      sameCandidate, chosen: servingTeam.value, detected: detected.value?.team ?? null,
+      stateTeam: gameState.value?.servingTeam ?? null, canChoose: canChooseTeam.value
+    })
     playbackMs.value = currentPlaybackMs.value
     override.value = false
     events = [{ t: now(), kind: 'focus' }]
