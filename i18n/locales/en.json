@@ -773,6 +773,12 @@
     "setupHint": "Enter the set settings and starting positions before reviewing the first candidate.",
     "zeroCandidates": "There are no candidates.",
     "done": "All candidates in this set have been reviewed.",
+    "partial": {
+      "title": "Analysis covers up to {at} only.",
+      "hint": "To continue, move \"First serve\" to {at} on the video page and rerun, or press M to add serves by hand.",
+      "capped": "(Each analysis run covers at most {sec} seconds.)",
+      "toVideo": "Open video page"
+    },
     "errorLoad": "Failed to load.",
     "errorSave": "Failed to save.",
     "counts": "{normal} normal / {low} low-threshold",
@@ -1084,6 +1090,8 @@
         "provider": "backend rejected the job"
       },
       "doneZero": "Analysis finished, but no serve candidates were found.",
+      "partial": "Analysis covers up to {at} only (match ends at {end}). To continue, move \"First serve\" to {at} and rerun.",
+      "partialCapped": "(Each analysis run covers at most {sec} seconds.)",
       "zeroAdvice": "Check the camera position, height and direction against \"How to shoot\"; re-shooting often fixes this.",
       "etaSec": "About {n} s remaining",
       "etaMin": "About {n} min remaining",

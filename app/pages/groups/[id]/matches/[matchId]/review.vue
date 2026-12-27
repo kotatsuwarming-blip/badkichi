@@ -25,6 +25,9 @@ import { isTextEntryTarget } from '~/utils/keyboard-target'
 import { useMatchForRecording } from '~/composables/useMatchForRecording'
 import { useVideoPlayer } from '~/composables/useVideoPlayer'
 import { useRallyReview } from '~/composables/useRallyReview'
+import { useAnalysisJobs } from '~/composables/useAnalysisJobs'
+import { useMatchVideo } from '~/composables/useMatchVideo'
+import { formatMinSec, partialCoverage } from '~/utils/video-analysis-job/coverage'
 import { useToastErrors } from '~/composables/useToastErrors'
 
 const LOOP_HALF_MS = 1500
@@ -87,6 +90,18 @@ const {
   finalScore, count, gapRanges,
   closePlan, closedWinner, stale, liveRallies, zeroCandidates
 } = session
+
+// 解析が区間の途中で終わっているか (SSA-13 #295): 候補が尽きたとき「すべて確認した」ではなく「解析は m:ss まで」と出す
+const analysis = useAnalysisJobs(matchId)
+const matchVideo = useMatchVideo(matchId)
+const partial = computed(() => partialCoverage(analysis.data.value?.latest.serve ?? null, matchVideo.data.value?.video ?? null))
+const partialText = computed(() => {
+  const p = partial.value
+  if (!p) return null
+  const at = formatMinSec(p.analyzedUntilMs)
+  const hint = t('review.partial.hint', { at })
+  return { title: t('review.partial.title', { at }), hint: p.capSec == null ? hint : `${hint} ${t('review.partial.capped', { sec: p.capSec })}` }
+})
 
 const serverName = computed(() => {
   const s = nextState.value?.server
@@ -264,6 +279,8 @@ onMounted(async () => {
   loopTimer = setInterval(tickLoop, 100)
   await session.load()
   if (status.value === 'error') showError(session.error.value)
+  // 解析の区間 (途中で終わっているかの判定用)。失敗しても確認の流れには影響しない
+  void analysis.refresh()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown, true)
@@ -505,14 +522,24 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
           />
           <UAlert
             v-else-if="status === 'done'"
-            :color="zeroCandidates ? 'warning' : 'success'"
+            :color="zeroCandidates || partialText ? 'warning' : 'success'"
             variant="soft"
-            :icon="zeroCandidates ? 'i-lucide-alert-triangle' : 'i-lucide-check'"
-            :title="zeroCandidates ? t('review.zeroCandidates') : t('review.done')"
-            :description="zeroCandidates ? t('review.zeroHint') : undefined"
-            data-testid="done"
+            :icon="zeroCandidates || partialText ? 'i-lucide-alert-triangle' : 'i-lucide-check'"
+            :title="zeroCandidates ? t('review.zeroCandidates') : partialText ? partialText.title : t('review.done')"
+            :description="zeroCandidates ? t('review.zeroHint') : partialText ? partialText.hint : undefined"
+            :data-testid="partialText && !zeroCandidates ? 'done-partial' : 'done'"
           >
             <template #actions>
+              <!-- 解析が途中で終わっている (SSA-13): 続きは動画ページで区間を動かして再実行 -->
+              <UButton
+                v-if="partialText"
+                size="sm"
+                variant="outline"
+                :to="`/groups/${groupId}/matches/${matchId}/video`"
+                data-testid="to-video-partial"
+              >
+                {{ t('review.partial.toVideo') }}
+              </UButton>
               <!-- 候補 0 件 (EDGE-202) や候補が尽きた後も手動追加で記録できる (REQ-104) -->
               <UButton
                 size="sm"

@@ -14,6 +14,7 @@ import { createUploadIo, useVideoUpload } from '~/composables/useVideoUpload'
 import { useCourtCalibration } from '~/composables/useCourtCalibration'
 import { useAnalysisJobs } from '~/composables/useAnalysisJobs'
 import { failureAdvice, progressPercent, zeroCandidates } from '~/utils/video-analysis-job/status'
+import { formatMinSec, partialCoverage } from '~/utils/video-analysis-job/coverage'
 import { markSeen } from '~/utils/video-analysis-job/seen'
 import { formatBytes, formatDuration } from '~/utils/video-upload/file-check'
 import type { VideoLimits } from '~/types/video-upload'
@@ -243,6 +244,13 @@ const analysisText = computed(() => {
   return t('video.analysis.failed', { kind: t(`video.analysis.errorKind.${j.error_kind ?? 'internal'}`) })
 })
 const adviceText = computed(() => latestJob.value?.status === 'failed' ? t(`video.analysis.advice.${failureAdvice(latestJob.value.error_kind)}`) : null)
+// 解析が区間の途中で終わっている (SSA-13 #295): 1 行の警告。続きは区間を動かして再実行
+const partialText = computed(() => {
+  const p = partialCoverage(analysis.data.value?.latest.serve ?? null, current.value)
+  if (!p) return null
+  const base = t('video.analysis.partial', { at: formatMinSec(p.analyzedUntilMs), end: formatMinSec(p.matchEndMs) })
+  return p.capSec == null ? base : `${base} ${t('video.analysis.partialCapped', { sec: p.capSec })}`
+})
 const canRerun = computed(() => !!current.value && current.value.status === 'ready' && !!latestJob.value && (latestJob.value.status === 'failed' || latestJob.value.status === 'done'))
 const rerunning = ref(false)
 const rerunMessage = ref<string | null>(null)
@@ -374,6 +382,16 @@ async function rerunServe() {
               data-testid="analysis-zero"
             >
               {{ t('video.analysis.zeroAdvice') }}
+            </p>
+            <p
+              v-if="partialText"
+              class="text-xs"
+              data-testid="analysis-partial"
+            >
+              <UIcon
+                name="i-lucide-alert-triangle"
+                class="mr-1 inline-block align-text-bottom"
+              />{{ partialText }}
             </p>
             <p
               v-if="latestShots"
