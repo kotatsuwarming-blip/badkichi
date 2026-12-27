@@ -1,6 +1,6 @@
 /** 疑い区間の再生 (SSA-10 #286、REQ-104): 開くと先頭へ送って 1x で再生、終わりで止める。境界値と分岐だけ */
 import { describe, expect, it, vi } from 'vitest'
-import { isPlayerReady, startRangePlayback, tickRangePlayback, type RangeControls } from '~/utils/serve-assist/range-playback'
+import { createStillGuard, isPlayerReady, startRangePlayback, tickRangePlayback, type RangeControls } from '~/utils/serve-assist/range-playback'
 
 function controls(cur: number | null): RangeControls & { calls: string[] } {
   const calls: string[] = []
@@ -37,5 +37,25 @@ describe('range playback', () => {
   it('準備できたか: buffering も含める (再生のたびに false → true にならないように)。unstarted だけ false', () => {
     for (const st of ['paused', 'playing', 'ended', 'buffering']) expect(isPlayerReady(st)).toBe(true)
     expect(isPlayerReady('unstarted')).toBe(false)
+  })
+})
+
+describe('still guard (自動再生だけ止める)', () => {
+  it('未再生へ静止画を要求 → 勝手に始まった buffering / playing は止める。paused で解除', () => {
+    const g = createStillGuard()
+    g.onStillRequested('unstarted')
+    expect(g.onStatus('buffering')).toBe('pause')
+    expect(g.onStatus('playing')).toBe('pause')
+    expect(g.onStatus('paused')).toBeNull()
+    expect(g.onStatus('playing')).toBeNull() // 解除後は止めない
+  })
+  it('人が再生を押したら止めない。再生中のプレーヤーへの静止画要求は自動再生を生まないので止めない', () => {
+    const g = createStillGuard()
+    g.onStillRequested('unstarted')
+    g.onUserPlay()
+    expect(g.onStatus('buffering')).toBeNull()
+    expect(g.onStatus('playing')).toBeNull()
+    g.onStillRequested('paused')
+    expect(g.onStatus('playing')).toBeNull()
   })
 })
