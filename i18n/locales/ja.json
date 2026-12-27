@@ -552,7 +552,7 @@
       "allConfirmed": "このラリーは全項目確認済み",
       "rallyFields": "ラリー",
       "shot": "{n} 打目",
-      "candidate": "{n} 打目 (行なし、確認で作られる)",
+      "candidate": "{n} 打目 (AI の候補。確認すると記録される)",
       "recorded": "記録",
       "predicted": "予測",
       "score": "確信度",

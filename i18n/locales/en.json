@@ -552,7 +552,7 @@
       "allConfirmed": "Every field in this rally is reviewed",
       "rallyFields": "Rally",
       "shot": "Shot {n}",
-      "candidate": "Shot {n} (no row yet, created on confirm)",
+      "candidate": "Shot {n} (AI candidate, recorded on confirm)",
       "recorded": "Recorded",
       "predicted": "Predicted",
       "score": "Confidence",
