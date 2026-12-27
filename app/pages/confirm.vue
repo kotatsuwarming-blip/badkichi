@@ -25,7 +25,25 @@ const user = useSupabaseUser()
 // 【notice チャネル取得】: Auth エラーを <UAlert> に表示する (EDGE-002) 🔵
 // useLogin().notice は useNoticeErrors() の ref を expose したもの。
 // /confirm では login() を呼ばないため、直接 useLogin() の notice のみ取得する
-const { notice } = useLogin()
+const { notice, verifyEmailLink } = useLogin()
+
+/**
+ * 【機能概要】: メールのリンク (token_hash) の交換
+ * 【実装方針】: /confirm?token_hash=…&type=magiclink|email で着地したら verifyOtp で交換し、
+ *              交換後は token_hash を URL から消す (再読込で二重に使わない)。セッション確立は下の watch が拾う。
+ *              Google の OAuth (PKCE、?code=) は supabase-js が自動で処理するのでここでは触らない
+ * 🔵 HARNESS-12 #259 (Preview の確認をテスト用利用者で行う)
+ */
+onMounted(async () => {
+  const tokenHash = resolveQueryParam(route.query.token_hash, '')
+  const type = resolveQueryParam(route.query.type, '')
+  if (!tokenHash || (type !== 'magiclink' && type !== 'email')) return
+  const rest = { ...route.query }
+  delete rest.token_hash
+  delete rest.type
+  await verifyEmailLink(tokenHash, type)
+  await navigateTo({ path: route.path, query: rest }, { replace: true })
+})
 
 /**
  * 【機能概要】: セッション確立検知 + redirect クエリへの遷移
