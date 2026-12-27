@@ -5,7 +5,7 @@
  * 確信度の低い項目 (REQ-014、null は「不明」で低い扱い EDGE-003)、次の未確認ラリー (REQ-011)、
  * 項目の巡回順とキーからの訂正値 (REQ-013) を導く。composable (useConfirmPass) はこれらを組み合わせるだけ。
  */
-import type { CandidateAnchor, DraftTargetType, FieldStateRow } from '~/types/ai-draft'
+import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import { AUX_SHOT_FIELDS } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
@@ -224,6 +224,29 @@ export function keyToCorrection(target: FocusTarget, key: string, ctx: KeyContex
     return r ? { value: r } : null
   }
   return null
+}
+
+/**
+ * ショット候補 (行の無いショット) を「無い」とする却下の項目 (ADL-7 #296、REQ-005 追補 2026-12-27)。
+ * 焦点が候補でなければ空。through = true なら同じラリーの以降 (打順が大きい) の候補も一緒に却下する「ここから後は無い」。
+ * 候補の全項目 (状態を問わず、既に却下済みは除く) に kind = rejected を書く。全項目が rejected の候補は一括確認で shot 行を作らない
+ * (confirm_rally_drafts の条件)。既存の shot 行は対象にしない (行の削除は別のパス)。lead_time は先頭の 1 件だけに付ける
+ */
+export function rejectCandidateItems(draft: RallyDraft | null, target: FocusTarget | null, opts: { through: boolean, leadTimeMs: number }): ResolutionInput[] {
+  if (!draft || !target || target.targetType !== 'shot_candidate' || target.shotNumber === null) return []
+  const from = target.shotNumber
+  const groups = draft.shots.filter(g => g.kind === 'candidate' && (g.targetId === target.targetId || (opts.through && g.shotNumber > from)))
+  const items: ResolutionInput[] = []
+  for (const g of groups) {
+    for (const f of g.fields) {
+      if (f.state === 'rejected') continue
+      items.push({
+        prediction_id: f.predictionId, target_type: 'shot_candidate', target_id: g.targetId, field: f.field,
+        kind: 'rejected', value: null, lead_time_ms: items.length === 0 ? opts.leadTimeMs : 0
+      })
+    }
+  }
+  return items
 }
 
 /** フレーム送り (30 fps 固定の近似。REQ-013「時刻はフレーム送り」) */
