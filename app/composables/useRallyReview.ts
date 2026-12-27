@@ -172,11 +172,16 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     const team = det.team === 'A' ? st.positions.teamA : st.positions.teamB
     return duplicateSetup({ servingTeam: prev.servingTeam, serverPlayerId: prev.serverPlayerId, isLet: prev.isLet }, det, team, gap.value)
   })
-  /** 段階 1 に答えたか: 人が「抜けていない」と答えた、または区間を見て「抜けなし」で閉じた (REQ-115-2) */
+  /**
+   * 段階 1 に答えたか: 人が「抜けていない」と答えた、または区間を見て「抜けなし」で閉じた (REQ-115-2)。
+   * 閉じた区間が及ぶ範囲 (区間の終わり + 余白) にある候補だけ。もっと後の候補は新しい間隔なので問い直す
+   */
   const gapAnswered = computed(() => {
     if (stageAnswers.value.gap) return true
     const prev = prevRally.value
-    return !!prev && suspicions.value.some(s => s.afterRallyNumber === prev.rallyNumber && s.status === 'closed_none')
+    const cand = currentPlaybackMs.value
+    if (!prev || cand == null) return false
+    return suspicions.value.some(s => s.afterRallyNumber === prev.rallyNumber && s.status === 'closed_none' && cand <= s.toMs + 2 * gapSettings.value.marginMs)
   })
   /** いま出す質問 1 つ (REQ-115、stages.ts)。判定 (mismatch / gap / duplicate) は変えず、見せる順序だけ */
   const stage = computed<ReviewStage>(() => stageFor({
