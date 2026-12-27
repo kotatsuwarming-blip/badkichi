@@ -163,5 +163,18 @@ export interface UploadProgress {
   error: { code: string, message: string } | null
 }
 
-/** ブラウザ側の検査結果のコード (i18n: video.errors.*) */
-export type FileCheckCode = 'unsupported_format' | 'too_large' | 'too_long' | 'unreadable'
+/** ブラウザ側の検査結果のコード (i18n: video.errors.*)。probe_unavailable = 動画を読む部品を読み込めなかった (再読み込みで直る、VU-6 #271) */
+export type FileCheckCode = 'unsupported_format' | 'too_large' | 'too_long' | 'unreadable' | 'probe_unavailable'
+
+/** メタデータで取れなかった項目 (i18n: video.probeItems.*) */
+export type ProbeMissingItem = 'video_track' | 'duration' | 'fps' | 'width' | 'height'
+
+/**
+ * メタデータ読み取りの結果 (VU-6 #271)。
+ * chunk_failed = mediainfo.js のチャンク / WASM を読み込めなかった (再ビルド後の古いタブ。ファイルの問題ではない)
+ * unreadable = 部品は動いたがファイルから必要な情報が取れなかった (missing に項目)
+ */
+export type ProbeOutcome
+  = { ok: true, meta: VideoMeta }
+    | { ok: false, reason: 'chunk_failed' }
+    | { ok: false, reason: 'unreadable', missing: ProbeMissingItem[] }

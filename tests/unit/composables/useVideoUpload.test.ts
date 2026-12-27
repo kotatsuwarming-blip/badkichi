@@ -18,7 +18,7 @@ function mockIo(over: Partial<UploadIo> = {}): UploadIo & { puts: number[] } {
   const puts: number[] = []
   const io: UploadIo & { puts: number[] } = {
     puts,
-    probe: vi.fn(async () => meta),
+    probe: vi.fn(async () => ({ ok: true as const, meta })),
     hash: vi.fn(async (_f, onProgress) => {
       onProgress(250)
       return MD5
@@ -52,10 +52,15 @@ describe('useVideoUpload', () => {
     expect(io.probe).not.toHaveBeenCalled() // 形式で落ちたら読まない
     await u.selectFile(fileOf(1001))
     expect(u.checkError.value).toBe('too_large')
-    io.probe = vi.fn(async () => null)
+    io.probe = vi.fn(async () => ({ ok: false as const, reason: 'unreadable' as const, missing: ['fps' as const] }))
     await u.selectFile(fileOf(10))
     expect(u.checkError.value).toBe('unreadable')
-    io.probe = vi.fn(async () => ({ ...meta, duration_ms: 10_001 }))
+    expect(u.checkMissing.value).toEqual(['fps'])
+    io.probe = vi.fn(async () => ({ ok: false as const, reason: 'chunk_failed' as const }))
+    await u.selectFile(fileOf(10))
+    expect(u.checkError.value).toBe('probe_unavailable') // 部品の読み込み失敗は再読み込みの案内 (VU-6 #271)
+    expect(u.checkMissing.value).toEqual([])
+    io.probe = vi.fn(async () => ({ ok: true as const, meta: { ...meta, duration_ms: 10_001 } }))
     await u.selectFile(fileOf(10))
     expect(u.checkError.value).toBe('too_long')
     expect(u.canStart.value).toBe(false)

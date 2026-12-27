@@ -999,6 +999,8 @@
       "too_large": "The file is too large (limit {max}).",
       "too_long": "The video is too long (limit {max}).",
       "unreadable": "Could not read this video. Convert it to mp4 (H.264) and try again.",
+      "unreadable_items": "(could not read: {items})",
+      "probe_unavailable": "Could not load the video reader. Reload the page and choose the file again.",
       "consent_required": "Please tick the three required consent items.",
       "upload_failed": "Upload failed. Choose the same file again to resume.",
       "not_uploading": "This upload has already finished or was cancelled.",
@@ -1020,6 +1022,13 @@
       "not_ready": "This video is not ready for analysis yet.",
       "already_deleted": "This video has already been deleted.",
       "learning_required": "A video without training consent cannot be marked evaluation-only."
+    },
+    "probeItems": {
+      "video_track": "video track",
+      "duration": "duration",
+      "fps": "frame rate",
+      "width": "width",
+      "height": "height"
     },
     "calibration": {
       "title": "Court corners (calibration)",

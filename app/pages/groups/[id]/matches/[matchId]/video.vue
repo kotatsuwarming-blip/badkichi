@@ -147,9 +147,15 @@ function errorText(e: unknown): string {
     ?? (e as { data?: { statusMessage?: string } }).data?.statusMessage ?? 'video.upload_failed'
   return codeToText(code)
 }
-const checkErrorText = computed(() => upload.checkError.value
-  ? t(`video.errors.${upload.checkError.value}`, { max: upload.checkError.value === 'too_large' ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
-  : null)
+const checkErrorText = computed(() => {
+  const code = upload.checkError.value
+  if (!code) return null
+  const base = t(`video.errors.${code}`, { max: code === 'too_large' ? formatBytes(limits.maxBytes) : formatDuration(limits.maxDurationMs) })
+  // unreadable は取れなかった項目を添える (VU-6 #271)
+  const missing = upload.checkMissing.value
+  if (code === 'unreadable' && missing.length > 0) return `${base} ${t('video.errors.unreadable_items', { items: missing.map(m => t(`video.probeItems.${m}`)).join(' / ') })}`
+  return base
+})
 const uploadErrorText = computed(() => {
   const err = upload.progress.value.error
   return err ? codeToText(err.code) : null

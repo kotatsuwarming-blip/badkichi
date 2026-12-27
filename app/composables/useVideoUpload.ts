@@ -4,13 +4,13 @@
  * 入出力 (io) を引数で受けるので単体テストでモックできる。ページは createUploadIo() を渡す。
  */
 import { computed, ref, shallowRef } from 'vue'
-import type { MatchVideo, UploadInitRequest, UploadInitResponse, UploadPartUrl, UploadProgress, VideoLimits, VideoMeta, FileCheckCode } from '~/types/video-upload'
+import type { MatchVideo, UploadInitRequest, UploadInitResponse, UploadPartUrl, UploadProgress, VideoLimits, VideoMeta, FileCheckCode, ProbeOutcome, ProbeMissingItem } from '~/types/video-upload'
 import { checkFile, detectFormat } from '~/utils/video-upload/file-check'
 import { chunkRanges, partRange, remainingParts } from '~/utils/video-upload/parts'
 import { buildConsentTerms, consentComplete } from '~/utils/video-upload/consent'
 
 export interface UploadIo {
-  probe(file: File): Promise<VideoMeta | null>
+  probe(file: File): Promise<ProbeOutcome>
   hash(file: File, onProgress: (bytesDone: number) => void): Promise<string>
   init(req: UploadInitRequest): Promise<UploadInitResponse>
   partUrls(matchVideoId: string, from: number, to: number): Promise<UploadPartUrl[]>
@@ -33,6 +33,8 @@ export function useVideoUpload(matchId: string, io: UploadIo, limits: VideoLimit
   const file = shallowRef<File | null>(null)
   const meta = ref<VideoMeta | null>(null)
   const checkError = ref<FileCheckCode | null>(null)
+  /** unreadable のとき、取れなかった項目 (案内に添える。VU-6 #271) */
+  const checkMissing = ref<ProbeMissingItem[]>([])
   const progress = ref<UploadProgress>({ phase: 'idle', ratio: 0, bytes_done: 0, bytes_total: 0, error: null })
   const result = shallowRef<MatchVideo | null>(null)
   const matchVideoId = ref<string | null>(null)
@@ -62,6 +64,7 @@ export function useVideoUpload(matchId: string, io: UploadIo, limits: VideoLimit
     file.value = f
     meta.value = null
     checkError.value = null
+    checkMissing.value = []
     result.value = null
     matchVideoId.value = null
     replaced.value = false
@@ -77,7 +80,15 @@ export function useVideoUpload(matchId: string, io: UploadIo, limits: VideoLimit
       set({ phase: 'idle' })
       return
     }
-    const m = await io.probe(f)
+    const outcome = await io.probe(f)
+    if (!outcome.ok) {
+      // 部品の読み込み失敗 (再読み込みで直る) とファイルの中身の問題を分けて案内する (VU-6 #271)
+      checkError.value = outcome.reason === 'chunk_failed' ? 'probe_unavailable' : 'unreadable'
+      checkMissing.value = outcome.reason === 'unreadable' ? outcome.missing : []
+      set({ phase: 'idle' })
+      return
+    }
+    const m = outcome.meta
     const post = checkFile({ sizeBytes: f.size, format, meta: m }, limits)
     if (!post.ok) {
       checkError.value = post.code
@@ -163,7 +174,7 @@ export function useVideoUpload(matchId: string, io: UploadIo, limits: VideoLimit
   }
 
   return {
-    file, meta, checkError, progress, result, matchVideoId, replaced,
+    file, meta, checkError, checkMissing, progress, result, matchVideoId, replaced,
     consentUpload, consentAnalyze, consentDelete, learningOptIn, consentOk,
     busy, canStart,
     selectFile, start, cancel, discard
