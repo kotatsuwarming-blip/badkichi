@@ -42,3 +42,40 @@ export function tickRangePlayback(controls: RangeControls, range: PlayingRange |
   controls.pause()
   return true
 }
+
+/**
+ * 静止画の自動再生ガード (SSA-10 #286)。
+ * 未再生のプレーヤーへ候補の静止画を出すには loadVideoById (= 自動再生) しかなく、ブラウザが許せば勝手に再生が始まる。
+ * その再生だけを止めて静止画にし、人が押した再生 (▶ / R / 区間) は止めない。
+ */
+export interface StillGuard {
+  /** 静止画を要求した。statusAtRequest が unstarted なら自動再生が始まりうる */
+  onStillRequested(statusAtRequest: string): void
+  /** 人が再生を押した (以後の playing は止めない) */
+  onUserPlay(): void
+  /** 状態が変わった。'pause' を返したら止める */
+  onStatus(status: string): 'pause' | null
+}
+
+export function createStillGuard(): StillGuard {
+  let pending = false
+  let userPlay = false
+  return {
+    onStillRequested(statusAtRequest) {
+      pending = statusAtRequest === 'unstarted'
+      userPlay = false
+    },
+    onUserPlay() {
+      userPlay = true
+      pending = false
+    },
+    onStatus(status) {
+      if (status === 'paused' || status === 'ended') {
+        pending = false
+        return null
+      }
+      if ((status === 'playing' || status === 'buffering') && pending && !userPlay) return 'pause'
+      return null
+    }
+  }
+}

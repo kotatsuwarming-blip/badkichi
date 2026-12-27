@@ -13,7 +13,7 @@
  *     最初の候補が続けてチーム違いなら手前チームの設定を疑う (EDGE-108)。候補 0 件は手動追加だけで記録 (EDGE-202)
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { isPlayerReady, startRangePlayback, tickRangePlayback, type PlayingRange } from '~/utils/serve-assist/range-playback'
+import { createStillGuard, isPlayerReady, startRangePlayback, tickRangePlayback, type PlayingRange } from '~/utils/serve-assist/range-playback'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import type { PlayerId } from '~/utils/rule-engine/types'
@@ -54,8 +54,24 @@ function initYouTubeIfReady(m: typeof match.value) {
   if (m && m.videoSourceType === 'youtube' && !player.value) initPlayer({ type: 'youtube', url: m.videoSourceUrl })
 }
 watch(match, initYouTubeIfReady)
-// buffering も「準備できた」に数える (SSA-10 #286: 再生のたびに buffering を挟んで false → true になり、watch(videoReady) が静止画へ戻していた)
-const videoReady = computed(() => isPlayerReady(player.value?.state.value.status ?? 'unstarted'))
+// 「準備できた」= プレーヤーが立った (長さが分かった) か、再生の状態がある (SSA-10 #286)。
+// 以前は paused / playing / ended だけを見ていたため、自動再生がブロックされると unstarted のまま操作できず、
+// 人が ▶ を押した最初の再生 (buffering → playing) で「準備できた」が発火して静止画へ戻していた
+const videoReady = computed(() => {
+  const s = player.value?.state.value
+  return !!s && (isPlayerReady(s.status) || s.durationMs !== null)
+})
+// 静止画の自動再生ガード: loadVideoById で勝手に始まった再生だけ止め、人が押した再生は止めない
+const stillGuard = createStillGuard()
+/** RecordingVideoPane (VideoPlayer) に渡すプレーヤー。▶ とクリック層の再生を「人が押した」と記録する */
+const uiPlayer = computed(() => {
+  const p = player.value
+  if (!p) return null
+  return { ...p, controls: { ...p.controls, play: () => {
+    stillGuard.onUserPlay()
+    p.controls.play()
+  } } }
+})
 
 // セットを閉じたら 2 段目 (ショットの下書き) の解析ジョブを起こす (video-analysis-job REQ-107)。失敗しても閉じる操作は成立する
 const session = useRallyReview(matchId, {
@@ -121,6 +137,7 @@ function showStill(ms: number | null) {
   if (!p || ms == null) return
   looping.value = false
   playingRange.value = null
+  stillGuard.onStillRequested(p.state.value.status)
   p.controls.pause()
   p.controls.seekToMs(ms)
 }
@@ -130,6 +147,7 @@ function replayLoop() {
   if (!p || ms == null) return
   looping.value = true
   playingRange.value = null
+  stillGuard.onUserPlay()
   p.controls.seekToMs(Math.max(0, ms - LOOP_HALF_MS))
   p.controls.setPlaybackRate(0.5)
   p.controls.play()
@@ -139,6 +157,7 @@ function playRange(range: PlayingRange) {
   const p = player.value
   if (!p) return
   looping.value = false
+  stillGuard.onUserPlay()
   playingRange.value = startRangePlayback(p.controls, range)
 }
 function tickLoop() {
@@ -159,12 +178,14 @@ watch(activeSuspicion, (s, prev) => {
     showStill(playbackMs.value)
   }
 })
-watch(() => player.value?.state.value.durationMs ?? null, (d) => {
+// プレーヤーが立った (長さが分かった) ときに 1 回だけ、候補が既に出ていれば静止画へ
+watch(() => player.value?.state.value.durationMs ?? null, (d, prev) => {
   session.setYoutubeDuration(d)
+  if (d !== null && prev == null) showStill(playbackMs.value)
 }, { immediate: true })
-// プレーヤーが立った後に候補が既に出ていれば静止画へ
-watch(videoReady, (ready) => {
-  if (ready) showStill(playbackMs.value)
+// 静止画のための loadVideoById が勝手に再生を始めたら止める (人が押した再生は stillGuard が通す)
+watch(() => player.value?.state.value.status, (s) => {
+  if (s && stillGuard.onStatus(s) === 'pause') player.value?.controls.pause()
 })
 
 function nudge(deltaMs: number) {
@@ -305,8 +326,8 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
     >
       <section class="video-col">
         <RecordingVideoPane
-          v-if="player"
-          :player="player"
+          v-if="uiPlayer"
+          :player="uiPlayer"
           :shot-markers="playbackMs != null ? [playbackMs] : []"
         />
         <UAlert
