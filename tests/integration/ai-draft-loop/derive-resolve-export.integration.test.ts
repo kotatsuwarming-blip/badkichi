@@ -258,6 +258,33 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(after.count).toBe(2)
   })
 
+  it('TC-ADL2-11: 補助項目 hit_slot は状態の導出に出ず、一括確認は例外にならず写しも確定も作らない (VAJ-4d #273、migration 20261227170000)', async () => {
+    const rallyH = await createNthRally(5)
+    const candH = '0aaaaaaa-1111-4111-8111-111111111111'
+    const anchor = { rally_id: rallyH, shot_number: 1 }
+    await insertPrediction(matchId, 'shot_candidate', candH, 'timestamp_ms', 7000, 0.9, 'batch-6', anchor)
+    await insertPrediction(matchId, 'shot_candidate', candH, 'hit_player_id', p2, 0.7, 'batch-6', anchor)
+    const slot = await insertPrediction(matchId, 'shot_candidate', candH, 'hit_slot', { top: 'nearR', candidates: [{ value: 'nearR', score: 0.7 }, { value: 'nearL', score: 0.3 }] }, 0.7, 'batch-6', anchor)
+
+    const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })
+    expect(states.error).toBeNull()
+    const ofCand = (states.data as Array<{ target_id: string, field: string }>).filter(r => r.target_id === candH).map(r => r.field).sort()
+    expect(ofCand).toEqual(['hit_player_id', 'timestamp_ms']) // hit_slot は出ない
+
+    const n = await userA.rpc('confirm_rally_drafts', { p_rally_id: rallyH, p_lead_time_ms: 1000 })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(2)
+    const shot = await service.from('shots').select('id, hit_player_id, annotated_timestamp_ms').eq('rally_id', rallyH).single()
+    expect(shot.data).toMatchObject({ hit_player_id: p2, annotated_timestamp_ms: 7000 })
+    const copies = await service.from('ai_predictions').select('field').eq('target_type', 'shot').eq('target_id', shot.data!.id).order('field')
+    expect(copies.data?.map(c => c.field)).toEqual(['hit_player_id', 'timestamp_ms']) // 補助項目は写さない
+    const res = await service.from('human_resolutions').select('id').eq('prediction_id', slot)
+    expect(res.data).toHaveLength(0)
+    // 直接呼んでも例外にならない (列なし)
+    const direct = await service.rpc('ai_draft_apply_current_value', { p_target_type: 'shot', p_target_id: shot.data!.id, p_field: 'hit_slot', p_value: 'nearR' })
+    expect(direct.error).toBeNull()
+  })
+
   it('TC-ADL2-09: 一括却下は shot_candidate を候補単位で rejected にして行を作らない。rallies の NOT NULL 列への却下は拒まれる (REQ-003 / 005)。label は no_shot / wrong_value (REQ-027)', async () => {
     const rally3 = await createNthRally(3)
     const candD = '0fffffff-ffff-4fff-8fff-ffffffffffff'

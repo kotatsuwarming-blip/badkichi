@@ -9,6 +9,7 @@ import type { Database } from '../../../app/types/supabase'
 import type { AnalysisJob, AnalysisOutputManifest, WorkerJobInput, FeatureFileName } from '../../../app/types/video-analysis-job'
 import { FEATURE_FILE_NAMES, WORKER_CONTRACT_VERSION } from '../../../app/types/video-analysis-job'
 import { buildShotsSegments, createServeJob, createShotsJob, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
+import { teamPlayersOf } from '../../../app/utils/video-analysis-job/slot-players'
 import type { VideoStorage } from '../video-storage'
 import { issueVideoReadUrl } from '../video-ready'
 import { jobToken } from './token'
@@ -126,9 +127,12 @@ export async function startShotsStage(deps: StartDeps, input: { matchId: string,
   const set = await deps.service.from('sets').select('id').eq('id', input.setId).eq('match_id', input.matchId).is('deleted_at', null).maybeSingle()
   if (set.error) return { ok: false, error: 'unknown', detail: set.error }
   if (!set.data) return { ok: false, error: 'segment_missing', detail: { setId: input.setId, reason: 'set not in match' } }
-  const rallies = await deps.service.from('rallies').select('id, rally_number, video_start_timestamp_ms, serving_team').eq('set_id', input.setId).is('deleted_at', null)
+  const rallies = await deps.service.from('rallies').select('id, rally_number, video_start_timestamp_ms, serving_team, server_position, server_player_id, receiver_player_id, camera_near_team').eq('set_id', input.setId).is('deleted_at', null)
   if (rallies.error) return { ok: false, error: 'unknown', detail: rallies.error }
-  const segments = buildShotsSegments((rallies.data ?? []) as Parameters<typeof buildShotsSegments>[0], video.data.duration_ms)
+  // サーブ時点のスロット → 選手 (VAJ-4d #273)。セットの選手が読めなくても起動は止めない (slot_players 無しで進む)
+  const positions = await deps.service.from('set_player_positions').select('team, player_id').eq('set_id', input.setId).is('deleted_at', null)
+  const teams = positions.error ? null : teamPlayersOf(positions.data ?? [])
+  const segments = buildShotsSegments((rallies.data ?? []) as Parameters<typeof buildShotsSegments>[0], video.data.duration_ms, undefined, teams)
   if (segments.length === 0) return { ok: false, error: 'segment_missing', detail: { setId: input.setId } }
   const serve = await deps.service.from('analysis_jobs').select('id, outputs').eq('match_video_id', video.data.id).eq('stage', 'serve').eq('status', 'done').order('finished_at', { ascending: false }).limit(1).maybeSingle()
   const featuresKey = (serve.data?.outputs as AnalysisOutputManifest | null)?.files?.features?.key ?? null

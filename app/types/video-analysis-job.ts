@@ -20,6 +20,8 @@ export interface RallySegment {
   to_ms: number
   serving_team?: 'A' | 'B'
   server_slot?: 'nearL' | 'nearR' | 'farL' | 'farR'
+  /** サーブ時点の画面のスロット → 選手 uuid (シングルスは 2 鍵、ダブルスは 4 鍵。揃わないラリーは無し。VAJ-4d #273) */
+  slot_players?: Partial<Record<'nearL' | 'nearR' | 'farL' | 'farR', string>>
 }
 
 /** 最初のサーブ時点の「枠 → 選手」(serve-start-assist REQ-304、任意) */
@@ -125,7 +127,7 @@ export interface AnalysisUsageRow {
 export const WORKER_CONTRACT_VERSION = 1 as const
 
 /** 特徴量のファイル名 (署名 PUT URL を名前ごとに渡す。契約 §1 の `features_prefix_put` テンプレートの代わり) */
-export const FEATURE_FILE_NAMES = ['pose.parquet', 'shuttle.parquet', 'court.json', 'audio_onsets.parquet', 'identity.parquet'] as const
+export const FEATURE_FILE_NAMES = ['pose.parquet', 'shuttle.parquet', 'court.json', 'audio_onsets.parquet', 'identity.parquet', 'tracks.parquet'] as const
 export type FeatureFileName = typeof FEATURE_FILE_NAMES[number]
 
 export interface WorkerJobInput {

@@ -6,6 +6,7 @@
  * 項目の巡回順とキーからの訂正値 (REQ-013) を導く。composable (useConfirmPass) はこれらを組み合わせるだけ。
  */
 import type { CandidateAnchor, DraftTargetType, FieldStateRow } from '~/types/ai-draft'
+import { AUX_SHOT_FIELDS } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
 import { keyToShotType } from '~/utils/annotation/taxonomy'
@@ -118,6 +119,7 @@ export function buildRallyDrafts(
     return g
   }
   for (const row of rows) {
+    if ((AUX_SHOT_FIELDS as readonly string[]).includes(row.field)) continue // 補助項目は画面に出さない (DB 側でも除かれる。VAJ-4d #273)
     if (row.target_type === 'rally') {
       ensure(row.target_id).rallyFields.push(toField(row, threshold))
     } else if (row.target_type === 'shot') {
