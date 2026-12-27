@@ -376,3 +376,19 @@ localhost:3000 は見た目を HMR で速く回す補助に格下げし、PR 本
 実行係を人のアカウント (machine user) にする (長命の PAT と 2FA を管理する手間、規約上は 1 人 1 体のグレー、権限がリポジトリ単位の役割でしか絞れない。GitHub App なら項目単位で 1 時間トークン)。
 データエンジニアのアナロジー: パイプラインのデプロイを「人の承認」から「テストとポリシーチェックが通れば自動」に変え、人はダッシュボード
 (マージ報告) で事後に見る。止める条件はコードで書く。
+
+## 追補 (2026-12-28): Vercel の配備は main と dev だけにする (HARNESS-13、#356)
+
+**きっかけ**: 2026-12-28 05:17 JST、dev への push の配備が `Deployment rate limited — retry in 24 hours` で失敗し、検証環境 (dev の Preview、決定 12) が
+丸 1 日止まった (#353)。Vercel の Hobby は 1 オーナー 100 配備 / 86,400 秒 (ローリング) で、ループは PR ごとに「枝の push (Preview) + dev の merge (Preview) +
+main の merge (本番)」の 3 配備を使っていた。枝の Preview は誰も見ない (検証は dev の Preview に一本化済み)。
+
+**決定**: `vercel.json` の `git.deploymentEnabled` を `{"**": false, "main": true, "dev": true}` にし、main と dev 以外の push では配備を作らない。
+Ignored Build Step (`ignoreCommand`) は採らない: Vercel の文書に「取り消した配備もビルドを実行するので配備回数に数える」とあるため、上限の対策にならない。
+`deploymentEnabled` で止めた枝は配備そのものが作られない (`managing-builds` の文書が「Preview の要らない枝の push」への対策として挙げている)。
+
+**影響**: 1 周あたりの配備は 2 (dev + main) になり、1 日の上限は約 50 周。PR の枝には Vercel の check が付かなくなるので、Preview の配備待ちは dev の
+マージコミットのコミットステータスで見る (`/next-task` 手順 3 と CLAUDE.md を更新)。ルールセットの必須チェックに Vercel は入っていないので、マージには影響しない。
+
+**人が残す点**: マージ直後に Vercel の Deployments で (1) main の本番配備が作られること、(2) 次の feature / fix / docs の push で配備が作られないこと、を確かめる。
+もし main の配備が作られなければ `"**": false` を外して `"feature/**": false, "fix/**": false, "docs/**": false, "feat/**": false, "chore/**": false, "dependabot/**": false` の形に戻す。

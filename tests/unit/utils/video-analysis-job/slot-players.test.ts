@@ -26,7 +26,7 @@ describe('slotPlayersOf', () => {
     expect(teamPlayersOf([{ team: 'A', player_id: a1 }, { team: 'B', player_id: b1 }, { team: 'C', player_id: 'x' }])).toEqual({ A: [a1], B: [b1] })
     const r = (id: string, n: number, t: number, near: 'A' | 'B' | null) => ({ id, rally_number: n, video_start_timestamp_ms: t, ...base, camera_near_team: near })
     const segs = buildShotsSegments([r('x', 1, 1_000, 'A'), r('y', 2, 2_000, null)], 60_000, undefined, doubles)
-    expect(segs[0]).toEqual({ rally_id: 'x', from_ms: 1_000, to_ms: 2_000, serving_team: 'A', slot_players: { nearR: a1, nearL: a2, farL: b1, farR: b2 } })
+    expect(segs[0]).toEqual({ rally_id: 'x', from_ms: 1_000, to_ms: 2_000, serving_team: 'A', camera_near_team: 'A', server_slot: 'nearR', slot_players: { nearR: a1, nearL: a2, farL: b1, farR: b2 } })
     expect(segs[1]).not.toHaveProperty('slot_players')
     expect(buildShotsSegments([r('x', 1, 1_000, 'A')], 60_000)[0]).not.toHaveProperty('slot_players')
   })

@@ -552,8 +552,8 @@
       "allConfirmed": "Every field in this rally is reviewed",
       "rallyFields": "Rally",
       "shot": "Shot {n}",
-      "candidate": "Shot {n} (no row yet, created on confirm)",
-      "current": "Current",
+      "candidate": "Shot {n} (AI candidate, recorded on confirm)",
+      "recorded": "Recorded",
       "predicted": "Predicted",
       "score": "Confidence",
       "scoreUnknown": "unknown",
@@ -561,7 +561,9 @@
         "draft": "draft",
         "confirmed": "confirmed",
         "corrected": "corrected",
-        "rejected": "rejected"
+        "rejected": "rejected",
+        "manual": "manual",
+        "server": "server"
       },
       "field": {
         "start_ms": "Start",
@@ -587,7 +589,15 @@
       "frameCommit": "Commit this frame",
       "courtHint": "Tap the court to correct",
       "typeHint": "Shot-type keys to correct (serve: S/R/D)",
-      "hitterHint": "1 / 2 to correct the hitter",
+      "hitterHint": "Correct the hitter (key or tap)",
+      "slotName": {
+        "nearL": "near, left",
+        "nearR": "near, right",
+        "farL": "far, left",
+        "farR": "far, right"
+      },
+      "predictedMark": "★AI",
+      "serverMismatch": "differs from server",
       "reasonHint": "1–6 to correct the outcome",
       "threshold": "Low-confidence threshold",
       "idle": "Idle cutoff (s)",
@@ -768,6 +778,12 @@
     "setupHint": "Enter the set settings and starting positions before reviewing the first candidate.",
     "zeroCandidates": "There are no candidates.",
     "done": "All candidates in this set have been reviewed.",
+    "partial": {
+      "title": "Analysis covers up to {at} only.",
+      "hint": "To continue, move \"First serve\" to {at} on the video page and rerun, or press M to add serves by hand.",
+      "capped": "(Each analysis run covers at most {sec} seconds.)",
+      "toVideo": "Open video page"
+    },
     "errorLoad": "Failed to load.",
     "errorSave": "Failed to save.",
     "counts": "{normal} normal / {low} low-threshold",
@@ -1079,6 +1095,8 @@
         "provider": "backend rejected the job"
       },
       "doneZero": "Analysis finished, but no serve candidates were found.",
+      "partial": "Analysis covers up to {at} only (match ends at {end}). To continue, move \"First serve\" to {at} and rerun.",
+      "partialCapped": "(Each analysis run covers at most {sec} seconds.)",
       "zeroAdvice": "Check the camera position, height and direction against \"How to shoot\"; re-shooting often fixes this.",
       "etaSec": "About {n} s remaining",
       "etaMin": "About {n} min remaining",

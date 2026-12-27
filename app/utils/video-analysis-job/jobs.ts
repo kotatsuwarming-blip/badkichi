@@ -11,6 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, PlayerBox, RallySegment, RequestedOutput } from '../../types/video-analysis-job'
 import { slotPlayersOf, type SlotPlayersSource, type TeamPlayers } from './slot-players'
+import { teamSideToSlot } from '../serve-assist/slot'
 import type { CourtCorners } from '../../types/video-upload'
 
 export const CONTRACT_VERSION = 1
@@ -175,6 +176,10 @@ export function buildShotsSegments(rallies: ShotsRallySource[], durationMs: numb
     const to = Math.min(durationMs, next ? next.video_start_timestamp_ms : r.video_start_timestamp_ms + tailMs)
     if (to <= r.video_start_timestamp_ms) return []
     const seg: RallySegment = { rally_id: r.id, from_ms: r.video_start_timestamp_ms, to_ms: to, serving_team: r.serving_team }
+    // 手前側のチーム (VAJ-4c #274)。ワーカーは slot_players と組で、奇数打 = サーブ側のスロットに絞る。コートチェンジがあるのでラリーごと
+    if (r.camera_near_team !== undefined) seg.camera_near_team = r.camera_near_team
+    // サーバーの画面のスロット (VAJ-4f #283)。ワーカーは 2 段目でこのスロットに立つ人の手首の速さからサーブを打った瞬間を 1 打目の打刻にする。手前側が分からないと画面の位置に落とせないので付けない
+    if (r.server_position && (r.camera_near_team === 'A' || r.camera_near_team === 'B')) seg.server_slot = teamSideToSlot({ team: r.serving_team, side: r.server_position }, r.camera_near_team)
     // サーブ時点のスロット → 選手 (VAJ-4d #273)。ラリー行の列とセットの選手が揃うときだけ付ける (ワーカーは無ければ打者を出さない)
     if (teams && r.server_position && r.server_player_id && r.receiver_player_id && r.camera_near_team !== undefined) {
       const sp = slotPlayersOf({ serving_team: r.serving_team, server_position: r.server_position, server_player_id: r.server_player_id, receiver_player_id: r.receiver_player_id, camera_near_team: r.camera_near_team }, teams)

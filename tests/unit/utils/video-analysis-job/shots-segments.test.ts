@@ -13,6 +13,20 @@ describe('buildShotsSegments', () => {
       { rally_id: 'c', from_ms: 50_000, to_ms: 60_000, serving_team: 'A' }
     ])
   })
+  it('手前側のチームはラリー行にあればそのまま付ける (null も)。無ければ付けない (VAJ-4c #274)', () => {
+    const segs = buildShotsSegments([{ ...r('a', 1, 10_000), camera_near_team: 'B' }, { ...r('b', 2, 30_000), camera_near_team: null }, r('c', 3, 50_000)], 60_000)
+    expect(segs.map(s => s.camera_near_team)).toEqual(['B', null, undefined])
+    expect('camera_near_team' in segs[2]!).toBe(false)
+  })
+  it('サーバーの画面のスロットは server_position と手前側のチームが揃うときだけ付ける (VAJ-4f #283)。手前 = サーブ側なら左右そのまま、奥なら左右が逆', () => {
+    const segs = buildShotsSegments([
+      { ...r('a', 1, 10_000, 'A'), server_position: 'right', camera_near_team: 'A' },
+      { ...r('b', 2, 30_000, 'A'), server_position: 'right', camera_near_team: 'B' },
+      { ...r('c', 3, 50_000, 'B'), server_position: 'left', camera_near_team: null },
+      r('d', 4, 55_000)
+    ], 60_000)
+    expect(segs.map(s => s.server_slot)).toEqual(['nearR', 'farL', undefined, undefined])
+  })
   it('同じ打刻のラリーは長さ 0 になるので落とす。空なら空', () => {
     expect(buildShotsSegments([r('a', 1, 5_000), r('b', 2, 5_000)], 60_000)).toEqual([{ rally_id: 'b', from_ms: 5_000, to_ms: 20_000, serving_team: 'A' }])
     expect(buildShotsSegments([], 60_000)).toEqual([])

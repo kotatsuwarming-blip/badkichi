@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest'
 import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
-  buildRallyDrafts, confirmProgress, focusTargets, isLowConfidence, keyToCorrection,
-  nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
+  buildRallyDrafts, confirmProgress, focusTargets, hitterChoices, isLowConfidence, keyToCorrection,
+  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, scalarOf, serverFixups, stepFrames
 } from '~/utils/ai-draft/confirm'
 
 function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
@@ -47,7 +47,9 @@ describe('buildRallyDrafts', () => {
 
   it('ラリー属性は表示順、ショットは打順 (候補を混ぜる)、未確認と低確信度を数える', () => {
     const d = drafts.get('r1')!
-    expect(d.rallyFields.map(f => f.field)).toEqual(['start_ms', 'end_reason'])
+    // serving_team / server_position は予測が無いので manual の行で補われる (ADL-14 #329)。未確認には数えない
+    expect(d.rallyFields.map(f => `${f.field}:${f.state}`)).toEqual(['start_ms:draft', 'serving_team:manual', 'server_position:manual', 'end_reason:confirmed'])
+    expect(d.rallyFields.filter(f => f.state === 'manual').every(f => f.predictionId === null && f.predicted === null && !f.low)).toBe(true)
     expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2', 'candidate:3'])
     expect(d.unconfirmed).toBe(5) // confirmed の end_reason を除く
     expect(d.low).toBe(2) // s2.shot_type (0.5) と c3.timestamp_ms (null)
@@ -65,10 +67,11 @@ describe('buildRallyDrafts', () => {
   it('巡回順と低確信度への移動 (末尾から先頭へ回る)', () => {
     const d = drafts.get('r1')!
     const targets = focusTargets(d)
-    expect(targets.map(t => `${t.shotNumber ?? 'R'}.${t.field}`)).toEqual(['R.start_ms', 'R.end_reason', '1.shot_type', '2.shot_type', '3.timestamp_ms', '3.shot_type'])
-    expect(nextLowIndex(d, targets, -1)).toBe(3)
-    expect(nextLowIndex(d, targets, 3)).toBe(4)
-    expect(nextLowIndex(d, targets, 4)).toBe(3) // 回る
+    // serving_team / server_position は手入力の行 (ADL-14) として巡回に入る
+    expect(targets.map(t => `${t.shotNumber ?? 'R'}.${t.field}`)).toEqual(['R.start_ms', 'R.serving_team', 'R.server_position', 'R.end_reason', '1.shot_type', '2.shot_type', '3.timestamp_ms', '3.shot_type'])
+    expect(nextLowIndex(d, targets, -1)).toBe(5)
+    expect(nextLowIndex(d, targets, 5)).toBe(6)
+    expect(nextLowIndex(d, targets, 6)).toBe(5) // 回る
     expect(nextLowIndex(null, targets, 0)).toBeNull()
   })
 })
@@ -113,5 +116,87 @@ describe('stepFrames / scalarOf', () => {
     expect(scalarOf({ top: 'smash', candidates: [] })).toBe('smash')
     expect(scalarOf({ x: 0.5, y: 0.25 })).toBe('(0.50, 0.25)')
     expect(scalarOf(null)).toBeNull()
+  })
+})
+
+describe('focusSeekMs: 焦点の項目で見せる時刻 (ADL-9 #313)', () => {
+  const field = (over: Partial<ReturnType<typeof row>>) => ({ ...row({ target_type: 'shot', target_id: 's1', field: 'timestamp_ms', ...over }) })
+  const toField = (r: FieldStateRow) => ({ targetType: r.target_type as 'shot', targetId: r.target_id, field: r.field, state: r.state, predictionId: r.prediction_id, predicted: r.predicted_value, resolved: r.resolved_value, score: r.score, low: false })
+
+  it('時刻の項目は現在の値を優先し、無ければ予測 (訂正済みならその値)。時刻以外は null', () => {
+    const t = { targetType: 'shot' as const, targetId: 's1', field: 'timestamp_ms', shotNumber: 1 }
+    expect(focusSeekMs(t, toField(field({ predicted_value: 1500 })), 1200)).toBe(1200)
+    expect(focusSeekMs(t, toField(field({ predicted_value: 1500 })), null)).toBe(1500)
+    expect(focusSeekMs(t, toField(field({ predicted_value: 1500, resolved_value: 1600 })), null)).toBe(1600)
+    expect(focusSeekMs({ ...t, field: 'start_ms', targetType: 'rally' }, null, 900)).toBe(900)
+    // 終了時刻は列が無いので現在の値は null、予測 (訂正済みならその値) を見せる (ADL-12 #323)
+    expect(focusSeekMs({ ...t, field: 'end_ms', targetType: 'rally' }, toField(field({ target_type: 'rally', target_id: 'r1', field: 'end_ms', predicted_value: 119930 })), null)).toBe(119930)
+    expect(focusSeekMs({ ...t, field: 'end_ms', targetType: 'rally' }, toField(field({ target_type: 'rally', target_id: 'r1', field: 'end_ms', predicted_value: 119930, resolved_value: 121000 })), null)).toBe(121000)
+    expect(focusSeekMs({ ...t, field: 'hit_player_id' }, toField(field({ field: 'hit_player_id', predicted_value: 'p1' })), null)).toBeNull()
+    expect(focusSeekMs(null, null, 5)).toBeNull()
+  })
+})
+
+describe('hitterChoices (ADL-16 #349)', () => {
+  const roster: AnnotationRosterEntry[] = [
+    { playerId: 'A1', name: 'a1', team: 'A' }, { playerId: 'A2', name: 'a2', team: 'A' },
+    { playerId: 'B1', name: 'b1', team: 'B' }, { playerId: 'B2', name: 'b2', team: 'B' }
+  ]
+  // A が手前、A1 が右からサーブ、B1 がレシーブ (対角 = 右コート)
+  const rally = { servingTeam: 'A' as const, serverPosition: 'right' as const, serverPlayerId: 'A1', receiverPlayerId: 'B1', cameraNearTeam: 'A' as const }
+
+  it('奇数打はサーブ側の 2 人、サーブ時点の画面の位置 (手前は右 = 画面右、奥は右 = 画面左) と AI の印が付く', () => {
+    const c = hitterChoices(roster, rally, 1, 'A2')
+    expect(c.map(x => [x.key, x.playerId, x.slot, x.predicted])).toEqual([['1', 'A1', 'nearR', false], ['2', 'A2', 'nearL', true]])
+  })
+
+  it('偶数打はレシーブ側 (奥)。奥の右コートは画面の左', () => {
+    const c = hitterChoices(roster, rally, 2, null)
+    expect(c.map(x => [x.playerId, x.slot, x.predicted])).toEqual([['B1', 'farL', false], ['B2', 'farR', false]])
+  })
+
+  it('カメラ手前が無い / レシーバーが選手に居ないときは位置なし (名前だけ)', () => {
+    expect(hitterChoices(roster, { ...rally, cameraNearTeam: null }, 1, null).map(x => x.slot)).toEqual([null, null])
+    expect(hitterChoices(roster, { ...rally, receiverPlayerId: 'X' }, 1, null).map(x => x.slot)).toEqual([null, null])
+  })
+})
+
+describe('1 打目の打者はサーバーで埋める (ADL-17 #357)', () => {
+  const shots1 = [{ id: 's1', rallyId: 'r1', shotNumber: 1 }, { id: 's2', rallyId: 'r1', shotNumber: 2 }]
+  const rows1: FieldStateRow[] = [
+    row({ target_type: 'shot', target_id: 's1', field: 'hit_player_id', predicted_value: 'A2', score: 0.55 }), // 予測はサーバーと違う
+    row({ target_type: 'shot', target_id: 's2', field: 'hit_player_id', predicted_value: 'B1', score: 0.55 }),
+    row({ target_type: 'shot_candidate', target_id: 'c1', field: 'hit_player_id', predicted_value: 'A1' })
+  ]
+  const anchors1: CandidateAnchor[] = [{ candidateId: 'c1', rallyId: 'r2', shotNumber: 1 }]
+
+  it('未確認なら state = server (値はサーバー、低確信度でも焦点・未確認に入れない)。2 打目は従来どおり', () => {
+    const d = buildRallyDrafts(rows1, anchors1, shots1, 0.6, () => 'A1').get('r1')!
+    const f1 = d.shots[0]!.fields[0]!
+    expect([f1.state, f1.resolved, f1.low]).toEqual(['server', 'A1', false])
+    expect(d.unconfirmed).toBe(1)
+    expect(d.low).toBe(1)
+    expect(focusTargets(d).filter(t => t.shotNumber !== null).map(t => `${t.targetId}:${t.field}`)).toEqual(['s2:hit_player_id'])
+  })
+
+  it('一括確認の前の訂正: 予測がサーバーと違うものだけ corrected (候補も)。同じなら無し。サーバーが無ければ二択のまま', () => {
+    const drafts = buildRallyDrafts(rows1, anchors1, shots1, 0.6, () => 'A1')
+    expect(serverFixups(drafts.get('r1')!).map(i => [i.target_type, i.target_id, i.kind, i.value])).toEqual([['shot', 's1', 'corrected', 'A1']])
+    expect(serverFixups(drafts.get('r2')!)).toEqual([]) // 候補の予測 A1 = サーバー
+    const none = buildRallyDrafts(rows1, anchors1, shots1).get('r1')!
+    expect(none.shots[0]!.fields[0]!.state).toBe('draft')
+    expect(serverFixups(none)).toEqual([])
+  })
+
+  it('確認・訂正済みでサーバーと違えば serverMismatch (焦点には残る)。同じなら立たない', () => {
+    const rows2: FieldStateRow[] = [
+      row({ target_type: 'shot', target_id: 's1', field: 'hit_player_id', state: 'confirmed', resolution_kind: 'confirmed', predicted_value: 'A2', resolved_value: 'A2' }),
+      row({ target_type: 'shot', target_id: 's2', field: 'hit_player_id', state: 'confirmed', resolution_kind: 'confirmed', predicted_value: 'B1', resolved_value: 'B1' })
+    ]
+    const d = buildRallyDrafts(rows2, [], shots1, 0.6, () => 'A1').get('r1')!
+    expect(d.shots[0]!.fields[0]!.serverMismatch).toBe(true)
+    expect(focusTargets(d).filter(t => t.shotNumber !== null)).toHaveLength(2)
+    const same = buildRallyDrafts(rows2, [], shots1, 0.6, () => 'A2').get('r1')!
+    expect(same.shots[0]!.fields[0]!.serverMismatch).toBeUndefined()
   })
 })

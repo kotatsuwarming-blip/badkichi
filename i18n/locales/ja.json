@@ -552,8 +552,8 @@
       "allConfirmed": "このラリーは全項目確認済み",
       "rallyFields": "ラリー",
       "shot": "{n} 打目",
-      "candidate": "{n} 打目 (行なし、確認で作られる)",
-      "current": "現在",
+      "candidate": "{n} 打目 (AI の候補。確認すると記録される)",
+      "recorded": "記録",
       "predicted": "予測",
       "score": "確信度",
       "scoreUnknown": "不明",
@@ -561,7 +561,9 @@
         "draft": "下書き",
         "confirmed": "確認済み",
         "corrected": "訂正済み",
-        "rejected": "却下"
+        "rejected": "却下",
+        "manual": "手入力",
+        "server": "サーバー"
       },
       "field": {
         "start_ms": "開始時刻",
@@ -587,7 +589,15 @@
       "frameCommit": "このフレームで確定",
       "courtHint": "コート図をタップで訂正",
       "typeHint": "種別キーで訂正 (1 打目は S/R/D)",
-      "hitterHint": "1 / 2 で打者を訂正",
+      "hitterHint": "打者を訂正 (キーかタップ)",
+      "slotName": {
+        "nearL": "手前・左",
+        "nearR": "手前・右",
+        "farL": "奥・左",
+        "farR": "奥・右"
+      },
+      "predictedMark": "★AI",
+      "serverMismatch": "サーバーと違う",
       "reasonHint": "1〜6 で決まり方を訂正",
       "threshold": "低確信度の閾値",
       "idle": "無操作の除外 (秒)",
@@ -768,6 +778,12 @@
     "setupHint": "最初の候補を確認する前に、セット設定と立ち位置を入れてください。",
     "zeroCandidates": "候補が 0 件です。",
     "done": "このセットの候補はすべて確認しました。",
+    "partial": {
+      "title": "解析は {at} までです。",
+      "hint": "続きは動画ページで「最初のサーブ」を {at} に動かして再実行するか、M で手で入れてください。",
+      "capped": "(解析は 1 回に {sec} 秒までです)",
+      "toVideo": "動画ページへ"
+    },
     "errorLoad": "読み込みに失敗しました。",
     "errorSave": "保存に失敗しました。",
     "counts": "通常 {normal} 件 / 低しきい値 {low} 件",
@@ -1079,6 +1095,8 @@
         "provider": "基盤が受け付けなかった"
       },
       "doneZero": "解析は終わりましたが、サーブの候補が 1 件も見つかりませんでした。",
+      "partial": "解析は {at} までです (試合の終わりは {end})。続きは「最初のサーブ」を {at} に動かして再実行してください。",
+      "partialCapped": "(解析は 1 回に {sec} 秒までです)",
       "zeroAdvice": "撮影条件 (カメラの位置・高さ・向き) を「おすすめの撮り方」で確かめて、撮り直すと見つかることがあります。",
       "etaSec": "終わるまでの目安: 約 {n} 秒",
       "etaMin": "終わるまでの目安: 約 {n} 分",

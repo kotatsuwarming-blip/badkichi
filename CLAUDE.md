@@ -42,6 +42,7 @@ Badminton analytics app for team use. Built with Nuxt 4 (Vue 3) + Nuxt UI + Type
   5. Once it works, open a PR from the branch to `main`.
 - Keep each PR to a single logical unit.
 - The `dev` branch lives in a dedicated git worktree (a sibling `badkichi-dev/`), so switching branches in the main checkout never touches it. Do the step-3 merge from it: `git -C ../badkichi-dev merge <branch> && git -C ../badkichi-dev push` — the push is what triggers the Preview deployment.
+- Vercel deploys only `main` (production) and `dev` (Preview); pushes to any other branch create no deployment (`vercel.json` `git.deploymentEnabled`, HARNESS-13 #356). Hobby allows 100 deployments per rolling 24 h, so one loop round costs 1 (dev push) + 1 (merge to main) = at most ~50 rounds a day. Wait for the Preview via the commit status of the `dev` merge commit (`scripts/harness/ghl api repos/<owner>/<repo>/commits/<sha>/status`), not via `gh pr checks` (no Vercel check appears on PRs any more).
 - Optional local hosting: `scripts/harness/dev-env.sh run` in `badkichi-dev/` serves `dev` at `http://localhost:3000` with HMR, for fast iteration on UI details. Do not run heavy processing (video analysis, pose / TrackNet) on the Mac; analysis runs on Modal (`dev` environment) and is driven from the Preview.
 
 ## Directory Structure

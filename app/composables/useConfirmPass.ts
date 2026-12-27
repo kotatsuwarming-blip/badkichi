@@ -11,8 +11,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  buildRallyDrafts, confirmProgress, DEFAULT_LOW_CONFIDENCE, findField, focusTargets, keyToCorrection,
-  nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
+  DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmProgress, findField, focusTargets, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, scalarOf, serverFixups, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -159,7 +158,8 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
   const drafts = computed(() => buildRallyDrafts(
     rows.value, anchors.value,
     allShots.value.map(s => ({ id: s.id, rallyId: s.rallyId, shotNumber: s.shotNumber })),
-    lowThreshold.value
+    lowThreshold.value,
+    rallyId => deps.rallies.value.find(r => r.id === rallyId)?.serverPlayerId ?? null
   ))
   const hasDrafts = computed(() => drafts.value.size > 0)
   const order = computed(() => deps.rallies.value.map(r => r.id))
@@ -278,7 +278,9 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     const rally = currentRally.value
     if (!rally || !currentDraft.value) return
     const lead = leadSince(rallyFocusAt)
+    const fixups = serverFixups(currentDraft.value) // 1 打目の打者はサーバー (ADL-17)。一括確認は予測の値で確定するので先に訂正を書く
     await run(async () => {
+      if (fixups.length > 0) await deps.io.resolve(fixups)
       await deps.io.confirmRally(rally.id, lead)
     })
     if (!error.value) moveToNextUnconfirmed()
@@ -343,6 +345,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
       switch (target.field) {
         case 'start_ms': return rally.videoStartTimestampMs
         case 'serving_team': return rally.servingTeam
+        case 'server_position': return rally.serverPosition ?? null
         case 'server_player_id': return rally.serverPlayerId
         case 'end_reason': return rally.endReason
         case 'land': return rally.landX !== null && rally.landY !== null ? `(${rally.landX.toFixed(2)}, ${rally.landY.toFixed(2)})` : null
@@ -363,11 +366,11 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     return null // 候補は行が無い
   }
 
-  /** フレーム送り: 焦点が打球時刻 (または開始時刻) のときだけ */
+  /** フレーム送り: 焦点が時刻の項目 (打球 / 開始 / 終了) のときだけ */
   function stepFrame(frames: number): void {
     const t = focused.value
     const f = focusedField.value
-    if (!t || !f || (t.field !== 'timestamp_ms' && t.field !== 'start_ms')) return
+    if (!t || !f || !isTimeField(t.field)) return
     const base = pendingMs.value ?? (() => {
       const cur = currentValueOf(t)
       if (typeof cur === 'number') return cur
