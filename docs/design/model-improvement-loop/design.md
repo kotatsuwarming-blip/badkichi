@@ -137,3 +137,32 @@ group by 1, 2 order by 1, 2;
 - モデルは `models/<版名>/` に出し、イメージに同梱。`totsuka/*.pkl` は champion の初版としてそのまま残す。
 - 再学習の対象は sklearn の 3 モデルだけ。TrackNet / YOLO は L3。
 - 最初の一周の目的は「回ること」。精度の上昇は 2 周目以降の期待。
+
+## 実装での差分 (ML-2 #278、2026-12-27) 🔵 — 評価セット v1 の凍結と `evaluate.py`
+
+§3-1 / §3-2 を badkichi-ai 側 (git 管理外、`~/dev/badkichi-ai`) に実装した。本体の変更は無い。
+
+- **評価セット v1** `eval/v1/` (38 ファイル 92 MB、`dvc add eval/v1` → `eval/v1.dvc`、md5 `c7b4c187f839052c1314ba1be20a94d2`): 戸塚 t クリップ **15 本** (設計の 14 本 + t2200。サーブ 0 本だが打刻 10 本がかかる) の姿勢 CSV・映像の打球候補・ホモグラフィ、戸塚の正解 (100 ラリー / 732 打刻) と音声 (16 kHz)、南区セット 3 の追跡 CSV と正解 (720 打)。`manifest.json` にクリップ一覧・選手の対応・セットの切り分け。中身は採点スクリプトが読む相対パスの形 (`track/`, `totsuka/`, `train/`, `set3/`) のまま置き、`evaluate.py` が作業ディレクトリにリンクして cwd にする。DVC は git 無しで `dvc init --no-scm` (dvc 3.59.1。`pathspec` 1.x と衝突するので 0.12.1 に固定)。リモートは未設定 (#298 の鍵待ち)。
+- **`evaluate.py`** (リポジトリ直下): 既存の採点を呼ぶだけ。ラリー開始 = `serve_clf.py apply` (クリップごと) → `eval_serves.py --suffix=serves_clf`、側 / 左右 = `server_slot_clf.py --apply`、打刻 = `audio_hits.py --apply`、打者 = `eval_hitter_all.py`。しきい値はワーカーの定数 (`serve.py`: thr 0.3 / min-run 8 / smooth 3 / stride 2、`audio.py`: 1.5 sd / 0.35 s / clf 0.3) をそのまま渡す。出力は JSON (項目・設定・使ったモデル・各スクリプトの標準出力) と Markdown の表。
+  - 既存の 2 本に **`--apply <版>`** を足した (`server_slot_clf.py`、`audio_hits.py`)。学習とセット抜き検証を飛ばして指定の pkl で採点する入口で、採点のロジックは変えていない。
+  - 版のディレクトリ `models/<版>/` に `_no<set>.pkl` があればそのセットのクリップはそれで採点する (held-out)。無ければ本体の pkl (in-sample)。champion は `models/champion-2026-12-22/` に `totsuka/*.pkl` を写して `VERSION` を置いた。
+- **Modal dev で実行** `evaluate_modal.py` (CPU 4、`.venv-modal/bin/modal run -e dev evaluate_modal.py --model <版>`)。GPU は要らない (姿勢と音の特徴は v1 に入っている)。`.venv` の modal 1.2.6 はワークスペースの image builder 2026.10 に対応せず、`.venv-modal` (1.7.1) で回す。27 秒 (Mac の煙試験) / Modal で 1 分弱。
+- **基準値** (`runs/badkichi-ai_2026-12-22+serve-clf-v1-v1.{json,md}`、`STATUS.md` §E に追記):
+
+| 項目 | 指標 | 基準値 (held-out) | 設計 §3-2 の見込み |
+|---|---|---|---|
+| ラリー開始 (23 サーブ、±1 秒) | 再現率 / 余分 | 18/23 (78%) / 8 | 分類器単独 18/23 (一致) |
+| サーブ側 / 左右 (開始一致 18 本) | 正解率 | 18/18 / 18/18 | 12/16 / 13/16 (旧表は追跡側の候補に付けた値。候補の出所が違う) |
+| 打刻 (160 打、音 + 分類器、±0.25 秒) | 再現 / 適合 / 誤差中央値 | 74% / 82% / 52 ms | 初出 (旧表の 68% / 63% は軌跡) |
+| 打者 (南区セット 3、281 打) | 2 択 / 4 択 | 62% / 43% | 62% / 44% |
+
+### 決めたこと (覆せる)
+
+- 基準値は **held-out** (`_no<set>`) を正とする。本体の pkl は v1 の戸塚を学習に含むので、in-sample の数字は昇格の比較に使わない。ML-3 の再学習は `eval/v1` の区間 (manifest のクリップ) を学習から外す。
+- v1 の表に TrackNet の和集合 (20/23) は入れない (GPU と動画が要り、v1 は特徴量だけで閉じる)。要るなら GPU の関数と動画を v2 で足す。
+- 打者 (規則) は版に依らないが表に残す (ADR の表の項目であり、VAJ-4c/4e で推定法が変わったら数字が動く)。
+- 評価セットに t2200 (サーブ 0、打刻 10) を含める。
+
+### 人が判断すること
+
+- なし (DVC リモートの鍵は #298。無くても進む)。
