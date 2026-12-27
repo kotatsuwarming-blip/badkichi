@@ -355,3 +355,18 @@ Preview 側の環境変数は Vercel が次のデプロイから反映する。�
 - Preview スコープは「すべての Preview」に dev の値を入れる (Vercel のブランチ別の Preview 変数は使わない)。feature ブランチの Preview も dev を向くので、誤って本番を触る経路が無い。ブランチ別にしたくなったら Vercel 側で `dev` ブランチに限定できる。
 - Deployment Protection は dev ブランチの URL だけ例外にする (他の Preview は保護のまま)。
 - Proxy Auth Token は prd / dev で共用 (上記)。
+
+## 実装での差分 (VAJ-6b #260、2026-12-27) 🔵 — dev の解析に区間の上限を入れて Modal の費用を抑える
+
+人の指示 (2026-12-27): 「無駄に dev で解析することで Modal の課金が大きくなることは防ぎたい」。ADR-020 未決 3 (推論環境の費用上限) の dev 側の答え。
+
+- **仕組み**: ワーカー (`badkichi_worker/run_job.py`) は環境変数 `BADKICHI_MAX_SEGMENT_SEC` を読み、1 ジョブで解析する区間の合計がそれを超えたら打ち切る。1 段目は `segment` の `to_ms` を `from_ms + 上限` に詰める。2 段目は `segments` (確定したラリー) を開始順に並べ、合計が上限に収まる先頭の分だけ処理する (最低 1 ラリー)。打ち切ったらログに `segment cap:` の行、マニフェストの `warnings` に `segment_capped:<秒>` を残す。0 / 未設定 = 無制限。
+- **環境ごとの値**: Modal の Secret `badkichi-worker-limits` (環境ごとに別の値を持てる) を関数に付け、`dev` = 600、`prd` = 0。コードとイメージは両環境で同じ。変えるときは `modal secret create badkichi-worker-limits BADKICHI_MAX_SEGMENT_SEC=<秒> -e <env> --force` のあと再デプロイ (Secret は起動時に読む)。
+- **費用の見積り (dev)**: 1 ジョブ ≤ 600 秒 × 区間の 1.8 倍 (縮小版 TrackNet、VAJ-3f) ≈ 18 分の T4 ≈ **$0.2 / ジョブ**。44 分の試合を dev で誤って回しても上限は同じ。Modal の無料枠 ($30 / 月) で 100 ジョブ以上。
+- **本体側は変えない**: Preview の画面からは通常どおり解析を起こせる。打ち切られたジョブは完了 (done) として候補が入り、`warnings` は運営のジョブ一覧 (`/admin/analysis`) で見える。利用者向けの「先頭 10 分だけ解析しました」の表示は作らない (dev だけの挙動のため)。
+- **採らなかった案**: Modal のワークスペース全体の支出上限 (prd も止まる)。本体で `development` のとき区間を切る (ワーカーを別の経路から叩いたときに効かない)。dev では解析を禁止 (Preview での通し確認ができない)。
+
+### 決めたこと (覆せる)
+
+- 上限は 600 秒 (10 分)。5 分の検証動画 (戸塚 590〜890 秒) が収まり、サーブ検出の数字 (12 本) を dev でも再現できる長さ。
+- 打ち切りは失敗ではなく完了 + warning (dev の確認では「動いたか」が見たいので、途中で止めても結果が返る方がよい)。
