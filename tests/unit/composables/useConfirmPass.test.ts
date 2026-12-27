@@ -169,7 +169,9 @@ describe('useConfirmPass', () => {
     await pass.rejectCandidate(false)
     expect(io.resolve).not.toHaveBeenCalled()
 
-    pass.focusAt(1) // c3.timestamp_ms
+    // 先頭は手入力のラリー行 (ADL-14) なので添字で数えず c3.timestamp_ms を探す
+    const c3 = pass.targets.value.findIndex(t => t.targetId === 'c3' && t.field === 'timestamp_ms')
+    pass.focusAt(c3)
     expect(pass.canRejectCandidate.value).toBe(true)
     tick(700)
     await pass.rejectCandidate(true) // ここから後は無い: c3 の 2 項目 + c4 の 1 項目
@@ -178,7 +180,7 @@ describe('useConfirmPass', () => {
       ['c3', 'timestamp_ms', 'rejected', 700], ['c3', 'shot_type', 'rejected', 0], ['c4', 'timestamp_ms', 'rejected', 0]
     ])
     expect(pass.currentRally.value?.id).toBe('r1')
-    expect(pass.focusIndex.value).toBe(1)
+    expect(pass.focusIndex.value).toBe(c3)
   })
 
   it('フレーム送りは時刻の項目だけ。確定で corrected を書く', async () => {

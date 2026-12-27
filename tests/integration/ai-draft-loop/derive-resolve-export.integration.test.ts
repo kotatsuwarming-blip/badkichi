@@ -318,7 +318,7 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(noShot.every(r => r.kind === 'rejected' && r.label === 'no_shot')).toBe(true)
   })
 
-  it('TC-ADL2-13: 確定後に論理削除された shot の判断は、学習用・評価用の書き出しに出ない (ADL-7 #296、REQ-020 追補、AC-041)', async () => {
+  it('TC-ADL2-14: 確定後に論理削除された shot の判断は、学習用・評価用の書き出しに出ない (ADL-7 #296、REQ-020 追補、AC-041、migration 20261228170000)', async () => {
     const rally21 = await createNthRally(21)
     const c1 = '0b1bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
     const c2 = '0b2bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2'
