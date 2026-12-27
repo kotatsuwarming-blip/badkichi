@@ -22,6 +22,7 @@ import { useTypePass } from '~/composables/useTypePass'
 import { usePositionPass } from '~/composables/usePositionPass'
 import { useConfirmPass } from '~/composables/useConfirmPass'
 import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
+import { focusSeekMs } from '~/utils/ai-draft/confirm'
 import { extendWindow } from '~/utils/annotation/offset'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
 
@@ -100,7 +101,7 @@ function seekPositionAnchor(): void {
     if (!window_) return
     p.controls.seekToMs(window_.fromMs)
     p.controls.setPlaybackRate(0.5)
-    p.controls.play()
+    playVideo(p)
   } else {
     const anchor = positionPass.anchorMs.value
     if (anchor === null) return
@@ -166,7 +167,7 @@ function extendLoopBefore(): void {
   const p = player.value
   if (!w || !p) return
   p.controls.seekToMs(w.fromMs)
-  p.controls.play()
+  playVideo(p)
 }
 
 /** 後ろへ延長: クイックパスの通し方式で停止済みでも続きが見えるよう再生を再開 */
@@ -174,7 +175,7 @@ function extendLoopAfter(): void {
   if (!baseLoopWindow.value) return
   loopExtendAfterMs.value += LOOP_EXTEND_STEP_MS
   const p = player.value
-  if (p && p.state.value.status !== 'playing') p.controls.play()
+  if (p && p.state.value.status !== 'playing') playVideo(p)
 }
 
 let loopTimer: ReturnType<typeof setInterval> | null = null
@@ -201,7 +202,7 @@ function replayWindow(): void {
   const p = player.value
   if (!window_ || !p) return
   p.controls.seekToMs(window_.fromMs)
-  p.controls.play()
+  playVideo(p)
 }
 
 // 窓が変わったら窓頭から再生 (種別・打点の打球窓は 0.5x スロー、ui-design.md)
@@ -211,7 +212,7 @@ watch(activeLoopWindow, (window_) => {
   p.controls.seekToMs(window_.fromMs)
   if (session.mode.value === 'confirm') p.controls.setPlaybackRate(1)
   else if (session.mode.value !== 'quick') p.controls.setPlaybackRate(0.5)
-  p.controls.play()
+  playVideo(p)
 })
 
 // ローカル打点パス: ショットが変わったらアンカーへシークして静止 (REQ-009)
@@ -225,12 +226,58 @@ watch(
   }
 )
 
+/**
+ * 未再生の YouTube に静止画を出す (ADL-9 #313)。
+ * 未再生 (unstarted) のプレーヤーへのシークは loadVideoById (= 自動再生) になる。その直後に pause すると最初のフレームが
+ * 描かれる前に止まり黒いままになる (Preview で確認)。再生が始まった (playing) 時点で止め、狙いの時刻へ合わせ直す。
+ * 人が押した再生 (窓の再生・R など) は止めない
+ */
+let stillPendingMs: number | null = null
+watch(() => player.value?.state.value.status, (s) => {
+  if (stillPendingMs === null || !s) return
+  if (s === 'playing') {
+    const ms = stillPendingMs
+    stillPendingMs = null
+    const p = player.value
+    if (!p) return
+    p.controls.pause()
+    p.controls.seekToMs(ms)
+  } else if (s === 'paused' || s === 'ended') {
+    stillPendingMs = null
+  }
+})
+function playVideo(p: UseVideoPlayerReturn): void {
+  stillPendingMs = null
+  p.controls.play()
+}
+
 function seekAndPause(ms: number): void {
   const p = player.value
   if (!p) return
+  if (session.isYoutube.value && p.state.value.status === 'unstarted') {
+    stillPendingMs = ms
+    p.controls.seekToMs(ms)
+    return
+  }
+  stillPendingMs = null
   p.controls.seekToMs(ms)
   p.controls.pause()
 }
+
+// 確認モード (ADL-9 #313): 焦点が打球時刻 / 開始時刻の項目に移ったら、その時刻で止めてフレームを見せる。
+// ラリーが変わった直後 (N / B / 一括確認後の移動) は窓頭からの再生 (REQ-010) に任せ、同じラリー内の移動だけ
+let seekFocusRallyId: string | null = null
+watch(
+  () => [session.mode.value, confirmPass.currentRally.value?.id ?? null, confirmPass.focused.value] as const,
+  ([mode, rallyId, focused]) => {
+    if (mode !== 'confirm') return
+    const sameRally = rallyId === seekFocusRallyId
+    seekFocusRallyId = rallyId
+    if (!sameRally || !focused) return
+    const ms = focusSeekMs(focused, confirmPass.focusedField.value, confirmPass.currentValueOf(focused))
+    if (ms !== null) seekAndPause(ms)
+  }
+)
 
 /** 種別パスの現在位置へ動画を合わせる (常にスローループ。2026-08-03 再設計) */
 function seekTypeAnchor(): void {
@@ -239,7 +286,7 @@ function seekTypeAnchor(): void {
   if (!p || !window_) return
   p.controls.seekToMs(window_.fromMs)
   p.controls.setPlaybackRate(0.5)
-  p.controls.play()
+  playVideo(p)
 }
 
 // ---- ショット行の補正 (押し損ね/押しすぎ、ドッグフーディング 2026-07-29) ----
