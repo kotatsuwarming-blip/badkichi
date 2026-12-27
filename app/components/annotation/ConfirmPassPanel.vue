@@ -358,6 +358,13 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           {{ t('annotation.confirm.reasonHint') }}
         </template>
         <template v-else-if="focusedKind === 'frame'">
+          <!-- 終了時刻の定義 (REQ-032、ADL-19 #371): AI の予測は最後の打球のことがあるので、止まった瞬間まで送ってもらう -->
+          <div
+            v-if="confirm.focused.value?.field === 'end_ms'"
+            class="mb-1 text-xs text-neutral-500"
+          >
+            {{ t('annotation.confirm.endMsHint') }}
+          </div>
           <div class="flex flex-wrap items-center gap-2">
             <span>{{ t('annotation.confirm.frameHint') }}</span>
             <span

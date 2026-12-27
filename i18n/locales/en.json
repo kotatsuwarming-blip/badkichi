@@ -589,6 +589,7 @@
       "nextRally": "Next rally",
       "nextLow": "Next low-confidence field",
       "frameHint": "← → one frame (Shift: 10 frames), F to commit",
+      "endMsHint": "The end time is the moment the shuttle stops (floor, net, body, interruption). The AI guess may be the last hit, so step to the stop and commit",
       "frameCommit": "Commit this frame",
       "courtHint": "Tap the court to correct",
       "typeHint": "Shot-type keys to correct (serve: S/R/D)",

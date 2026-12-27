@@ -187,7 +187,8 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (from === null) return null
     const shots = deps.shotsOf(rally.id)
     const lastShot = shots.map(s => s.annotatedTimestampMs ?? s.videoTimestampMs).filter((v): v is number => v !== null).pop()
-    const to = predicted('end_ms') ?? (lastShot !== undefined ? lastShot + 3000 : from + 15000)
+    // 終了は人が合わせた値 (ADL-19) を優先、無ければ予測、無ければ最後の打球 + 3 s
+    const to = rally.videoEndTimestampMs ?? predicted('end_ms') ?? (lastShot !== undefined ? lastShot + 3000 : from + 15000)
     return { fromMs: Math.max(0, from), toMs: Math.max(from + 1000, to) }
   })
 
@@ -361,6 +362,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (target.targetType === 'rally') {
       switch (target.field) {
         case 'start_ms': return rally.videoStartTimestampMs
+        case 'end_ms': return rally.videoEndTimestampMs ?? null
         case 'serving_team': return rally.servingTeam
         case 'server_position': return rally.serverPosition ?? null
         case 'server_player_id': return rally.serverPlayerId

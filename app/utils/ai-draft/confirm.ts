@@ -18,7 +18,7 @@ export const FRAME_MS = 1000 / 30
 
 /** 画面に出す順 (ラリー属性 → ショット列)。ここに無い項目は末尾 */
 export const RALLY_FIELD_ORDER = ['start_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land', 'end_ms'] as const
-/** 時刻の項目 (フレーム送りで直し、焦点で動画を止めて見せる)。end_ms は列が無く、値は human_resolutions だけに残る (ADL-12 #323) */
+/** 時刻の項目 (フレーム送りで直し、焦点で動画を止めて見せる)。end_ms の現在の値は rallies.video_end_timestamp_ms (ADL-12 #323 → ADL-19 #371 で列を追加) */
 export const TIME_FIELDS = ['timestamp_ms', 'start_ms', 'end_ms'] as const
 export function isTimeField(field: string | null | undefined): boolean {
   return field !== null && field !== undefined && (TIME_FIELDS as readonly string[]).includes(field)
