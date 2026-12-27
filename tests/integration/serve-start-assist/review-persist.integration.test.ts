@@ -6,6 +6,7 @@
  * - service_role で Group / 試合 / セット / 立ち位置と候補 (importCandidates) を用意し、**利用者 A (メンバー) の権限**で保存する
  *   (RLS: rallies / shots の INSERT、ai_draft_copy_prediction の写し、resolve_ai_drafts の追記)
  * - TC-007-01 / 02 (rally と 1 打目、input_source)、TC-005-01 (直前ラリーの得点者)、TC-011-01 / 02 / 03 (判断の行と label)、
+ *   TC-ADL8-01 (候補の判断の行に作ったラリーの id、ADL-8 #303)、
  *   TC-106-01 (レット)、TC-010-01 (取り消し → 候補が再提示される)。境界値と分岐だけ
  */
 import { describe, it, expect, beforeAll, afterAll, inject } from 'vitest'
@@ -153,6 +154,12 @@ describe.skipIf(skip)('ラリー確認の保存 (persistServeDecision / persistR
     const neg = (exp.data ?? []).filter(x => x.target_id === c4.id)
     expect(neg.map(x => x.label)).toEqual(['not_serve', 'not_serve'])
     expect((exp.data ?? []).find(x => x.target_type === 'rally_candidate' && x.kind === 'confirmed')?.label).toBe('serve')
+    // TC-ADL8-01: 候補の行にも作ったラリーの id と set_number が付く (写しの逆引き、migration 20261228120000)。却下は NULL のまま
+    const cand = (exp.data ?? []).filter(x => x.target_type === 'rally_candidate')
+    const c1Rows = cand.filter(x => x.rally_id === rally1.rallyId)
+    expect(c1Rows.map(x => [x.field, x.kind, x.set_number]).sort()).toEqual([['server_slot', 'confirmed', 1], ['start_ms', 'confirmed', 1]])
+    expect(cand.filter(x => x.rally_id === rally2.rallyId).map(x => [x.field, x.kind]).sort()).toEqual([['server_slot', 'confirmed'], ['start_ms', 'corrected']])
+    expect(neg.every(x => x.rally_id === null)).toBe(true)
   })
 
   it('TC-106-01: レットとして確定 → is_let = true・point_winner = NULL のラリーができ、直前ラリーの得点者は書かない', async () => {
