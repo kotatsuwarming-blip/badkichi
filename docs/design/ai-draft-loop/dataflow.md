@@ -87,7 +87,7 @@ flowchart TD
 項目 (target_type, target_id, field) ごとに:
 
 1. 最新の予測 = `ai_predictions` を created_at DESC で 1 行
-2. 最新の確定 = `human_resolutions` を created_at DESC で 1 行 (prediction_id が最新の予測を指すものを優先)
+2. 最新の判断 = 同じ対象・項目の `human_resolutions` を created_at DESC で 1 行 (prediction_id は問わない。予測の版をまたいで引き継ぐ、ADL-11 #320)
 3. 確定が無ければ **draft**、kind = confirmed → **confirmed**、corrected → **corrected**、rejected → **rejected** (現在の値は null)
 
 状態の列は持たない。試合単位の `draft_status` は別物 (取り込み・確認の進行を表す粗い印、REQ-009)。
