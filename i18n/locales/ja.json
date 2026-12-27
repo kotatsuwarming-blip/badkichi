@@ -562,7 +562,8 @@
         "confirmed": "確認済み",
         "corrected": "訂正済み",
         "rejected": "却下",
-        "manual": "手入力"
+        "manual": "手入力",
+        "server": "サーバー"
       },
       "field": {
         "start_ms": "開始時刻",
@@ -599,6 +600,7 @@
         "farR": "奥・右"
       },
       "predictedMark": "★AI",
+      "serverMismatch": "サーバーと違う",
       "reasonHint": "1〜6 で決まり方を訂正",
       "threshold": "低確信度の閾値",
       "idle": "無操作の除外 (秒)",

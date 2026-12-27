@@ -11,7 +11,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmProgress, findField, focusTargets, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, stepFrames
+  DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmProgress, findField, focusTargets, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -162,7 +162,8 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
   const drafts = computed(() => buildRallyDrafts(
     rows.value, anchors.value,
     allShots.value.map(s => ({ id: s.id, rallyId: s.rallyId, shotNumber: s.shotNumber })),
-    lowThreshold.value
+    lowThreshold.value,
+    rallyId => deps.rallies.value.find(r => r.id === rallyId)?.serverPlayerId ?? null
   ))
   const hasDrafts = computed(() => drafts.value.size > 0)
   const order = computed(() => deps.rallies.value.map(r => r.id))
@@ -281,7 +282,9 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     const rally = currentRally.value
     if (!rally || !currentDraft.value) return
     const lead = leadSince(rallyFocusAt)
+    const fixups = serverFixups(currentDraft.value) // 1 打目の打者はサーバー (ADL-17)。一括確認は予測の値で確定するので先に訂正を書く
     await run(async () => {
+      if (fixups.length > 0) await deps.io.resolve(fixups)
       await deps.io.confirmRally(rally.id, lead)
     })
     if (!error.value) moveToNextUnconfirmed()

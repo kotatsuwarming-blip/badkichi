@@ -65,6 +65,7 @@ const focusedKind = computed<'type' | 'hitter' | 'reason' | 'frame' | 'court' | 
  * 「予測」の列は AI の予測値だけで、訂正しても変えない (作者の指摘 2026-12-27)
  */
 function recordedOf(f: DraftField, shotNumber: number | null): string | number | null {
+  if (f.state === 'server') return scalarOf(f.resolved) // 1 打目の打者はサーバーで埋める (ADL-17 #357)
   const cur = props.confirm.currentValueOf({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber })
   if (cur !== null) return cur
   return (f.state === 'corrected' || f.state === 'confirmed') ? scalarOf(f.resolved) : null
@@ -96,7 +97,7 @@ const courtMarker = computed<CourtPoint | null>(() => {
 })
 
 const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
-  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning', manual: 'neutral'
+  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning', manual: 'neutral', server: 'neutral'
 }
 </script>
 
@@ -258,7 +259,16 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
                 {{ display(f.predicted, f.field) }}
               </span>
               <UBadge
-                v-if="f.state !== 'manual'"
+                v-if="f.serverMismatch"
+                color="warning"
+                variant="soft"
+                size="sm"
+                data-testid="server-mismatch"
+              >
+                {{ t('annotation.confirm.serverMismatch') }}
+              </UBadge>
+              <UBadge
+                v-if="f.state !== 'manual' && f.state !== 'server'"
                 :color="f.low ? 'warning' : 'neutral'"
                 variant="subtle"
                 size="sm"
