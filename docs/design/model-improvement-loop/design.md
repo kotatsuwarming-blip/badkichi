@@ -273,3 +273,22 @@ ML-3 / ML-4 で「1 コマンドで再学習 → 評価 → 昇格の判断」�
 - 評価セットは固定。増やすときは v2 として凍結し直し、champion も v2 で採点し直す。
 - 昇格の単位 (1 段目の組 / 2 段目) と表の形は変えない。
 - どの方式でも受け渡しは「版のディレクトリ (3 つの pkl + VERSION + train_manifest.json)」。方式が増えたらこの形を広げる (ワーカーの読み先は `BADKICHI_MODEL_DIR`)。
+
+## 実装での差分 (ADL-8 #303、2026-12-28) 🔵 — 候補の判断と作ったラリーを結ぶ
+
+- **問題** (inbox #301、ML-3 の気づき): `export_training_resolutions` の `rally_id` は rally / shot / shot_candidate の行だけ埋まり、rally_candidate の行 (候補の `start_ms` / `server_slot` の confirmed / corrected / rejected) は NULL。候補の訂正そのもの (AI のスロット → 人のスロット) をラリーに結んで、訂正率 (§3-6) や学習の負例に使えなかった。
+- **鍵は既にあった**: 候補を確定すると `ai_draft_copy_prediction` が候補の予測を新しい rally への「写し」(`ai_predictions` の `target_type = 'rally'`、`source_prediction_id` = 候補の予測 id、ai-draft-loop REQ-026) として追記する。判断の `prediction_id` は候補の予測 id なので、写しを逆引きすれば作ったラリーが分かる。新しい列・表は要らない。
+- **本体** (migration `20261228120000`): `export_training_resolutions` を差し替え、rally_candidate の行は「`source_prediction_id = prediction_id` の写しのうち、ラリーがまだ存在する最新のもの」の `target_id` を `rally_id`、そのセットの `set_number` を出す。取り消しで物理削除されたラリーへの写しは落ちる (判断自体も void で出ない)。却下 (rejected) は写しが無いので NULL のまま。権限は変えない (service_role だけ)。
+- **badkichi-ai** (`train_convert.py`): `rallies.json` の各ラリーに `candidate_slot = {ai, human, corrected}` (候補の `server_slot` の予測値と人の値) を足す。学習の正解 (`slot`) はこれまでどおりラリーの `serving_team` / `server_position` / `camera_near_team` から計算 (値は同じはず。違えば候補の訂正の取りこぼしで、そのときはこの対で気づける)。
+- **訂正率 (§3-6) への効き**: 候補の行 (`target_type = 'rally_candidate'`) は `ai_model_version` と `field` ごとの集計に元から入っていた。この差分で `rally_id` が付いたので、「どのラリーの候補が直されたか」をセット・試合単位で追える。
+- **統合テスト**: `review-persist.integration.test.ts` TC-ADL8-01 (確定 → 候補 2 項目の行に rally 1 の id と set_number 1、訂正つき確定も rally 2 に結ぶ、却下は NULL)。
+
+### 決めたこと (覆せる)
+
+- 対応表を別に持たず、写しの逆引きで出す (追記のみの原則を守り、既存の保存経路を変えない)。
+- 同じ候補を取り消して再確定したときは、ラリーが存在する最新の写しを採る。
+- `set_number` の COALESCE に候補経由のセットを足した (候補の行はこれまで NULL だった)。
+
+### 人が判断すること
+
+- なし。
