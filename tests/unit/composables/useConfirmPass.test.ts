@@ -76,6 +76,21 @@ describe('useConfirmPass', () => {
     expect(pass.currentRally.value?.id).toBe('r3') // 次が無ければ末尾に留まる
   })
 
+  it('1 打目の打者は一括確認の前にサーバーの corrected を書く (予測がサーバーと違うときだけ、ADL-17 #357)', async () => {
+    const state = { rows: [
+      row('shot', 's1', 'hit_player_id', { predicted_value: 'A2' }), // サーバーは A1
+      row('shot', 's2', 'hit_player_id', { predicted_value: 'B1' })
+    ] }
+    const { pass, io } = setup(state)
+    await pass.load()
+    pass.start()
+    expect(pass.targets.value.filter(t => t.shotNumber !== null).map(t => t.targetId)).toEqual(['s2']) // 1 打目は焦点に入らない
+    await pass.confirmCurrent()
+    expect(io.resolve).toHaveBeenCalledWith([expect.objectContaining({ target_id: 's1', field: 'hit_player_id', kind: 'corrected', value: 'A1' })])
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 0)
+    expect(vi.mocked(io.resolve).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(io.confirmRally).mock.invocationCallOrder[0]!)
+  })
+
   it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
     const state = { rows: [row('shot', 's1', 'shot_type')] }
     const { pass, io, tick } = setup(state)
