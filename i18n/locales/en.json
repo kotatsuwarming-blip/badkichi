@@ -840,7 +840,7 @@
         "count": "Rally count differs. Interval {sec} s (expected within {expected} s here)"
       },
       "candidates": "{n} candidates in range",
-      "noCandidates": "No candidates in this range. Pause the video inside the range and press \"Serve here\".",
+      "noCandidates": "No candidates in this range. The range is playing: pause at the serve (▶ or R) and press \"Serve here\" (M).",
       "inspect": "Review this candidate",
       "low": "low",
       "manual": "Serve here",

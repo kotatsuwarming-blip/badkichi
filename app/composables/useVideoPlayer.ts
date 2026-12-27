@@ -136,6 +136,9 @@ export function useVideoPlayer(source: VideoSource): UseVideoPlayerReturn {
     },
     seekToMs(ms: number): void {
       adapter?.seekToMs(ms)
+      // 一時停止中は rAF が止まっているので、シーク先を先に表示へ反映する (SSA-10 #286: 動いたかどうかが分からない問題)
+      const dur = state.value.durationMs
+      state.value.currentTimeMs = Math.max(0, dur === null ? ms : Math.min(ms, dur))
     },
     setPlaybackRate(rate: PlaybackRate): void {
       adapter?.setPlaybackRate(rate)
