@@ -89,9 +89,10 @@ describe.skipIf(skip)('2 段目のジョブ: セットの区間で起動 → dra
     const job = r.job
     expect(job).toMatchObject({ stage: 'shots', status: 'running', requested_outputs: ['draft'], total_ms: 50_000 })
     expect(job.input.segments).toEqual([
-      { rally_id: rallyIds[0], from_ms: 10_000, to_ms: 30_000, serving_team: 'A' },
-      { rally_id: rallyIds[1], from_ms: 30_000, to_ms: 50_000, serving_team: 'A' },
-      { rally_id: rallyIds[2], from_ms: 50_000, to_ms: 60_000, serving_team: 'A' }
+      // camera_near_team はラリー行の列をそのまま (この fixture は未設定 = null。VAJ-4c #274)
+      { rally_id: rallyIds[0], from_ms: 10_000, to_ms: 30_000, serving_team: 'A', camera_near_team: null },
+      { rally_id: rallyIds[1], from_ms: 30_000, to_ms: 50_000, serving_team: 'A', camera_near_team: null },
+      { rally_id: rallyIds[2], from_ms: 50_000, to_ms: 60_000, serving_team: 'A', camera_near_team: null }
     ])
     expect(job.input.features_from_job_id).not.toBeNull()
     const input = await buildWorkerInput(deps, job)

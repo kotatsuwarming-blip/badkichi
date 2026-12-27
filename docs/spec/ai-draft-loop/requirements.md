@@ -78,7 +78,7 @@ video-playback（確認画面の動画再生）。推論そのもの（`~/dev/ba
 | target | field | 現在の値の列 | 値の型 |
 |---|---|---|---|
 | rally | `start_ms` | `video_start_timestamp_ms` | integer（動画 ms） |
-| rally | `end_ms` | 列なし（最終ショットの `annotated_timestamp_ms` で代替。取り込み時のショット行生成にのみ使う） | integer |
+| rally | `end_ms` | 列なし（最終ショットの `annotated_timestamp_ms` で代替。取り込み時のショット行生成にのみ使う）。確認モードでは時刻の項目としてフレーム送りで訂正でき、値は `human_resolutions` にだけ残る（ADL-12 #323、2026-12-27） | integer |
 | rally | `serving_team` / `server_player_id` / `server_position` | 同名列（いずれも NOT NULL。予測が欠ける場合の既定値は REQ-008）。人の訂正はここに対して行い、得点者の訂正を兼ねる | text / uuid / text |
 | rally | `point_winner` | `point_winner`（**予測項目ではない**。次のラリーの `serving_team` / `server_player_id` の確定から rule-engine で導出。直前がレットなら導出不可。作者決定 2026-11-23） | text（導出） |
 | rally | `end_reason` | `end_reason` | text |

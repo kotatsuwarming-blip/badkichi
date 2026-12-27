@@ -22,7 +22,7 @@ import { useTypePass } from '~/composables/useTypePass'
 import { usePositionPass } from '~/composables/usePositionPass'
 import { useConfirmPass } from '~/composables/useConfirmPass'
 import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
-import { focusSeekMs } from '~/utils/ai-draft/confirm'
+import { focusSeekMs, isTimeField } from '~/utils/ai-draft/confirm'
 import { extendWindow } from '~/utils/annotation/offset'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
 
@@ -437,7 +437,7 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
     case 'ArrowLeft':
     case 'ArrowRight': {
       const f = confirmPass.focused.value
-      if (!f || (f.field !== 'timestamp_ms' && f.field !== 'start_ms')) return false
+      if (!f || !isTimeField(f.field)) return false
       const frames = (event.code === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 10 : 1)
       confirmPass.stepFrame(frames)
       const ms = confirmPass.pendingMs.value

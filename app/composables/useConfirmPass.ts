@@ -11,8 +11,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  buildRallyDrafts, confirmProgress, DEFAULT_LOW_CONFIDENCE, findField, focusTargets, keyToCorrection,
-  nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, stepFrames
+  DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmProgress, findField, focusTargets, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -380,11 +379,11 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     return null // 候補は行が無い
   }
 
-  /** フレーム送り: 焦点が打球時刻 (または開始時刻) のときだけ */
+  /** フレーム送り: 焦点が時刻の項目 (打球 / 開始 / 終了) のときだけ */
   function stepFrame(frames: number): void {
     const t = focused.value
     const f = focusedField.value
-    if (!t || !f || (t.field !== 'timestamp_ms' && t.field !== 'start_ms')) return
+    if (!t || !f || !isTimeField(t.field)) return
     const base = pendingMs.value ?? (() => {
       const cur = currentValueOf(t)
       if (typeof cur === 'number') return cur

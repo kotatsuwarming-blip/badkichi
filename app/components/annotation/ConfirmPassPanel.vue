@@ -55,7 +55,7 @@ const focusedKind = computed<'type' | 'hitter' | 'reason' | 'frame' | 'court' | 
   if (f.field === 'shot_type') return 'type'
   if (f.field === 'hit_player_id') return 'hitter'
   if (f.field === 'end_reason') return 'reason'
-  if (f.field === 'timestamp_ms' || f.field === 'start_ms') return 'frame'
+  if (f.field === 'timestamp_ms' || f.field === 'start_ms' || f.field === 'end_ms') return 'frame'
   if (f.field === 'hit' || f.field === 'land') return 'court'
   return null
 })
