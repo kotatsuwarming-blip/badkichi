@@ -285,6 +285,61 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(direct.error).toBeNull()
   })
 
+  it('TC-ADL2-12: 候補 6 打のうち 4 打目以降を候補単位で却下 (「ここから後は無い」) すると、一括確認で shot 行は 3 本だけ。却下は no_shot の負例で書き出される (ADL-7 #296、REQ-005 追補、AC-040)', async () => {
+    const rally20 = await createNthRally(20)
+    const cands = [1, 2, 3, 4, 5, 6].map(n => `0a${n}aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${n}`)
+    const preds: Record<string, string[]> = {}
+    for (const [i, c] of cands.entries()) {
+      const n = i + 1
+      preds[c] = [
+        await insertPrediction(matchId, 'shot_candidate', c, 'timestamp_ms', n * 1000, 0.8, 'batch-7', { rally_id: rally20, shot_number: n }),
+        await insertPrediction(matchId, 'shot_candidate', c, 'shot_type', 'smash', 0.6, 'batch-7', { rally_id: rally20, shot_number: n })
+      ]
+    }
+    // 画面の rejectCandidateItems と同じ形: 4 打目以降の候補の全項目に rejected (lead_time は先頭だけ)
+    const items = cands.slice(3).flatMap((c, ci) => preds[c]!.map((pid, fi) => ({
+      prediction_id: pid, target_type: 'shot_candidate', target_id: c, field: fi === 0 ? 'timestamp_ms' : 'shot_type', kind: 'rejected', value: null, lead_time_ms: ci === 0 && fi === 0 ? 900 : 0
+    })))
+    const rej = await userA.rpc('resolve_ai_drafts', { p_match_id: matchId, p_items: items })
+    expect(rej.error).toBeNull()
+
+    const n = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally20, p_lead_time_ms: 2000 })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(6) // 1〜3 打目 × 2 項目
+    const shots = await service.from('shots').select('shot_number').eq('rally_id', rally20).is('deleted_at', null).order('shot_number')
+    expect(shots.data?.map(r => r.shot_number)).toEqual([1, 2, 3])
+
+    const { data } = await service.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    const rows = (data ?? []) as Array<{ target_type: string, target_id: string, label: string | null, kind: string }>
+    const noShot = rows.filter(r => r.target_type === 'shot_candidate' && cands.slice(3).includes(r.target_id))
+    expect(noShot).toHaveLength(6)
+    expect(noShot.every(r => r.kind === 'rejected' && r.label === 'no_shot')).toBe(true)
+  })
+
+  it('TC-ADL2-13: 確定後に論理削除された shot の判断は、学習用・評価用の書き出しに出ない (ADL-7 #296、REQ-020 追補、AC-041)', async () => {
+    const rally21 = await createNthRally(21)
+    const c1 = '0b1bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
+    const c2 = '0b2bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2'
+    await insertPrediction(matchId, 'shot_candidate', c1, 'timestamp_ms', 1000, 0.9, 'batch-8', { rally_id: rally21, shot_number: 1 })
+    await insertPrediction(matchId, 'shot_candidate', c2, 'timestamp_ms', 2000, 0.9, 'batch-8', { rally_id: rally21, shot_number: 2 })
+    const n = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally21, p_lead_time_ms: 1000 })
+    expect(n.data).toBe(2)
+    const shots = await service.from('shots').select('id, shot_number').eq('rally_id', rally21).order('shot_number')
+    const kept = shots.data![0]!.id as string
+    const removed = shots.data![1]!.id as string
+
+    const before = await service.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    const ids = (rows: unknown) => new Set(((rows ?? []) as Array<{ shot_id: string | null }>).map(r => r.shot_id).filter(Boolean))
+    expect(ids(before.data).has(removed)).toBe(true)
+
+    // 種別パスなどで 2 打目を削除 (論理削除)
+    const del = await service.from('shots').update({ deleted_at: new Date().toISOString() }).eq('id', removed)
+    expect(del.error).toBeNull()
+    const after = await service.rpc('export_training_resolutions', { p_match_ids: [matchId] })
+    expect(ids(after.data).has(kept)).toBe(true)
+    expect(ids(after.data).has(removed)).toBe(false)
+  })
+
   it('TC-ADL2-09: 一括却下は shot_candidate を候補単位で rejected にして行を作らない。rallies の NOT NULL 列への却下は拒まれる (REQ-003 / 005)。label は no_shot / wrong_value (REQ-027)', async () => {
     const rally3 = await createNthRally(3)
     const candD = '0fffffff-ffff-4fff-8fff-ffffffffffff'

@@ -12,7 +12,7 @@ import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
   buildRallyDrafts, confirmProgress, DEFAULT_LOW_CONFIDENCE, findField, focusTargets, keyToCorrection,
-  nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
+  nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -75,6 +75,10 @@ export interface UseConfirmPassReturn {
   focusAt: (index: number) => void
   confirmCurrent: () => Promise<void>
   rejectCurrent: () => Promise<void>
+  /** 焦点がショット候補 (行なし) のとき true: 「このショットは無い」が使える (ADL-7 #296) */
+  canRejectCandidate: ComputedRef<boolean>
+  /** 焦点のショット候補を「無い」とする (through = true で同じラリーの以降の候補も)。候補の全項目に rejected を書く */
+  rejectCandidate: (through: boolean) => Promise<void>
   /** 焦点の項目へのキー入力。処理したら true */
   inputKey: (key: string) => Promise<boolean>
   /** そのキーが焦点の項目の訂正になるか (同期。preventDefault の判定用) */
@@ -295,6 +299,19 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (!error.value) justRejected.value = true
   }
 
+  const canRejectCandidate = computed(() => focused.value?.targetType === 'shot_candidate')
+  /** 候補単位の却下 (ADL-7 #296、REQ-005 追補)。その場に留まり、焦点は同じ位置 (末尾を超えたら最後) */
+  async function rejectCandidate(through: boolean): Promise<void> {
+    const items = rejectCandidateItems(currentDraft.value, focused.value, { through, leadTimeMs: leadSince(fieldFocusAt) })
+    if (items.length === 0) return
+    const keep = focusIndex.value
+    noteActivity()
+    await run(async () => {
+      await deps.io.resolve(items)
+    })
+    if (!error.value) focusAt(Math.min(keep, Math.max(0, targets.value.length - 1)))
+  }
+
   /** 焦点の項目に corrected を 1 件書く (REQ-013: 訂正の確定は 1 操作)。lead_time は項目が焦点になってから */
   async function correctFocused(value: unknown): Promise<void> {
     const f = focusedField.value
@@ -395,6 +412,6 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, targets, focusIndex, focused, focusedField,
     pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
     load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
-    confirmCurrent, rejectCurrent, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
+    confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
   }
 }
