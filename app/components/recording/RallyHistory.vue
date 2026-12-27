@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * RallyHistory.vue — ラリー履歴一覧 (番号/サーバー/結果/ショット数)。未確定はバッジで明示 (EDGE-003)。
- * 各行 [▶] で動画開始位置 (video_start_timestamp_ms) へジャンプ (REQ-009)。
+ * 各行 [▶] で動画開始位置 (video_start_timestamp_ms) へジャンプ (REQ-009)。動画時刻も表示する (候補の時刻と見比べるため、SSA-10 #286)。
  * 関連: TASK-0015 / ui-design.md
  */
 import { computed } from 'vue'
 import type { PlayerId } from '~/utils/rule-engine/types'
 import type { RallyHistoryItem } from '~/types/match-recording'
+import { formatClock } from '~/utils/video-playback/format-clock'
 
 const props = defineProps<{
   items: RallyHistoryItem[]
@@ -66,6 +67,11 @@ function resultLabelKey(item: RallyHistoryItem): string {
             :data-testid="`override-${item.rallyNumber}`"
           >🔄<template v-if="item.overrideCount > 1">×{{ item.overrideCount }}</template></span>
           <span class="shots">{{ item.shotCount }}{{ $t('record.history.shotsUnit') }}</span>
+          <span
+            v-if="item.videoStartTimestampMs !== null"
+            class="time"
+            :data-testid="`time-${item.rallyNumber}`"
+          >{{ formatClock(item.videoStartTimestampMs) }}</span>
           <UButton
             v-if="item.videoStartTimestampMs !== null"
             size="xs"
@@ -94,4 +100,5 @@ function resultLabelKey(item: RallyHistoryItem): string {
 .players .srv { font-weight: 600; }
 .override { font-size: 0.8125rem; white-space: nowrap; }
 .shots { color: var(--ui-text-muted); margin-left: auto; }
+.time { font-variant-numeric: tabular-nums; color: var(--ui-text-muted); white-space: nowrap; }
 </style>
