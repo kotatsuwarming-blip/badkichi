@@ -123,7 +123,7 @@ migration `20261206150000_ai_draft_loop_derive_resolve_export.sql` + `2026120816
 
 | 関数 | 要件 | 中身 |
 |---|---|---|
-| `ai_draft_field_states(match_id)` | REQ-003 | 項目ごとの最新の予測と、それに対する最新の確定 (最新の予測を参照するもの、または予測を参照しない人の入力で最新の予測より後のもの)。state = draft / confirmed / corrected / rejected |
+| `ai_draft_field_states(match_id)` | REQ-003 | 項目ごとの最新の予測と、同じ対象・項目に対する最新の人の判断。**判断は予測の版 (batch) をまたいで引き継ぐ** (ADL-11 #320、migration 20261227230000。下書きの再実行で未確認に戻らない。新しい予測の値が確定済みの値と違っても状態は人の判断のまま、resolved_value は人が見た値)。state = draft / confirmed / corrected / rejected |
 | `ai_draft_apply_current_value(target_type, target_id, field, value)` | REQ-004 / 003 | 項目 → 列の対応を 1 か所で持つ。value null (却下) は列を null に。rallies の NOT NULL 列 (serving_team / server_player_id / server_position) への却下は例外で拒む (値の項目は訂正だけ)。候補 (rally_candidate / shot_candidate) は現在の値を持たない |
 | `resolve_ai_drafts(match_id, items jsonb)` | REQ-002 / 004 | 確定を 1 項目ずつ追記し現在の値を更新。user_id は auth.uid() (RLS で本人名義) |
 | `ai_draft_copy_prediction(source_prediction_id, target_type, target_id, field?, value?)` | REQ-026 | 候補 (rally_candidate / shot_candidate) の予測を rally / shot に写す唯一の口。**SECURITY DEFINER** (ai_predictions は利用者に INSERT を許していないため)。関数の中で、写し元が同じ試合の候補であること・呼び出し元が試合の Group のメンバー (または service role) であることを確認。同じ鍵があればその id を返す (冪等)。SSA-2 の rally への写しもこれを使う |

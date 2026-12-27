@@ -318,4 +318,29 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(rows.find(r => r.target_type === 'shot' && r.field === 'hit' && r.kind === 'rejected')?.label).toBe('wrong_value')
     expect(rows.find(r => r.target_type === 'shot' && r.kind === 'corrected')?.label).toBeNull()
   })
+
+  it('TC-ADL2-12: 同じ対象・項目に新しい batch の予測を取り込んでも、人の判断は引き継がれて未確認に戻らない (ADL-11 #320、migration 20261227230000)', async () => {
+    const rally12 = await createNthRally(12)
+    const old1 = await insertPrediction(matchId, 'rally', rally12, 'start_ms', 300000, 0.9, 'batch-old')
+    const old2 = await insertPrediction(matchId, 'rally', rally12, 'serving_team', 'A', 0.8, 'batch-old')
+    const { error } = await userA.rpc('resolve_ai_drafts', {
+      p_match_id: matchId,
+      p_items: [
+        { prediction_id: old1, target_type: 'rally', target_id: rally12, field: 'start_ms', kind: 'corrected', value: 300500, lead_time_ms: 100 },
+        { prediction_id: old2, target_type: 'rally', target_id: rally12, field: 'serving_team', kind: 'confirmed', value: 'A', lead_time_ms: 100 }
+      ]
+    })
+    expect(error).toBeNull()
+    // 下書きの再実行を模して、同じ対象・項目に新しい batch の予測を追記する (値は変わっている)
+    const new1 = await insertPrediction(matchId, 'rally', rally12, 'start_ms', 300200, 0.95, 'batch-new')
+    const new2 = await insertPrediction(matchId, 'rally', rally12, 'serving_team', 'B', 0.7, 'batch-new')
+    const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })
+    expect(states.error).toBeNull()
+    type Row = { target_id: string, field: string, state: string, prediction_id: string, predicted_value: unknown, resolved_value: unknown }
+    const rows = (states.data as Row[]).filter(x => x.target_id === rally12)
+    const byField = Object.fromEntries(rows.map(x => [x.field, x]))
+    // 最新の予測は新しい batch のもの、状態と値は人の判断のまま
+    expect(byField.start_ms).toMatchObject({ state: 'corrected', prediction_id: new1, predicted_value: 300200, resolved_value: 300500 })
+    expect(byField.serving_team).toMatchObject({ state: 'confirmed', prediction_id: new2, predicted_value: 'B', resolved_value: 'A' })
+  })
 })
