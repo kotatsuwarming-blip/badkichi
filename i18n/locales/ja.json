@@ -561,7 +561,8 @@
         "draft": "下書き",
         "confirmed": "確認済み",
         "corrected": "訂正済み",
-        "rejected": "却下"
+        "rejected": "却下",
+        "manual": "手入力"
       },
       "field": {
         "start_ms": "開始時刻",

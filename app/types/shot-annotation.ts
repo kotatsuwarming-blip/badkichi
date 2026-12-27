@@ -197,6 +197,8 @@ export interface AnnotationRally {
   landX: number | null
   landY: number | null
   outDirection: OutDirection | null
+  /** サーバーの左右 (rallies.server_position)。確認モードの「記録」の列に出す (ADL-14 #329)。読み込み元が古い場合に備えて任意 */
+  serverPosition?: 'left' | 'right' | null
 }
 
 export interface AnnotationShot {

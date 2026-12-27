@@ -342,6 +342,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
       switch (target.field) {
         case 'start_ms': return rally.videoStartTimestampMs
         case 'serving_team': return rally.servingTeam
+        case 'server_position': return rally.serverPosition ?? null
         case 'server_player_id': return rally.serverPlayerId
         case 'end_reason': return rally.endReason
         case 'land': return rally.landX !== null && rally.landY !== null ? `(${rally.landX.toFixed(2)}, ${rally.landY.toFixed(2)})` : null

@@ -22,6 +22,14 @@ export function isTimeField(field: string | null | undefined): boolean {
   return field !== null && field !== undefined && (TIME_FIELDS as readonly string[]).includes(field)
 }
 export const SHOT_FIELD_ORDER = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit'] as const
+/**
+ * 手で足したラリー (AI の候補からではない) でも行として出すラリー属性 (ADL-14 #329、作者の報告 2026-12-27)。
+ * 候補から確定したラリーは REQ-026 の写しでこの 3 項目の予測を持つが、手動追加は持たない (prediction_id = null の corrected だけ)。
+ * 予測が無い項目を state = manual の行で補い、焦点でフレームに飛べて、フレーム送りで訂正できるようにする。未確認には数えない
+ */
+export const MANUAL_RALLY_FIELDS = ['start_ms', 'serving_team', 'server_position'] as const
+/** 行の状態。manual = AI の予測が無く人が入れた値だけがある (DB の state には無い。画面だけの区別) */
+export type DraftFieldState = DraftState | 'manual'
 
 /** 決まり方のキー (クイックパスと同じ割当。REQ-015: 既存配置と衝突させない) */
 export const END_REASON_KEYS: ReadonlyArray<[string, EndReason]> = [
@@ -32,7 +40,7 @@ export interface DraftField {
   targetType: Extract<DraftTargetType, 'rally' | 'shot' | 'shot_candidate'>
   targetId: string
   field: string
-  state: DraftState
+  state: DraftFieldState
   predictionId: string | null
   predicted: unknown
   resolved: unknown
@@ -138,6 +146,12 @@ export function buildRallyDrafts(
     }
   }
   for (const d of out.values()) {
+    // 手で足したラリーの補い (ADL-14): 予測の無いラリー属性を manual の行で出す (記録の列に人の値が出る)
+    for (const field of MANUAL_RALLY_FIELDS) {
+      if (!d.rallyFields.some(f => f.field === field)) {
+        d.rallyFields.push({ targetType: 'rally', targetId: d.rallyId, field, state: 'manual', predictionId: null, predicted: null, resolved: null, score: null, low: false })
+      }
+    }
     d.rallyFields.sort((x, y) => orderOf(RALLY_FIELD_ORDER, x.field) - orderOf(RALLY_FIELD_ORDER, y.field))
     d.shots.sort((x, y) => x.shotNumber - y.shotNumber || (x.kind === 'shot' ? -1 : 1))
     for (const g of d.shots) g.fields.sort((x, y) => orderOf(SHOT_FIELD_ORDER, x.field) - orderOf(SHOT_FIELD_ORDER, y.field))

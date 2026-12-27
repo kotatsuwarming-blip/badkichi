@@ -47,7 +47,9 @@ describe('buildRallyDrafts', () => {
 
   it('ラリー属性は表示順、ショットは打順 (候補を混ぜる)、未確認と低確信度を数える', () => {
     const d = drafts.get('r1')!
-    expect(d.rallyFields.map(f => f.field)).toEqual(['start_ms', 'end_reason'])
+    // serving_team / server_position は予測が無いので manual の行で補われる (ADL-14 #329)。未確認には数えない
+    expect(d.rallyFields.map(f => `${f.field}:${f.state}`)).toEqual(['start_ms:draft', 'serving_team:manual', 'server_position:manual', 'end_reason:confirmed'])
+    expect(d.rallyFields.filter(f => f.state === 'manual').every(f => f.predictionId === null && f.predicted === null && !f.low)).toBe(true)
     expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2', 'candidate:3'])
     expect(d.unconfirmed).toBe(5) // confirmed の end_reason を除く
     expect(d.low).toBe(2) // s2.shot_type (0.5) と c3.timestamp_ms (null)
@@ -65,10 +67,11 @@ describe('buildRallyDrafts', () => {
   it('巡回順と低確信度への移動 (末尾から先頭へ回る)', () => {
     const d = drafts.get('r1')!
     const targets = focusTargets(d)
-    expect(targets.map(t => `${t.shotNumber ?? 'R'}.${t.field}`)).toEqual(['R.start_ms', 'R.end_reason', '1.shot_type', '2.shot_type', '3.timestamp_ms', '3.shot_type'])
-    expect(nextLowIndex(d, targets, -1)).toBe(3)
-    expect(nextLowIndex(d, targets, 3)).toBe(4)
-    expect(nextLowIndex(d, targets, 4)).toBe(3) // 回る
+    // serving_team / server_position は手入力の行 (ADL-14) として巡回に入る
+    expect(targets.map(t => `${t.shotNumber ?? 'R'}.${t.field}`)).toEqual(['R.start_ms', 'R.serving_team', 'R.server_position', 'R.end_reason', '1.shot_type', '2.shot_type', '3.timestamp_ms', '3.shot_type'])
+    expect(nextLowIndex(d, targets, -1)).toBe(5)
+    expect(nextLowIndex(d, targets, 5)).toBe(6)
+    expect(nextLowIndex(d, targets, 6)).toBe(5) // 回る
     expect(nextLowIndex(null, targets, 0)).toBeNull()
   })
 })
