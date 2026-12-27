@@ -55,7 +55,7 @@
 | `video.*` のメタデータ | ○ | video-upload の台帳の値。`rotation` に従って回す (REQ-007) |
 | `court_corners` | ○ | 原本のピクセル座標 4 点 (手前左→手前右→奥右→奥左)。`out_of_frame` が true の点は延長線上の推定値 (video-upload EDGE-002) |
 | `segment` | 1 段目で ○ | 解析する区間 (REQ-104)。`from_ms` = `first_serve_ms − 5000` (0 で切り詰め)、`to_ms` = `match_end_ms` か `duration_ms` |
-| `segments[]` | 2 段目で ○ | 確定した rally の区間。`{ rally_id, from_ms, to_ms, serving_team?, server_slot? }`。`to_ms` は次の rally の `from_ms` か終了の参考値、最後は `+15000` を上限 🟡 |
+| `segments[]` | 2 段目で ○ | 確定した rally の区間。`{ rally_id, from_ms, to_ms, serving_team?, server_slot?, slot_players? }`。`to_ms` は次の rally の `from_ms` か終了の参考値、最後は `+15000` を上限 🟡。`slot_players` (任意、2026-12-27 VAJ-4d #273) = サーブ時点の画面のスロット → 選手 uuid `{ nearL, nearR, farL, farR }` (シングルスは 2 鍵)。サーバー = サーブ側の `server_position`、レシーバー = 対角線、相方は反対側。本体の rallies / set_player_positions から作り、4 人 (2 人) が揃わないラリーには付けない。ワーカーは無ければ打者 (`hit_player_id`) を出さない |
 | `camera_near_team` | | セット設定の手前チーム (スロット → チームの参考。出力はスロットのまま) |
 | `players[]` | | `{ box: [x1,y1,x2,y2], player_id, team, position }`。最初のサーブ時点の 4 人の枠と選手の対応 (serve-start-assist REQ-304)。無ければ打者は `hit_player_id` を出さずスロットで返す |
 | `features_from` | | 1 段目の特徴量のマニフェストの署名 GET URL (`manifest_url`) と、ファイル名ごとの署名 GET URL (`files`、`FEATURE_FILE_NAMES` の名前。2026-12-22 追加、任意)。あれば動画の再取得・再検出を省いてよい 🟡。2 段目はこの `pose.parquet` + `court.json` からラリーの終わりを推定する (VAJ-3c) |
@@ -115,11 +115,13 @@
     { "name": "pose", "key": "analysis/7f3a…/features/pose.parquet", "rows": 79200, "columns": ["t_ms", "track_id", "kp_x[17]", "kp_y[17]", "kp_conf[17]", "box"] },
     { "name": "shuttle", "key": "…/shuttle.parquet", "rows": 79200, "columns": ["t_ms", "x", "y", "visible", "conf"] },
     { "name": "court", "key": "…/court.json", "columns": ["H (3×3)", "frame_ms"] },
-    { "name": "audio_onsets", "key": "…/audio_onsets.parquet", "rows": 1800, "columns": ["t_ms", "strength"] }
+    { "name": "audio_onsets", "key": "…/audio_onsets.parquet", "rows": 1800, "columns": ["t_ms", "strength"] },
+    { "name": "tracks", "key": "…/tracks.parquet", "rows": 79200, "columns": ["t_ms", "frame", "det", "track_id", "slot_at_serve"] }
   ]
 }
 ```
 
+- `tracks.parquet` (任意、2026-12-27 VAJ-4d #273): ラリー内の追跡番号とサーブ時点のスロット。`pose.parquet` への結合鍵は `frame + det`。打者の下書き (hitter-draft.md §3-2) の根拠。
 - 列は**広く**: 使う予定の無いものも含めて保存する (後から足せない)。選手名は無く、`track_id` は動画内の追跡番号。`players` が入力にあれば `track_id → player_id` の対応表 `identity.parquet` を足す (HANDOFF B-1)。
 - 形式は Parquet (列指向、pandas / polars で読める)。小さい表は JSON でよい。
 - ライセンス (REQ-403): `extractors[].license` に書く。AGPL のものを含む版は運営者の一覧で見えるようにする。

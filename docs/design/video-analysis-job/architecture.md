@@ -379,3 +379,12 @@ Preview 側の環境変数は Vercel が次のデプロイから反映する。�
 - **5 分の結果への影響**: 無し (9000 フレームは `--large_video` を使わない経路で、そこは触っていない)。
 - **検証**: 修正版を Modal `dev` に出し、Preview から同じ 44 分の動画 (上限 600 秒) を再解析して、ログに `union failed` が出ず `tracknet: visible` と `union: … from tracking` が出ることを見る (結果は PR 本文)。
 - **残る注意**: `--large_video` の経路は 1 プロセスでフレームを読む (num_workers 無し) ので、44 分 (79200 フレーム) では TrackNet だけで実時間の 1.8 倍前後かかる見込み。費用の見積り (VAJ-3f の 1.8 倍) はこの前提。
+
+## 実装での差分 (VAJ-4d #273、2026-12-27) 🔵 — 2 段目の区間に「サーブ時点のスロット → 選手」を渡す (本体側)
+
+- 設計: [hitter-draft.md](hitter-draft.md) §3-1 / §3-3 / §4 (VAJ-4b #267)。打者の解決は**起動時に本体が `segments[].slot_players` を渡し、ワーカーが uuid を出す** (取り込みと画面は変えない)。
+- `app/utils/video-analysis-job/slot-players.ts` (純関数 `slotPlayersOf` / `teamPlayersOf`): サーバー = サーブ側の `server_position`、レシーバー = 対角線 (相手の同じ名前のコート)、相方 = 反対側。チームと左右 → 画面のスロットは既存の `teamSideToSlot(…, camera_near_team)`。`camera_near_team` が無い・名簿に主役が居ない・チームの人数が 1 でも 2 でもない・サーバーとレシーバーが同じ、のどれかなら付けない。
+- `buildShotsSegments(rallies, durationMs, tailMs, teams)` に 4 つ目の引数 (セットの選手)。`startShotsStage` が rallies の select に 4 列 (`server_position, server_player_id, receiver_player_id, camera_near_team`) を足し、`set_player_positions` を 1 回読む (読めなくても起動は止めない = `slot_players` 無しで進む)。
+- 契約 v1 への追加 (版は 1 のまま): `segments[].slot_players` (任意)、`features/tracks.parquet` (`FEATURE_FILE_NAMES` に追加 = 署名 PUT が 1 本増えるだけ)、draft v1 の shot に補助項目 `hit_slot` (`server_slot` と同じ形)。
+- **補助項目** (設計に無かった実装の差分): `hit_slot` をそのまま `ai_predictions` に足すと `ai_draft_field_states` に出て、一括確認が `ai_draft_apply_current_value('shot', …, 'hit_slot')` で「unknown shot field」の例外になり、未確認も 0 にならない。そこで migration `20261227170000` で状態の導出から補助項目を除き、列への適用を no-op にした (関数の CREATE OR REPLACE だけ。GRANT / RLS は変えない)。本体側の一覧は `AUX_SHOT_FIELDS` (`app/utils/ai-draft/draft-json.ts`)。確認モード (`buildRallyDrafts`) も同じ一覧で弾く。評価 (VAJ-4e) は `ai_predictions` の `shot_candidate` 行を anchor (rally_id + shot_number) で shots に結合して読む。
+

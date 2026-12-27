@@ -56,6 +56,17 @@ describe('parseDraftJson', () => {
     }
   })
 
+  it('TC-A3-09: shot の補助項目 hit_slot はスロットの文字列か候補配列で通り、スロット以外は弾く (VAJ-4d #273)', () => {
+    const ok = parseDraftJson(base([
+      { target_type: 'shot', target_id: SHOT1, field: 'hit_slot', value: 'nearR', score: 0.8 },
+      { target_type: 'shot', target_id: SHOT1, field: 'hit_slot', value: { top: 'farL', candidates: [{ value: 'farL', score: 0.6 }, { value: 'farR', score: 0.4 }] }, score: 0.6 }
+    ]))
+    expect(ok.ok).toBe(true)
+    const bad = parseDraftJson(base([{ target_type: 'shot', target_id: SHOT1, field: 'hit_slot', value: 'center' as never, score: 0.8 }]))
+    expect(bad.ok).toBe(false)
+    expect(!bad.ok && bad.errors.some(e => e.includes('hit_slot'))).toBe(true)
+  })
+
   it('TC-A3-02: 球種は文字列でも候補配列 ({top, candidates}) でも通る', () => {
     const r = parseDraftJson(base([
       { target_type: 'shot', target_id: SHOT1, field: 'shot_type', value: 'smash', score: 0.5 },
