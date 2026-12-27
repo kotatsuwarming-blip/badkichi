@@ -291,6 +291,51 @@ describe('createYouTubeAdapter', () => {
   })
 
   // ----------------------------------------------------------------
+  // VP-1 #318: onReady 前の操作は例外を投げず、シークと速度は onReady で 1 回だけ適用される
+  // ----------------------------------------------------------------
+  it('onReady 前 (new YT.Player の直後) の操作は例外を投げず getCurrentTimeMs は null。頼まれたシークと速度は onReady で適用', async () => {
+    // 実機では iframe 読み込み中の YT.Player にまだメソッドが無い (getCurrentTime is not a function)。それを再現する
+    const bare = { _events: fakePlayerInstance._events } as unknown as typeof fakePlayerInstance
+    const FakePlayerBare = vi.fn(function (this: unknown, _el: unknown, opts: { events?: typeof fakePlayerInstance._events }) {
+      bare._events = opts.events ?? {}
+      return bare
+    })
+    vi.stubGlobal('YT', { Player: FakePlayerBare, PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } })
+
+    const mountPromise = adapter.mount(fakeEl)
+    await Promise.resolve()
+    await Promise.resolve()
+    // onReady 前: どれも投げない
+    expect(() => {
+      adapter.play()
+      adapter.pause()
+      adapter.setPlaybackRate(1.5)
+      adapter.seekToMs(2000)
+      adapter.seekToMs(4000) // 最後の 1 件だけ残る
+    }).not.toThrow()
+    expect(adapter.getCurrentTimeMs()).toBeNull()
+    expect(adapter.getStatus()).toBe('unstarted')
+
+    // onReady でメソッドが揃う (実機と同じ) → 覚えていたシークと速度を適用
+    Object.assign(bare, {
+      playVideo: vi.fn(), pauseVideo: vi.fn(), seekTo: vi.fn(), loadVideoById: vi.fn(), setPlaybackRate: vi.fn(),
+      getCurrentTime: vi.fn(() => 4), getDuration: vi.fn(() => 10), getPlayerState: vi.fn(() => 5), destroy: vi.fn()
+    })
+    bare._events.onReady?.({ target: bare })
+    await mountPromise
+    expect(bare.setPlaybackRate).toHaveBeenCalledWith(1.5)
+    expect(bare.loadVideoById).toHaveBeenCalledTimes(1) // unstarted (cued) なので loadVideoById 経由
+    expect(bare.loadVideoById).toHaveBeenLastCalledWith({ videoId: 'dQw4w9WgXcQ', startSeconds: 4 })
+    expect(bare.playVideo).not.toHaveBeenCalled() // 準備前の play / pause は捨てる
+    expect(adapter.getCurrentTimeMs()).toBe(4000)
+
+    // 破棄後も投げない
+    adapter.destroy()
+    expect(() => adapter.seekToMs(1000)).not.toThrow()
+    expect(adapter.getCurrentTimeMs()).toBeNull()
+  })
+
+  // ----------------------------------------------------------------
   // ケース6: setPlaybackRate が player.setPlaybackRate を呼ぶ
   // ----------------------------------------------------------------
   it('setPlaybackRate(1.5) が player.setPlaybackRate(1.5) を 1 回呼ぶ', async () => {

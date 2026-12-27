@@ -38,6 +38,11 @@ export function createYouTubeAdapter(
 ): VideoPlayerAdapter & { getLastError(): VideoPlayerError | null } {
   // --- 内部状態 ---
   let player: YT.Player | null = null
+  /** onReady 済み。YT.Player は new の直後は iframe の読み込み中で getCurrentTime / loadVideoById 等がまだ無い (VP-1 #318) */
+  let ready = false
+  /** 準備前に頼まれたシーク・速度。onReady で 1 回だけ適用する (読み込み直後に窓頭へ飛ぶ注釈スタジオのため) */
+  let pendingSeekMs: number | null = null
+  let pendingRate: number | null = null
   let status: PlayerStatus = 'unstarted'
   let durationMs: number | null = null
   let lastError: VideoPlayerError | null = null
@@ -67,6 +72,17 @@ export function createYouTubeAdapter(
       }
       // 初期 status を反映
       status = toPlayerStatus(player.getPlayerState())
+    }
+    ready = true
+    if (pendingRate !== null) {
+      const rate = pendingRate
+      pendingRate = null
+      setPlaybackRate(rate)
+    }
+    if (pendingSeekMs !== null) {
+      const ms = pendingSeekMs
+      pendingSeekMs = null
+      seekToMs(ms)
     }
     resolveMount()
   }
@@ -130,39 +146,57 @@ export function createYouTubeAdapter(
     })
   }
 
+  /** 準備済みの player。準備前 (onReady 前) や破棄後は null (操作は何もしない / null を返す。VP-1 #318) */
+  function readyPlayer(): YT.Player | null {
+    return ready && player ? player : null
+  }
+
   function destroy(): void {
     player?.destroy()
     player = null
+    ready = false
+    pendingSeekMs = null
+    pendingRate = null
   }
 
   function play(): void {
-    player?.playVideo()
+    readyPlayer()?.playVideo()
   }
 
   function pause(): void {
-    player?.pauseVideo()
+    readyPlayer()?.pauseVideo()
   }
 
   function seekToMs(ms: number): void {
-    if (!player) return
+    const p = readyPlayer()
+    if (!p) {
+      if (player) pendingSeekMs = ms // 準備前: 最後の 1 件だけ覚えて onReady で適用
+      return
+    }
     const clamped = clampMs(ms, durationMs)
     // 未再生 (cued) のプレーヤーへ seekTo すると黒画面のまま固まり、以後
     // playVideo も無効になる (IFrame API の癖、ドッグフーディング 2026-08-03)。
     // 実ロードに切り替えて、後続の play を成立させる。
     if (status === 'unstarted') {
-      player.loadVideoById({ videoId: mountedVideoId, startSeconds: clamped / 1000 })
+      p.loadVideoById({ videoId: mountedVideoId, startSeconds: clamped / 1000 })
       return
     }
-    player.seekTo(clamped / 1000, true)
+    p.seekTo(clamped / 1000, true)
   }
 
   function setPlaybackRate(rate: number): void {
-    player?.setPlaybackRate(rate)
+    const p = readyPlayer()
+    if (!p) {
+      if (player) pendingRate = rate
+      return
+    }
+    p.setPlaybackRate(rate)
   }
 
   function getCurrentTimeMs(): number | null {
-    if (!player) return null
-    const raw = player.getCurrentTime()
+    const p = readyPlayer()
+    if (!p) return null
+    const raw = p.getCurrentTime()
     if (isNaN(raw)) return null
     return Math.round(raw * 1000)
   }
