@@ -23,7 +23,6 @@ import { usePositionPass } from '~/composables/usePositionPass'
 import { useConfirmPass } from '~/composables/useConfirmPass'
 import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
 import { focusSeekMs } from '~/utils/ai-draft/confirm'
-import { createStillGuard } from '~/utils/serve-assist/range-playback'
 import { extendWindow } from '~/utils/annotation/offset'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
 
@@ -228,28 +227,39 @@ watch(
 )
 
 /**
- * 静止画の自動再生ガード (review.vue の showStill と同じ、SSA-10 #286)。
- * 未再生の YouTube へシークすると loadVideoById (= 自動再生) になり、直後に pause すると絵が出ないまま (黒いまま) 止まる。
- * 再生が始まった時点で止めて静止画にし、人が押した再生 (窓の再生・R など) は止めない
+ * 未再生の YouTube に静止画を出す (ADL-9 #313)。
+ * 未再生 (unstarted) のプレーヤーへのシークは loadVideoById (= 自動再生) になる。その直後に pause すると最初のフレームが
+ * 描かれる前に止まり黒いままになる (Preview で確認)。再生が始まった (playing) 時点で止め、狙いの時刻へ合わせ直す。
+ * 人が押した再生 (窓の再生・R など) は止めない
  */
-const stillGuard = createStillGuard()
+let stillPendingMs: number | null = null
 watch(() => player.value?.state.value.status, (s) => {
-  if (s && stillGuard.onStatus(s) === 'pause') player.value?.controls.pause()
+  if (stillPendingMs === null || !s) return
+  if (s === 'playing') {
+    const ms = stillPendingMs
+    stillPendingMs = null
+    const p = player.value
+    if (!p) return
+    p.controls.pause()
+    p.controls.seekToMs(ms)
+  } else if (s === 'paused' || s === 'ended') {
+    stillPendingMs = null
+  }
 })
 function playVideo(p: UseVideoPlayerReturn): void {
-  stillGuard.onUserPlay()
-  playVideo(p)
+  stillPendingMs = null
+  p.controls.play()
 }
 
 function seekAndPause(ms: number): void {
   const p = player.value
   if (!p) return
   if (session.isYoutube.value && p.state.value.status === 'unstarted') {
-    stillGuard.onStillRequested('unstarted')
-    p.controls.pause()
+    stillPendingMs = ms
     p.controls.seekToMs(ms)
     return
   }
+  stillPendingMs = null
   p.controls.seekToMs(ms)
   p.controls.pause()
 }
