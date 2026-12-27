@@ -166,3 +166,34 @@ group by 1, 2 order by 1, 2;
 ### 人が判断すること
 
 - なし (DVC リモートの鍵は #298。無くても進む)。
+
+## 実装での差分 (ML-3 #279、2026-12-27) 🔵 — 訂正データの書き出し・学習の形への変換・`retrain.py`
+
+§3-3 / §3-4 を badkichi-ai 側 (git 管理外) に実装し、dev の訂正データで 1 周回した。本体の変更は無い (`export_training_resolutions` はそのまま使えた)。
+
+- **書き出し** `badkichi_worker/export_training.py`: service role で RPC `export_training_resolutions(p_exclude_no_video_consent := true)` → `train/resolutions/<YYYYMMDD>.parquet` (列は関数の戻りのまま、jsonb は JSON 文字列)。併せて変換に要る文脈 (試合・セット・ラリー・ショット・動画の md5 と storage_key・done な解析ジョブの出力キー) を `_context.json` に落とす。鍵はシェル env だけ (`scripts/harness/dev-env.sh run …`)。公開値 `NUXT_PUBLIC_SUPABASE_URL` だけ本体の `.env.development` から拾う。
+- **変換** `train_convert.py`: 試合ごとに `train/app/<match_id>/` へ、`totsuka/` と同じ配置 (`rallies.json` / `truth.json` / `serve_pose.csv` + `_kinds.csv` / `H.npy` / `audio16k.wav`) を作る。姿勢は 1 段目のジョブの `features/pose.parquet` + `court.json` (R2) から、サーブ前後 ±4 秒 (stride 2)・ラリー間 (stride 10)・却下候補の前後 ±2 秒だけ抜く。正例 = 人が確定した `start_ms` (rally の confirmed / corrected)、負例 = 却下 (`rally_candidate` rejected の予測時刻) と確定の無い時間帯。スロットの正解は rally の `serving_team` / `server_position` / `camera_near_team` から `server_slot_clf.py` と同じ式で。打刻の正解はショットを人が確認したラリーだけ。音声は `--video-dir` に同名の元動画があればそこから、無ければ R2 の原本から (ダウンロードのみ)。
+- **再学習** `retrain.py --since --version`: 上 2 つ → 戸塚の手元データ + アプリの訂正で 3 モデルを学習 (ワーカーと同じ 51 次元 `badkichi_worker.features.ServeFeatures`、HistGradientBoosting の引数は既存スクリプトと同じ) → `models/<版>/{serve_clf60,server_slot,audio_hit_clf}.pkl` + `VERSION` + `train_manifest.json` → `evaluate_modal.py` (Modal dev) → champion との比較表 `EVAL.md` (1 項目でも下がれば「昇格しない」) → MLflow (SQLite `mlruns.db`、run に引数・学習の件数・評価の指標・pkl と表、Registry `badkichi-worker` に版を登録し `@challenger`)。学習は Mac で十数秒、全体 81 秒。
+- **評価セットの区間を学習から外す** `train/eval_holdout.json` (動画の content_md5 → クリップの秒、余白 4 秒)。戸塚 100 サーブのうち 27 と、重なる音の区間を除外。champion の held-out 基準値と同じ条件で比べるため。
+- **ワーカーの読み先** `BADKICHI_MODEL_DIR=models/<版>`: `serve.py` / `audio.py` がその版の pkl を読む。`modal deploy` 時に付ければその版を同梱して env に入れる。未設定 = `totsuka/*.pkl` (champion)。
+- **最初の challenger** `2026-12-27-a` (戸塚 73 サーブ + dev の 30 サーブ、ショット確認済み 1 ラリー):
+
+| 項目 | champion | 2026-12-27-a |
+|---|---|---|
+| ラリー開始 再現 / 余分 | 18/23 / 8 | 19/23 / 4 |
+| 側 / 左右 / スロット | 18/18 | 19/19 |
+| 打刻 再現 / 適合 / 誤差 | 74% / 82% / 52 ms | 67% / 85% / 50 ms |
+
+  打刻の再現率が下がったので昇格しない (§4 の規則どおり)。音の学習データが減った (除外 + アプリ側の確認済みショットがまだ 1 ラリー) のと、ピークの取り方をワーカーと同じ 1.5 sd に揃えたのが原因の候補。
+
+### 決めたこと (覆せる)
+
+- 学習データは **戸塚の手元データ + アプリの訂正** (既定)。アプリの訂正だけでは 30 サーブで足りない。`--no-base` で外せる。
+- 音の学習のピークの取り方はワーカーの推論と同じ (1.5 sd / 0.35 s、文脈 4 特徴込み 33 次元)。
+- 打刻の正解に使うのは「人がショットを確認した (shot / shot_candidate に confirmed / corrected がある) ラリー」だけ。確認の無いラリーの下書きは正解にしない。ラリーの終わりが分からないラリーは音の学習に入れない。
+- 比較表の判定は「1 項目でも下がれば昇格しない」を機械で出し、昇格の可否そのものは人 (ML-4 で表の形と手順)。
+- MLflow のモデルは 3 つの pkl のディレクトリを成果物として登録 (pyfunc には包まない)。
+
+### 人が判断すること
+
+- なし (昇格は該当せず)。
