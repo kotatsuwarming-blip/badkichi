@@ -308,4 +308,17 @@ describe('useVideoPlayer', () => {
     expect(ytAdapter.destroy).toHaveBeenCalledTimes(1)
     expect(cancelAnimationFrame).toHaveBeenCalled()
   })
+
+  // ----------------------------------------------------------------
+  // SSA-10 #286: 一時停止中のシークでも表示の時刻が動く (rAF が止まっていても currentTimeMs を先に更新)
+  // ----------------------------------------------------------------
+  it('seekToMs は一時停止中でも state.currentTimeMs を更新する (長さの範囲に収める)', async () => {
+    const source = { type: 'youtube' as const, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }
+    const { state, controls, attach } = useVideoPlayer(source)
+    await attach({} as HTMLElement)
+    controls.seekToMs(124_000)
+    expect(state.value.currentTimeMs).toBe(124_000)
+    controls.seekToMs(-10)
+    expect(state.value.currentTimeMs).toBe(0)
+  })
 })

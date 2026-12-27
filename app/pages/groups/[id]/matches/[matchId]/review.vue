@@ -13,6 +13,7 @@
  *     最初の候補が続けてチーム違いなら手前チームの設定を疑う (EDGE-108)。候補 0 件は手動追加だけで記録 (EDGE-202)
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { isPlayerReady, startRangePlayback, tickRangePlayback, type PlayingRange } from '~/utils/serve-assist/range-playback'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import type { PlayerId } from '~/utils/rule-engine/types'
@@ -53,10 +54,8 @@ function initYouTubeIfReady(m: typeof match.value) {
   if (m && m.videoSourceType === 'youtube' && !player.value) initPlayer({ type: 'youtube', url: m.videoSourceUrl })
 }
 watch(match, initYouTubeIfReady)
-const videoReady = computed(() => {
-  const s = player.value?.state.value.status
-  return s === 'paused' || s === 'playing' || s === 'ended'
-})
+// buffering も「準備できた」に数える (SSA-10 #286: 再生のたびに buffering を挟んで false → true になり、watch(videoReady) が静止画へ戻していた)
+const videoReady = computed(() => isPlayerReady(player.value?.state.value.status ?? 'unstarted'))
 
 // セットを閉じたら 2 段目 (ショットの下書き) の解析ジョブを起こす (video-analysis-job REQ-107)。失敗しても閉じる操作は成立する
 const session = useRallyReview(matchId, {
@@ -113,12 +112,15 @@ const toPlayback = (fileMs: number) => toPlaybackMs(fileMs, offsetMs.value)
 
 // ---- 再生: 静止画と前後ループ (REQ-002) ----
 const looping = ref(false)
+/** 疑い区間の再生中 (SSA-10 #286、REQ-104)。区間の終わりで止める */
+const playingRange = ref<PlayingRange | null>(null)
 let loopTimer: ReturnType<typeof setInterval> | null = null
 
 function showStill(ms: number | null) {
   const p = player.value
   if (!p || ms == null) return
   looping.value = false
+  playingRange.value = null
   p.controls.pause()
   p.controls.seekToMs(ms)
 }
@@ -127,12 +129,21 @@ function replayLoop() {
   const ms = playbackMs.value
   if (!p || ms == null) return
   looping.value = true
+  playingRange.value = null
   p.controls.seekToMs(Math.max(0, ms - LOOP_HALF_MS))
   p.controls.setPlaybackRate(0.5)
   p.controls.play()
 }
+/** 疑いを開いたら区間の先頭へ送って再生 (「この区間を見る」「抜けを探す」の両方がここを通る) */
+function playRange(range: PlayingRange) {
+  const p = player.value
+  if (!p) return
+  looping.value = false
+  playingRange.value = startRangePlayback(p.controls, range)
+}
 function tickLoop() {
   const p = player.value
+  if (p && playingRange.value && tickRangePlayback(p.controls, playingRange.value)) playingRange.value = null
   const ms = playbackMs.value
   if (!looping.value || !p || ms == null) return
   const cur = p.controls.getCurrentTimeMs()
@@ -140,6 +151,14 @@ function tickLoop() {
 }
 // 候補が変わったら静止画へ (NFR-001: シークだけなので 300 ms 以内)
 watch(current, () => showStill(currentPlaybackMs.value))
+// 疑いを開いたら区間を再生する (SSA-10 #286)。閉じたら候補の静止画へ
+watch(activeSuspicion, (s, prev) => {
+  if (s && s.id !== prev?.id) {
+    if (videoReady.value) playRange({ fromMs: s.fromMs, toMs: s.toMs })
+  } else if (!s && prev) {
+    showStill(playbackMs.value)
+  }
+})
 watch(() => player.value?.state.value.durationMs ?? null, (d) => {
   session.setYoutubeDuration(d)
 }, { immediate: true })
