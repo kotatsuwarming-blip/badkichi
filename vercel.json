@@ -3,6 +3,13 @@
   "framework": "nuxtjs",
   "buildCommand": "nuxt build",
   "installCommand": "pnpm install --frozen-lockfile",
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "main": true,
+      "dev": true
+    }
+  },
   "regions": [
     "hnd1"
   ],
