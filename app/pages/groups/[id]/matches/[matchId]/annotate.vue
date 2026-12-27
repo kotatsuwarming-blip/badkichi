@@ -589,8 +589,8 @@ onBeforeUnmount(() => {
     <template v-else>
       <!-- min-w-0: 動画がカラム幅を突き破って右パネルを隠すのを防ぐ -->
       <div class="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <!-- 動画ペイン -->
-        <div class="min-w-0 space-y-2">
+        <!-- 動画ペイン。lg では sticky にして、右の一覧が長くなっても (確認モードの 3 打目以降) 動画が画面に残る (ADL-18 #367) -->
+        <div class="min-w-0 space-y-2 lg:sticky lg:top-4 lg:self-start">
           <!-- J/L スキップはクイックのみ (種別/打点は L がサーブ入力キー、2026-08-03) -->
           <VideoPlayer
             v-if="player"
