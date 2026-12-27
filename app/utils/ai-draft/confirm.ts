@@ -10,6 +10,8 @@ import { AUX_SHOT_FIELDS } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
 import { keyToShotType } from '~/utils/annotation/taxonomy'
+import { slotPlayersOf } from '~/utils/video-analysis-job/slot-players'
+import type { ServerSlot } from '~/utils/serve-assist/candidate-file'
 
 export const DEFAULT_LOW_CONFIDENCE = 0.6
 export const FRAME_MS = 1000 / 30
@@ -214,6 +216,38 @@ export function confirmProgress(order: string[], drafts: Map<string, RallyDraft>
 export function hitterCandidates(roster: AnnotationRosterEntry[], servingTeam: 'A' | 'B', shotNumber: number): AnnotationRosterEntry[] {
   const team = shotNumber % 2 === 1 ? servingTeam : (servingTeam === 'A' ? 'B' : 'A')
   return roster.filter(p => p.team === team)
+}
+
+export interface HitterChoice {
+  key: string
+  playerId: string
+  name: string
+  /** サーブ時点の画面のスロット (手前 / 奥 × 画面の左 / 右)。ラリーの情報が足りなければ null */
+  slot: ServerSlot | null
+  /** AI の予測 (焦点の項目の predicted) と同じ選手 */
+  predicted: boolean
+}
+
+/** 打者の二択に名前・サーブ時点のコート位置・AI の予測の印を添える (ADL-16 #349)。
+ * 位置は rallies の確定値 (サーブ側 / 左右 / サーバー / レシーバー / カメラ手前) とチームの選手から slotPlayersOf (VAJ-4d) で引く。
+ * 引けない (camera_near_team が無い、相方が揃わない) ときは名前だけ */
+export function hitterChoices(
+  roster: AnnotationRosterEntry[],
+  rally: { servingTeam: 'A' | 'B', serverPosition?: 'left' | 'right' | null, serverPlayerId: string, receiverPlayerId: string, cameraNearTeam?: 'A' | 'B' | null },
+  shotNumber: number,
+  predictedPlayerId: string | null
+): HitterChoice[] {
+  const cands = hitterCandidates(roster, rally.servingTeam, shotNumber).slice(0, 2)
+  let slotOf = new Map<string, ServerSlot>()
+  if (rally.serverPosition && rally.cameraNearTeam) {
+    const teams = { A: roster.filter(p => p.team === 'A').map(p => p.playerId), B: roster.filter(p => p.team === 'B').map(p => p.playerId) }
+    const sp = slotPlayersOf({
+      serving_team: rally.servingTeam, server_position: rally.serverPosition, server_player_id: rally.serverPlayerId,
+      receiver_player_id: rally.receiverPlayerId, camera_near_team: rally.cameraNearTeam
+    }, teams)
+    if (sp) slotOf = new Map(Object.entries(sp).map(([slot, pid]) => [pid as string, slot as ServerSlot]))
+  }
+  return cands.map((p, i) => ({ key: String(i + 1), playerId: p.playerId, name: p.name, slot: slotOf.get(p.playerId) ?? null, predicted: predictedPlayerId !== null && p.playerId === predictedPlayerId }))
 }
 
 export interface KeyContext {
