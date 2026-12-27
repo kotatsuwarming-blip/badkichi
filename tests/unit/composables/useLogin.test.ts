@@ -23,8 +23,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // 【vi.hoisted】: vi.mock ファクトリより先に評価される mock 変数ブロック (TDZ 回避)
 // vi.mock のコールバックは巻き上げされるため、通常の変数では TDZ エラーが発生する。
 // vi.hoisted で先に評価することで、vi.mock 内から安全に参照できる。
-const { signInWithOAuthMock, signOutMock, navigateToMock, setNoticeMock, noticeRef } = vi.hoisted(() => ({
+const { signInWithOAuthMock, signOutMock, verifyOtpMock, navigateToMock, setNoticeMock, noticeRef } = vi.hoisted(() => ({
   signInWithOAuthMock: vi.fn().mockResolvedValue({ error: null }),
+  verifyOtpMock: vi.fn().mockResolvedValue({ error: null }),
   signOutMock: vi.fn().mockResolvedValue({ error: null }),
   navigateToMock: vi.fn(),
   setNoticeMock: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock('#imports', async (importOriginal) => {
     useSupabaseClient: () => ({
       auth: {
         signInWithOAuth: signInWithOAuthMock,
+        verifyOtp: verifyOtpMock,
         signOut: signOutMock
       }
     }),
@@ -65,6 +67,7 @@ vi.mock(
     useSupabaseClient: () => ({
       auth: {
         signInWithOAuth: signInWithOAuthMock,
+        verifyOtp: verifyOtpMock,
         signOut: signOutMock
       }
     })
@@ -188,5 +191,24 @@ describe('useLogin', () => {
     // useLogin は error オブジェクトをそのまま setNotice に渡すことのみ検証する（責務分離）
     expect(setNoticeMock).toHaveBeenCalledWith(authError) // 【確認内容】: error をそのまま setNotice へ渡すこと (責務分離) 🔵
     expect(navigateToMock).not.toHaveBeenCalled() // 【確認内容】: エラー時にリダイレクトしないこと 🔵
+  })
+
+  // ===================================================================
+  // TC4: verifyEmailLink (HARNESS-12 #259) — token_hash を verifyOtp に渡し、エラーは setNotice
+  // ===================================================================
+  it('TC4: verifyEmailLink は token_hash と type を verifyOtp に渡し、成功で true を返す', async () => {
+    verifyOtpMock.mockResolvedValue({ error: null })
+    const { verifyEmailLink } = useLogin()
+    await expect(verifyEmailLink('hash-1', 'magiclink')).resolves.toBe(true)
+    expect(verifyOtpMock).toHaveBeenCalledWith({ token_hash: 'hash-1', type: 'magiclink' })
+    expect(setNoticeMock).not.toHaveBeenCalled()
+  })
+
+  it('TC5: verifyEmailLink は Auth エラーを setNotice に渡し false を返す (EDGE-002)', async () => {
+    const authError = { message: 'otp_expired' }
+    verifyOtpMock.mockResolvedValue({ error: authError })
+    const { verifyEmailLink } = useLogin()
+    await expect(verifyEmailLink('hash-2', 'email')).resolves.toBe(false)
+    expect(setNoticeMock).toHaveBeenCalledWith(authError)
   })
 })
