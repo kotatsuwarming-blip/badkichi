@@ -175,6 +175,8 @@ export function buildShotsSegments(rallies: ShotsRallySource[], durationMs: numb
     const to = Math.min(durationMs, next ? next.video_start_timestamp_ms : r.video_start_timestamp_ms + tailMs)
     if (to <= r.video_start_timestamp_ms) return []
     const seg: RallySegment = { rally_id: r.id, from_ms: r.video_start_timestamp_ms, to_ms: to, serving_team: r.serving_team }
+    // 手前側のチーム (VAJ-4c #274)。ワーカーは slot_players と組で、奇数打 = サーブ側のスロットに絞る。コートチェンジがあるのでラリーごと
+    if (r.camera_near_team !== undefined) seg.camera_near_team = r.camera_near_team
     // サーブ時点のスロット → 選手 (VAJ-4d #273)。ラリー行の列とセットの選手が揃うときだけ付ける (ワーカーは無ければ打者を出さない)
     if (teams && r.server_position && r.server_player_id && r.receiver_player_id && r.camera_near_team !== undefined) {
       const sp = slotPlayersOf({ serving_team: r.serving_team, server_position: r.server_position, server_player_id: r.server_player_id, receiver_player_id: r.receiver_player_id, camera_near_team: r.camera_near_team }, teams)
