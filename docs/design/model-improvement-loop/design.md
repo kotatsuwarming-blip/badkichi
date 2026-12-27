@@ -197,3 +197,25 @@ group by 1, 2 order by 1, 2;
 ### 人が判断すること
 
 - なし (昇格は該当せず)。
+
+## 実装での差分 (ML-4 #280、2026-12-27) 🔵 — 版ごとの訂正率・昇格の手順・人に出す表
+
+§3-5 / §3-6 を badkichi-ai 側 (git 管理外) に実装した。本体の変更は無い。
+
+- **昇格の単位は 2 つ** (人の決定 2026-12-27、inbox #300): **1 段目の組** (serve_clf60 + server_slot。サーブの検出が変わると「開始が一致したサーブ」の集合が変わり側 / 左右の数字も動くので一緒に判定) と **2 段目** (audio_hit_clf)。§3-5 の「版」は 3 モデルまとめて 1 つだったが、単位ごとに champion / challenger を選んで版のディレクトリを組み合わせる (`COMPOSITION.json` に出所を残す)。ワーカーは変えない (`BADKICHI_MODEL_DIR` で版のディレクトリを読むだけ)。
+- **訂正率** `badkichi_worker/correction_rate.py`: service role で `export_training_resolutions` を呼び (DB 直接なら §3-6 の SQL と同じ数字)、`ai_model_version × field` ごとに判断数 (confirmed + corrected)・訂正数・却下数・訂正率・`lead_time_ms` の中央値、単位ごとの合計、推移 (判断の時間順に前半 / 後半、`--by-match` で試合ごと) を Markdown / JSON で出す。候補の無い手入力 (prediction_id 無し) は分母に入れない。
+  dev の 1 試合 (champion、2026-12-27): 1 段目 判断 110・訂正 21 (19%)・却下 8。項目別に start_ms 0% (時刻の訂正は無く却下 4)、serving_team 32%、server_position 27%、server_slot 36% — 今日の実測「左右と側の誤りが多い」と一致し、#297 (ML-5) の裏付け。2 段目は確認済み 3 件だけ。
+- **人に出す表** `promotion_issue.py --version <版>`: 評価を 2 単位に分けて champion と並べ (条件 1: 下回る項目が無いか)、champion の訂正率 (条件 2) と学習データの件数を付けて `models/<版>/PROMOTION_ISSUE.md` に。実行係はこれを `needs-human` Issue「昇格の判断: <版>」として立て、人は「1 段目の組: する / しない」「2 段目: する / しない」だけ書く。`retrain.py` は評価のあと自動でこのファイルを作る (`EVAL.md` も 2 単位の表に)。最初の 1 枚は #304 (challenger `2026-12-27-a`: 1 段目の組が候補、2 段目は据え置き)。
+- **昇格** `promote.py --stage1 <版|champion> --stage2 <版|champion> --version <新版>`: pkl を単位ごとに写して `models/<新版>/` + `VERSION` + `COMPOSITION.json` → MLflow Registry `badkichi-worker` に登録し `@champion` を付け替え (前の champion は `@previous`) → `badkichi_worker/__init__.py` の `WORKER_VERSION` を `badkichi-ai@<日付>+<新版>` に → 配備のコマンドを表示 (実行はしない)。配備は `BADKICHI_MODEL_DIR=models/<新版> modal deploy -e dev` (実行係) → Preview で 5 分の解析と訂正率 → `-e prd` (人)。**戻し**は前の版を `--stage1 / --stage2` に指定して同じ手順 (モデルは消さない。初版は `models/champion-2026-12-22/`)。
+- 手順の置き場: badkichi-ai の `HANDOFF.md` §10 と `badkichi_worker/README.md` 「昇格」。`next-task` には足していない (ML のタスクの中で実行係が回す手順で、毎周の手順ではない)。
+
+### 決めたこと (覆せる)
+
+- 条件 2 (直近の訂正率が下がっている) は、本番の件数が少ないうちは**試合ごと**に見る (`--by-match`)。前半 / 後半の比較は件数が増えてから。
+- challenger の再現チェック (訂正済みの試合に再推論) は作っていない (ADR §3 追記のとおり診断用。要るなら MLflow に足す)。
+- `promote.py` は配備を実行しない (dev の配備も別コマンド)。費用と取り消しに関わる操作は 1 つずつ見えるように。
+- 運営画面 (`/admin/analysis`) への訂正率の表示は後 (§3-6 どおり)。
+
+### 人が判断すること
+
+- #304 (昇格の判断: 2026-12-27-a)。
