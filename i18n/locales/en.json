@@ -787,6 +787,13 @@
     "errorLoad": "Failed to load.",
     "errorSave": "Failed to save.",
     "counts": "{normal} normal / {low} low-threshold",
+    "help": {
+      "title": "How to operate"
+    },
+    "other": {
+      "title": "Other",
+      "summary": "unresolved suspicions {n} · threshold · end of set · court change"
+    },
     "lowNote": "Low-threshold candidates are shown only inside a suspected gap (\"Find a gap\").",
     "remaining": "{n} left",
     "candidate": {
