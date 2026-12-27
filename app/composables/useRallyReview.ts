@@ -26,6 +26,7 @@ import {
   type GapSettings, type GapMeasure, type Suspicion, type RankedGap, type RallyGapSource
 } from '~/utils/serve-assist/gaps'
 import { toPlaybackMs, lengthAlignment, offsetFromAlignment } from '~/utils/serve-assist/offset'
+import { stageFor, type ReviewStage } from '~/utils/serve-assist/stages'
 import { leadTimeMs as computeLeadTime, type LeadTimeEvent } from '~/utils/ai-draft/lead-time'
 import { decideOverrideType } from '~/utils/match-recording/decide-override-type'
 import type { CandidateMeta } from '~/utils/serve-assist/to-draft-json'
@@ -87,6 +88,8 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
   // 抜けの検知 (SSA-3)
   const gapSettings = ref<GapSettings>({ ...DEFAULT_GAP_SETTINGS })
   const suspicions = ref<Suspicion[]>([])
+  /** 段階化した質問への答え (REQ-115、SSA-14 #369)。候補が別のものに変わったら消す */
+  const stageAnswers = ref({ gap: false, mismatch: false })
   const activeSuspicionId = ref<string | null>(null)
   /** 疑い区間から選んだ候補 (低しきい値を含む) を通常の列の代わりに提示する */
   const pinnedCandidateId = ref<string | null>(null)
@@ -169,6 +172,17 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     const team = det.team === 'A' ? st.positions.teamA : st.positions.teamB
     return duplicateSetup({ servingTeam: prev.servingTeam, serverPlayerId: prev.serverPlayerId, isLet: prev.isLet }, det, team, gap.value)
   })
+  /** 段階 1 に答えたか: 人が「抜けていない」と答えた、または区間を見て「抜けなし」で閉じた (REQ-115-2) */
+  const gapAnswered = computed(() => {
+    if (stageAnswers.value.gap) return true
+    const prev = prevRally.value
+    return !!prev && suspicions.value.some(s => s.afterRallyNumber === prev.rallyNumber && s.status === 'closed_none')
+  })
+  /** いま出す質問 1 つ (REQ-115、stages.ts)。判定 (mismatch / gap / duplicate) は変えず、見せる順序だけ */
+  const stage = computed<ReviewStage>(() => stageFor({
+    mismatch: mismatch.value, exceeds: !!gap.value && exceedsGap(gap.value), hasOpenSuspicion: !!currentSuspicion.value,
+    duplicate: !!duplicate.value, gapAnswered: gapAnswered.value, mismatchAnswered: stageAnswers.value.mismatch
+  }))
   const activeSuspicion = computed(() => activeSuspicionId.value ? (suspicions.value.find(s => s.id === activeSuspicionId.value) ?? null) : null)
   /** 疑い区間の中の候補 (低しきい値を含む、REQ-103) */
   const rangeCandidates = computed(() => activeSuspicion.value ? candidatesIn(queue.value, activeSuspicion.value.fromMs, activeSuspicion.value.toMs, offsetMs.value) : [])
@@ -331,6 +345,7 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     const c = current.value
     const sameCandidate = presentedCandidateId !== undefined && presentedCandidateId === (c?.id ?? null)
     presentedCandidateId = c?.id ?? null
+    if (!sameCandidate) stageAnswers.value = { gap: false, mismatch: false }
     servingTeam.value = servingTeamOnPresent({
       sameCandidate, chosen: servingTeam.value, detected: detected.value?.team ?? null,
       stateTeam: gameState.value?.servingTeam ?? null, canChoose: canChooseTeam.value
@@ -353,6 +368,8 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     events.push({ t: now(), kind: hidden ? 'hidden' : 'visible' })
   }
   function setServingTeam(team: Team): void {
+    // サーブ側の食い違い (段階 2) は A / B の切替が答え (REQ-115-3)
+    if (stage.value.kind === 'mismatch' && stage.value.mismatch === 'team') stageAnswers.value = { ...stageAnswers.value, mismatch: true }
     if (!canChooseTeam.value) return
     servingTeam.value = team
     activity()
@@ -522,6 +539,20 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
       : intervalSuspicion(g, prev.rallyNumber, true)!
     suspicions.value = addSuspicion(suspicions.value, sus)
     activateSuspicion(sus.id)
+  }
+  /** 段階 1 の「抜けていない」(REQ-115-2): 間隔の疑い (b) は closed_none で閉じ、(c) はレットに倒す (段階 3 は stage が出す) */
+  function answerNoGap(): void {
+    const prev = prevRally.value
+    const open = prev ? openSuspicionAt(suspicions.value, prev.rallyNumber) : null
+    if (open) suspicions.value = setSuspicionStatus(suspicions.value, open.id, 'closed_none')
+    stageAnswers.value = { ...stageAnswers.value, gap: true }
+    activity()
+  }
+  /** 段階 2 の答え (REQ-115-3): 左右は入替 (override)。サーブ側は setServingTeam が受ける */
+  function answerMismatch(detectionRight: boolean): void {
+    if (mismatch.value === 'side') override.value = detectionRight
+    stageAnswers.value = { ...stageAnswers.value, mismatch: true }
+    activity()
   }
   /** 「2 本抜けの疑い」(REQ-107) */
   function chooseTwoMissing(): void {
@@ -718,13 +749,14 @@ export function useRallyReview(matchId: string, opts: UseRallyReviewOptions = {}
     canUndo,
     // 抜けの検知 (SSA-3)
     gapSettings, gap, intervalNote, currentSuspicion, duplicate, suspicions, unresolved, activeSuspicion, rangeCandidates, pinned,
+    stage, gapAnswered,
     finalScore, count, gapRanges,
     // セット終了・再取り込み・排他 (SSA-4)
     closePlan, closedWinner, stale, liveRallies, zeroCandidates,
     load, configureSet, closeSet, startNextSet, toggleCourtChange, redoSetForReimport, keepJudgments,
     setServingTeam, toggleServingTeam, setOverride, nudge, setPlaybackMs, resetTime, activity, visibility,
     confirm, confirmLet, reject, undo,
-    setGapThresholdSec, activateSuspicion, findGap, chooseTwoMissing, closeSuspicionNone, inspectCandidate, unpinCandidate, openRange, setFinalScore, addManualServe,
+    setGapThresholdSec, activateSuspicion, findGap, chooseTwoMissing, closeSuspicionNone, answerNoGap, answerMismatch, inspectCandidate, unpinCandidate, openRange, setFinalScore, addManualServe,
     setYoutubeDuration, alignOffset
   }
 }
