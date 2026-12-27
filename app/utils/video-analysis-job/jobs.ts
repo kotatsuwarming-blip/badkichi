@@ -10,6 +10,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, PlayerBox, RallySegment, RequestedOutput } from '../../types/video-analysis-job'
+import { slotPlayersOf, type SlotPlayersSource, type TeamPlayers } from './slot-players'
 import type { CourtCorners } from '../../types/video-upload'
 
 export const CONTRACT_VERSION = 1
@@ -153,7 +154,7 @@ export async function analysisUsage(client: SupabaseClient, groupId?: string): P
 
 // ---------- 2 段目 (shots、VAJ-4 #139) ----------
 
-export interface ShotsRallySource {
+export interface ShotsRallySource extends Partial<Omit<SlotPlayersSource, 'serving_team'>> {
   id: string
   rally_number: number
   video_start_timestamp_ms: number | null
@@ -162,9 +163,10 @@ export interface ShotsRallySource {
 
 /**
  * 確定した rally の区間 (契約 v1 §1 `segments`、純関数)。開始はラリーの打刻、終了は次のラリーの開始 (最後は +15 秒、動画の末尾で切る)。
+ * teams (セットの選手) を渡すと、各区間にサーブ時点の `slot_players` を付ける (VAJ-4d #273、hitter-draft.md §3-1)。
  * 打刻の無いラリー (ライブ記録の取りこぼし) は除く。並びは打刻の順
  */
-export function buildShotsSegments(rallies: ShotsRallySource[], durationMs: number, tailMs = LAST_SEGMENT_TAIL_MS): RallySegment[] {
+export function buildShotsSegments(rallies: ShotsRallySource[], durationMs: number, tailMs = LAST_SEGMENT_TAIL_MS, teams: TeamPlayers | null = null): RallySegment[] {
   const sorted = rallies
     .filter((r): r is ShotsRallySource & { video_start_timestamp_ms: number } => r.video_start_timestamp_ms != null && r.video_start_timestamp_ms >= 0)
     .sort((a, b) => a.video_start_timestamp_ms - b.video_start_timestamp_ms || a.rally_number - b.rally_number)
@@ -172,7 +174,13 @@ export function buildShotsSegments(rallies: ShotsRallySource[], durationMs: numb
     const next = sorted[i + 1]
     const to = Math.min(durationMs, next ? next.video_start_timestamp_ms : r.video_start_timestamp_ms + tailMs)
     if (to <= r.video_start_timestamp_ms) return []
-    return [{ rally_id: r.id, from_ms: r.video_start_timestamp_ms, to_ms: to, serving_team: r.serving_team }]
+    const seg: RallySegment = { rally_id: r.id, from_ms: r.video_start_timestamp_ms, to_ms: to, serving_team: r.serving_team }
+    // サーブ時点のスロット → 選手 (VAJ-4d #273)。ラリー行の列とセットの選手が揃うときだけ付ける (ワーカーは無ければ打者を出さない)
+    if (teams && r.server_position && r.server_player_id && r.receiver_player_id && r.camera_near_team !== undefined) {
+      const sp = slotPlayersOf({ serving_team: r.serving_team, server_position: r.server_position, server_player_id: r.server_player_id, receiver_player_id: r.receiver_player_id, camera_near_team: r.camera_near_team }, teams)
+      if (sp) seg.slot_players = sp
+    }
+    return [seg]
   })
 }
 

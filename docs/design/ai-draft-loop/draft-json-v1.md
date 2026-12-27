@@ -62,6 +62,7 @@
 | shot | `hit_player_id` | uuid | `hit_player_id` |
 | shot | `shot_type` | 球種の文字列、または `{ "top": 球種, "candidates": [{ value, score }, ...] }` | `shot_type` (top) |
 | shot | `hit` | `{ "x", "y" }` | `hit_x` / `hit_y` |
+| shot | `hit_slot` (補助項目、任意。2026-12-27 VAJ-4d #273) | スロットの文字列、または `{ "top": スロット, "candidates": [{ value, score }, ...] }` (`server_slot` と同じ形)。打者と見た画面のスロット | なし。**確認モードに出さず、人も確定しない** (予測の根拠として `ai_predictions` に残るだけ。`ai_draft_field_states` が除き、`ai_draft_apply_current_value` は何もしない。migration 20261227170000) |
 | rally_candidate | `start_ms` | 整数 ms | なし |
 | rally_candidate | `server_slot` | スロットの文字列、または `{ "top": スロット, "candidates": [{ value, score }, ...] }` (確率つき。改訂 2026-12-08) | なし |
 
