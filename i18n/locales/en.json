@@ -589,6 +589,13 @@
       "courtHint": "Tap the court to correct",
       "typeHint": "Shot-type keys to correct (serve: S/R/D)",
       "hitterHint": "Correct the hitter (key or tap)",
+      "slotName": {
+        "nearL": "near, left",
+        "nearR": "near, right",
+        "farL": "far, left",
+        "farR": "far, right"
+      },
+      "predictedMark": "★AI",
       "reasonHint": "1–6 to correct the outcome",
       "threshold": "Low-confidence threshold",
       "idle": "Idle cutoff (s)",

@@ -8,8 +8,8 @@
 import { computed, ref } from 'vue'
 import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
 import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
-import type { DraftField, FocusTarget } from '~/utils/ai-draft/confirm'
-import { hitterCandidates, scalarOf } from '~/utils/ai-draft/confirm'
+import type { DraftField, FocusTarget, HitterChoice } from '~/utils/ai-draft/confirm'
+import { hitterChoices as hitterChoicesOf, scalarOf } from '~/utils/ai-draft/confirm'
 
 const props = defineProps<{
   confirm: UseConfirmPassReturn
@@ -70,13 +70,20 @@ function recordedOf(f: DraftField, shotNumber: number | null): string | number |
   return (f.state === 'corrected' || f.state === 'confirmed') ? scalarOf(f.resolved) : null
 }
 
-/** 打者の二択 (1 / 2) に名前を添える (ADL-13 #325) */
-const hitterChoices = computed<Array<{ key: string, name: string }>>(() => {
+/** 打者の二択 (1 / 2) に名前 (ADL-13 #325)、サーブ時点のコート位置と AI の予測の印 (ADL-16 #349) を添える */
+const hitterChoices = computed(() => {
   const f = props.confirm.focused.value
   const rally = props.confirm.currentRally.value
   if (!f || f.field !== 'hit_player_id' || f.shotNumber === null || !rally) return []
-  return hitterCandidates(props.roster, rally.servingTeam, f.shotNumber).slice(0, 2).map((p, i) => ({ key: String(i + 1), name: p.name }))
+  const predicted = scalarOf(props.confirm.focusedField.value?.predicted)
+  return hitterChoicesOf(props.roster, rally, f.shotNumber, predicted === null ? null : String(predicted))
 })
+/** 「1: 名前 (奥・左) ★AI」 */
+function choiceLabel(c: HitterChoice): string {
+  const slot = c.slot ? ` (${t(`annotation.confirm.slotName.${c.slot}`)})` : ''
+  const mark = c.predicted ? ` ${t('annotation.confirm.predictedMark')}` : ''
+  return `${c.key}: ${c.name}${slot}${mark}`
+}
 
 const courtMarker = computed<CourtPoint | null>(() => {
   const f = props.confirm.focusedField.value
@@ -289,9 +296,10 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
               size="xs"
               variant="soft"
               :disabled="confirm.pending.value"
+              :data-testid="`hitter-choice-${c.key}`"
               @click="confirm.inputKey(c.key)"
             >
-              {{ c.key }}: {{ c.name }}
+              {{ choiceLabel(c) }}
             </UButton>
           </div>
         </template>

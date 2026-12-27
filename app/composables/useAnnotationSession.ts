@@ -93,7 +93,7 @@ export function useAnnotationSession(matchId: string) {
         ? { data: [], error: null }
         : await client
             .from('rallies')
-            .select('id, set_id, rally_number, serving_team, server_player_id, receiver_player_id, point_winner, is_let, is_point_confirmed, video_start_timestamp_ms, end_reason, land_x, land_y, out_direction, server_position')
+            .select('id, set_id, rally_number, serving_team, server_player_id, receiver_player_id, point_winner, is_let, is_point_confirmed, video_start_timestamp_ms, end_reason, land_x, land_y, out_direction, server_position, camera_near_team')
             .in('set_id', setIds)
             .is('deleted_at', null)
       if (rallyError) throw rallyError
@@ -116,7 +116,8 @@ export function useAnnotationSession(matchId: string) {
           landX: r.land_x,
           landY: r.land_y,
           outDirection: r.out_direction as AnnotationRally['outDirection'],
-          serverPosition: (r.server_position as AnnotationRally['serverPosition']) ?? null
+          serverPosition: (r.server_position as AnnotationRally['serverPosition']) ?? null,
+          cameraNearTeam: (r.camera_near_team as Team | null) ?? null
         }))
         .sort((a, b) => a.setNumber - b.setNumber || a.rallyNumber - b.rallyNumber)
 
