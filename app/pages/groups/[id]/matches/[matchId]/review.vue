@@ -86,7 +86,7 @@ const {
   status, pending, gameState, history, cameraNearTeam, current, remaining, importCounts,
   detected, expected, mismatch, nextState, canChooseTeam, servingTeam, playbackMs, override, currentPlaybackMs,
   offsetMs, lengthAlign, needsOffset, canUndo, currentSet,
-  gap, intervalNote, currentSuspicion, duplicate, unresolved, activeSuspicion, rangeCandidates, pinned, gapSettings,
+  gap, intervalNote, unresolved, activeSuspicion, rangeCandidates, pinned, gapSettings, stage,
   finalScore, count, gapRanges,
   closePlan, closedWinner, stale, liveRallies, zeroCandidates
 } = session
@@ -246,7 +246,23 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   const handlers: Record<string, () => void> = {
-    Enter: () => { if (!disabled.value) void confirm() },
+    // 質問が出ている間の Enter は既定の答え (REQ-116)。Shift+Enter はいつでもサーブとして確定
+    Enter: () => {
+      if (disabled.value) return
+      const s = stage.value
+      if (e.shiftKey || s.kind === 'none') {
+        void confirm()
+      } else if (s.kind === 'gap') {
+        if (s.defaultAnswer === 'look') findGap()
+        else session.answerNoGap()
+      } else if (s.kind === 'mismatch') {
+        session.answerMismatch(false)
+      } else {
+        void confirmLet()
+      }
+    },
+    Digit1: () => { if (stage.value.kind === 'mismatch' && stage.value.mismatch === 'side') session.answerMismatch(false) },
+    Digit2: () => { if (stage.value.kind === 'mismatch' && stage.value.mismatch === 'side') session.answerMismatch(true) },
     KeyX: () => { if (!disabled.value) void reject() },
     KeyC: () => { if (!disabled.value) void confirmLet() },
     KeyA: () => session.setServingTeam('A'),
@@ -258,7 +274,10 @@ function onKeydown(e: KeyboardEvent) {
     KeyS: () => session.setOverride(!override.value),
     KeyG: () => findGap(),
     KeyM: () => { if ((activeSuspicion.value || zeroCandidates.value) && canManual.value) void manualHere() },
-    KeyN: () => closeNone(),
+    KeyN: () => {
+      if (activeSuspicion.value) closeNone()
+      else if (stage.value.kind === 'gap') session.answerNoGap()
+    },
     KeyV: () => courtChange(),
     Digit0: () => resetTime(),
     Backspace: () => { void undo() }
@@ -504,8 +523,7 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
             :disabled="disabled"
             :gap="gap"
             :interval-note="intervalNote"
-            :suspicion="currentSuspicion"
-            :duplicate="duplicate"
+            :stage="stage"
             :pinned="!!pinned"
             @confirm="confirm"
             @let="confirmLet"
@@ -518,7 +536,8 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
             @update:serving-team="session.setServingTeam"
             @update:override="session.setOverride"
             @find-gap="findGap"
-            @two-missing="session.chooseTwoMissing"
+            @answer-no-gap="session.answerNoGap"
+            @answer-mismatch="session.answerMismatch"
           />
           <UAlert
             v-else-if="status === 'done'"
