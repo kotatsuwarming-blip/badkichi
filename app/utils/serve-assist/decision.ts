@@ -50,6 +50,18 @@ export function stateForNextRally(state: GameState, prev: { isLet: boolean, poin
   return winner ? applyRally(state, { pointWinner: winner, isLet: false }) : state
 }
 
+/**
+ * 候補を提示するときのサーブ側 (SSA-12 #294)。
+ * 同じ候補に留まったまま状態が変わる操作 (手動のサーブ追加・疑いの開閉・候補の固定解除) では人が選んだサーブ側 (chosen) を保ち、
+ * 候補が別のものに進んだときだけ検出チーム (無ければ状態のサーブ側) に戻す。
+ * 直前のラリーの得点者が決まっていて選べないとき (canChoose = false) は常に状態のサーブ側
+ */
+export function servingTeamOnPresent(input: { sameCandidate: boolean, chosen: Team | null, detected: Team | null, stateTeam: Team | null, canChoose: boolean }): Team | null {
+  if (!input.canChoose && input.stateTeam) return input.stateTeam
+  if (input.sameCandidate && input.chosen) return input.chosen
+  return input.detected ?? input.stateTeam
+}
+
 export interface ResolutionItem {
   prediction_id: string | null
   target_type: 'rally_candidate' | 'rally'

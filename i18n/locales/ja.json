@@ -780,7 +780,7 @@
       "moved": "{ms} ms 動かしました",
       "score": "信頼度",
       "detected": "検出",
-      "expected": "予測",
+      "expected": "規則で計算 (選んだサーブ側から)",
       "serverReceiver": "{server} → {receiver}",
       "stillHint": "静止画で止めています。R で前後 1.5 秒を繰り返し再生、, . で 1 コマ (33 ms) 移動、Shift で 0.5 秒。"
     },
