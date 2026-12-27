@@ -81,6 +81,12 @@ export default defineNuxtConfig({
     }
   },
 
+  // ルートのチャンクが 404 (再ビルド後の古いタブ) になったら自動で再読み込みする。Nuxt 4 の既定値 'automatic' を明示 (VU-6 #271)。
+  // 画面の中で手で動的 import する部品 (mediainfo.js) はこの対象外なので、probeVideo が chunk_failed を返して「再読み込みしてください」と案内する
+  experimental: {
+    emitRouteChunkError: 'automatic'
+  },
+
   // routeRules の '/' prerender は削除 (ADR-010 D6)
 
   compatibilityDate: '2025-01-15',
