@@ -11,7 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, PlayerBox, RallySegment, RequestedOutput } from '../../types/video-analysis-job'
 import { slotPlayersOf, type SlotPlayersSource, type TeamPlayers } from './slot-players'
-import { teamSideToSlot } from '~/utils/serve-assist/slot'
+import { teamSideToSlot } from '../serve-assist/slot'
 import type { CourtCorners } from '../../types/video-upload'
 
 export const CONTRACT_VERSION = 1
