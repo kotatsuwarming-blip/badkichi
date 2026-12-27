@@ -325,6 +325,7 @@ DDL は [database-schema.sql](database-schema.sql)。要点:
 
 - Modal の環境は同じワークスペースの中の名前空間。アプリ名はどちらも `badkichi-worker`、デプロイは `modal deploy -e <env> badkichi_worker/modal_app.py` (badkichi-ai の README)。コードは同じで、違うのは呼び出し元 (本体) と、本体が渡す署名 URL の先 (R2 の dev / prd) だけ。ワーカー自身は DB にも R2 の鍵にも触らない (契約 v1) ので、環境ごとの秘密は Modal 側には無い。
 - Proxy Auth Token (`Modal-Key` / `Modal-Secret`) は 1 本を `prd` と `dev` の両方に許可した (`modal workspace proxy-tokens allow <id> dev`)。本体の `NUXT_ANALYSIS_PROVIDER_API_KEY` は Production / Preview で同じ値でよい。分けたくなったらトークンをもう 1 本作って Preview だけ差し替える (覆せる)。
+- デプロイ直後の注意 (HARNESS-14 #381、2026-12-28): `modal deploy` と同じ分に起こしたジョブが**前の版**で走ることがある (RE-2 #372 で 1 回、2026-12-25 の job aa20 も同じ疑い)。ジョブを起こす前に `modal app history -e dev badkichi-worker` で新しい版が一番上に出たのを確かめ、結果の `worker_version` (完了マニフェスト / log.txt) が狙った版か見る。配備上限のあいだも解析ジョブは既存の Preview から起こす (localhost の endpoint は Mac の受け口なので起こせない)。
 - 2026-12-25 の確認: `dev` にデプロイ済み (`modal app list -e dev` で deployed)。`/health` はトークン無しで 401 (proxy auth が効いている)。トークン付きの 200 は Preview の環境変数が入ってから本体経由で確かめる (手元のキーチェーンの `NUXT_ANALYSIS_PROVIDER_API_KEY` は Mac ワーカー用の乱数で、Modal のトークンではない)。
 
 ### Vercel Preview に入れる環境変数 (値の投入は人、#250)
