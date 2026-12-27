@@ -5,7 +5,7 @@
  * 確信度の低い項目 (REQ-014、null は「不明」で低い扱い EDGE-003)、次の未確認ラリー (REQ-011)、
  * 項目の巡回順とキーからの訂正値 (REQ-013) を導く。composable (useConfirmPass) はこれらを組み合わせるだけ。
  */
-import type { CandidateAnchor, DraftTargetType, FieldStateRow } from '~/types/ai-draft'
+import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import { AUX_SHOT_FIELDS } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
@@ -30,8 +30,8 @@ export const SHOT_FIELD_ORDER = ['timestamp_ms', 'hit_player_id', 'shot_type', '
  * 予測が無い項目を state = manual の行で補い、焦点でフレームに飛べて、フレーム送りで訂正できるようにする。未確認には数えない
  */
 export const MANUAL_RALLY_FIELDS = ['start_ms', 'serving_team', 'server_position'] as const
-/** 行の状態。manual = AI の予測が無く人が入れた値だけがある (DB の state には無い。画面だけの区別) */
-export type DraftFieldState = DraftState | 'manual'
+/** 行の状態。manual = AI の予測が無く人が入れた値だけがある。server = 1 打目の打者をラリーのサーバーで埋める (どちらも DB の state には無い。画面だけの区別) */
+export type DraftFieldState = DraftState | 'manual' | 'server'
 
 /** 決まり方のキー (クイックパスと同じ割当。REQ-015: 既存配置と衝突させない) */
 export const END_REASON_KEYS: ReadonlyArray<[string, EndReason]> = [
@@ -49,6 +49,8 @@ export interface DraftField {
   score: number | null
   /** 確信度が閾値未満、または不明 (EDGE-003) */
   low: boolean
+  /** 1 打目の打者の記録がラリーのサーバーと違う (ADL-17 #357)。直すのは人 */
+  serverMismatch?: boolean
 }
 
 export interface DraftShotGroup {
@@ -109,7 +111,9 @@ export function buildRallyDrafts(
   rows: FieldStateRow[],
   anchors: CandidateAnchor[],
   shots: Array<{ id: string, rallyId: string, shotNumber: number }>,
-  threshold = DEFAULT_LOW_CONFIDENCE
+  threshold = DEFAULT_LOW_CONFIDENCE,
+  /** ラリーのサーバー (rallies.server_player_id)。1 打目の打者はこれで埋める (ADL-17 #357)。無ければ従来どおり二択 */
+  serverOf: (rallyId: string) => string | null = () => null
 ): Map<string, RallyDraft> {
   const anchorOf = new Map(anchors.map(a => [a.candidateId, a]))
   const shotOf = new Map(shots.map(s => [s.id, s]))
@@ -156,6 +160,7 @@ export function buildRallyDrafts(
     }
     d.rallyFields.sort((x, y) => orderOf(RALLY_FIELD_ORDER, x.field) - orderOf(RALLY_FIELD_ORDER, y.field))
     d.shots.sort((x, y) => x.shotNumber - y.shotNumber || (x.kind === 'shot' ? -1 : 1))
+    applyServerToFirstShot(d, serverOf(d.rallyId))
     for (const g of d.shots) g.fields.sort((x, y) => orderOf(SHOT_FIELD_ORDER, x.field) - orderOf(SHOT_FIELD_ORDER, y.field))
     const all = [...d.rallyFields, ...d.shots.flatMap(g => g.fields)]
     d.unconfirmed = all.filter(f => f.state === 'draft').length
@@ -164,12 +169,50 @@ export function buildRallyDrafts(
   return out
 }
 
-/** 巡回順: ラリー属性 → ショット (打順) の項目 */
+/**
+ * 1 打目 (サーブ) の打者はラリーのサーバーと同じはずなので二択で聞かない (ADL-17 #357、inbox #355)。
+ * - 未確認 (draft) なら state = server にし、値はサーバー。焦点にも未確認にも入れない。一括確認の前に serverFixups で corrected を書く
+ * - 確認・訂正済みでサーバーと違えば serverMismatch を立てる (直すのは人。焦点には残す)
+ */
+function applyServerToFirstShot(d: RallyDraft, server: string | null): void {
+  if (!server) return
+  for (const g of d.shots) {
+    if (g.shotNumber !== 1) continue
+    for (const f of g.fields) {
+      if (f.field !== 'hit_player_id') continue
+      if (f.state === 'draft') {
+        f.state = 'server'
+        f.resolved = server
+        f.low = false
+      } else if (f.state !== 'rejected') {
+        const cur = scalarOf(f.resolved ?? f.predicted)
+        if (cur !== null && cur !== server) f.serverMismatch = true
+      }
+    }
+  }
+}
+
+/** 一括確認の前に書く訂正: state = server の項目で AI の予測がサーバーと違うもの (一括確認は予測の値で確定するため)。同じなら不要 */
+export function serverFixups(draft: RallyDraft | null): ResolutionInput[] {
+  if (!draft) return []
+  const out: ResolutionInput[] = []
+  for (const g of draft.shots) {
+    for (const f of g.fields) {
+      if (f.state !== 'server') continue
+      const server = scalarOf(f.resolved)
+      if (server === null || scalarOf(f.predicted) === server) continue
+      out.push({ prediction_id: f.predictionId, target_type: f.targetType, target_id: f.targetId, field: f.field, kind: 'corrected', value: server, lead_time_ms: 0 })
+    }
+  }
+  return out
+}
+
+/** 巡回順: ラリー属性 → ショット (打順) の項目。サーバーで埋めた項目 (state = server) は飛ばす */
 export function focusTargets(draft: RallyDraft | null): FocusTarget[] {
   if (!draft) return []
   return [
     ...draft.rallyFields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: null })),
-    ...draft.shots.flatMap(g => g.fields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
+    ...draft.shots.flatMap(g => g.fields.filter(f => f.state !== 'server').map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
   ]
 }
 
