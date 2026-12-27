@@ -561,7 +561,8 @@
         "draft": "draft",
         "confirmed": "confirmed",
         "corrected": "corrected",
-        "rejected": "rejected"
+        "rejected": "rejected",
+        "manual": "manual"
       },
       "field": {
         "start_ms": "Start",

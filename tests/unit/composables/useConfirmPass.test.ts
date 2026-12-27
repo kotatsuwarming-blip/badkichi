@@ -95,9 +95,10 @@ describe('useConfirmPass', () => {
     const { pass, io, tick } = setup(state)
     await pass.load()
     pass.start()
-    expect(pass.targets.value.map(t => `${t.shotNumber}.${t.field}`)).toEqual(['1.shot_type', '2.hit_player_id', '2.shot_type'])
+    // 先頭 3 つは手入力のラリー属性 (予測が無いので manual の行、ADL-14 #329)
+    expect(pass.targets.value.map(t => `${t.shotNumber}.${t.field}`)).toEqual(['null.start_ms', 'null.serving_team', 'null.server_position', '1.shot_type', '2.hit_player_id', '2.shot_type'])
     tick(1000)
-    pass.focusNext() // 2.hit_player_id
+    pass.focusAt(4) // 2.hit_player_id
     tick(700)
     expect(await pass.inputKey('9')).toBe(false) // 打者は 1/2 だけ
     expect(await pass.inputKey('2')).toBe(true) // 2 打目 = レシーブ側 B の 2 人目
@@ -157,6 +158,12 @@ describe('useConfirmPass', () => {
     const { pass, io } = setup(state)
     await pass.load()
     pass.start()
+    // 先頭は手入力の開始時刻 (ADL-14): ラリーの行の値からフレーム送りでき、prediction_id = null の corrected を書く
+    pass.stepFrame(3)
+    expect(pass.pendingMs.value).toBe(10_100)
+    await pass.commitFrame()
+    expect(io.resolve).toHaveBeenCalledWith([expect.objectContaining({ prediction_id: null, target_type: 'rally', field: 'start_ms', value: 10_100, kind: 'corrected' })])
+    pass.focusAt(3) // 1 打目の打球時刻
     pass.stepFrame(3)
     expect(pass.pendingMs.value).toBe(1100)
     await pass.commitFrame()

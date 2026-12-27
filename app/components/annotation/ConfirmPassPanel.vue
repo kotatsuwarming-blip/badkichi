@@ -89,7 +89,7 @@ const courtMarker = computed<CourtPoint | null>(() => {
 })
 
 const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
-  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning'
+  draft: 'neutral', confirmed: 'success', corrected: 'info', rejected: 'warning', manual: 'neutral'
 }
 </script>
 
@@ -251,6 +251,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
                 {{ display(f.predicted, f.field) }}
               </span>
               <UBadge
+                v-if="f.state !== 'manual'"
                 :color="f.low ? 'warning' : 'neutral'"
                 variant="subtle"
                 size="sm"
