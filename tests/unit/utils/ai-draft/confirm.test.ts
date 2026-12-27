@@ -6,7 +6,7 @@ import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
   buildRallyDrafts, confirmProgress, focusTargets, isLowConfidence, keyToCorrection,
-  nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
+  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, scalarOf, stepFrames
 } from '~/utils/ai-draft/confirm'
 
 function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
@@ -113,5 +113,20 @@ describe('stepFrames / scalarOf', () => {
     expect(scalarOf({ top: 'smash', candidates: [] })).toBe('smash')
     expect(scalarOf({ x: 0.5, y: 0.25 })).toBe('(0.50, 0.25)')
     expect(scalarOf(null)).toBeNull()
+  })
+})
+
+describe('focusSeekMs: 焦点の項目で見せる時刻 (ADL-9 #313)', () => {
+  const field = (over: Partial<ReturnType<typeof row>>) => ({ ...row({ target_type: 'shot', target_id: 's1', field: 'timestamp_ms', ...over }) })
+  const toField = (r: FieldStateRow) => ({ targetType: r.target_type as 'shot', targetId: r.target_id, field: r.field, state: r.state, predictionId: r.prediction_id, predicted: r.predicted_value, resolved: r.resolved_value, score: r.score, low: false })
+
+  it('時刻の項目は現在の値を優先し、無ければ予測 (訂正済みならその値)。時刻以外は null', () => {
+    const t = { targetType: 'shot' as const, targetId: 's1', field: 'timestamp_ms', shotNumber: 1 }
+    expect(focusSeekMs(t, toField(field({ predicted_value: 1500 })), 1200)).toBe(1200)
+    expect(focusSeekMs(t, toField(field({ predicted_value: 1500 })), null)).toBe(1500)
+    expect(focusSeekMs(t, toField(field({ predicted_value: 1500, resolved_value: 1600 })), null)).toBe(1600)
+    expect(focusSeekMs({ ...t, field: 'start_ms', targetType: 'rally' }, null, 900)).toBe(900)
+    expect(focusSeekMs({ ...t, field: 'hit_player_id' }, toField(field({ field: 'hit_player_id', predicted_value: 'p1' })), null)).toBeNull()
+    expect(focusSeekMs(null, null, 5)).toBeNull()
   })
 })

@@ -226,6 +226,17 @@ export function keyToCorrection(target: FocusTarget, key: string, ctx: KeyContex
   return null
 }
 
+/**
+ * 焦点の項目で動画を止めて見せる時刻 (ADL-9 #313、作者の指示 2026-12-27)。
+ * 打球時刻 / 開始時刻の項目なら、現在の値 (行の値) を優先し、無ければ予測 (訂正済みならその値)。時刻以外の項目は null (動画を動かさない)
+ */
+export function focusSeekMs(target: FocusTarget | null, field: DraftField | null, currentValue: string | number | null): number | null {
+  if (!target || (target.field !== 'timestamp_ms' && target.field !== 'start_ms')) return null
+  if (typeof currentValue === 'number') return currentValue
+  const p = field ? scalarOf(field.resolved ?? field.predicted) : null
+  return typeof p === 'number' ? p : null
+}
+
 /** フレーム送り (30 fps 固定の近似。REQ-013「時刻はフレーム送り」) */
 export function stepFrames(ms: number, frames: number): number {
   return Math.max(0, Math.round(ms + frames * FRAME_MS))

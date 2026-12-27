@@ -22,6 +22,7 @@ import { useTypePass } from '~/composables/useTypePass'
 import { usePositionPass } from '~/composables/usePositionPass'
 import { useConfirmPass } from '~/composables/useConfirmPass'
 import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
+import { focusSeekMs } from '~/utils/ai-draft/confirm'
 import { extendWindow } from '~/utils/annotation/offset'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
 
@@ -231,6 +232,21 @@ function seekAndPause(ms: number): void {
   p.controls.seekToMs(ms)
   p.controls.pause()
 }
+
+// 確認モード (ADL-9 #313): 焦点が打球時刻 / 開始時刻の項目に移ったら、その時刻で止めてフレームを見せる。
+// ラリーが変わった直後 (N / B / 一括確認後の移動) は窓頭からの再生 (REQ-010) に任せ、同じラリー内の移動だけ
+let seekFocusRallyId: string | null = null
+watch(
+  () => [session.mode.value, confirmPass.currentRally.value?.id ?? null, confirmPass.focused.value] as const,
+  ([mode, rallyId, focused]) => {
+    if (mode !== 'confirm') return
+    const sameRally = rallyId === seekFocusRallyId
+    seekFocusRallyId = rallyId
+    if (!sameRally || !focused) return
+    const ms = focusSeekMs(focused, confirmPass.focusedField.value, confirmPass.currentValueOf(focused))
+    if (ms !== null) seekAndPause(ms)
+  }
+)
 
 /** 種別パスの現在位置へ動画を合わせる (常にスローループ。2026-08-03 再設計) */
 function seekTypeAnchor(): void {
