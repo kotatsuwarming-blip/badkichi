@@ -856,6 +856,7 @@ export type Database = {
           serving_team: string
           set_id: string
           updated_at: string
+          video_end_timestamp_ms: number | null
           video_start_timestamp_ms: number | null
         }
         Insert: {
@@ -877,6 +878,7 @@ export type Database = {
           serving_team: string
           set_id: string
           updated_at?: string
+          video_end_timestamp_ms?: number | null
           video_start_timestamp_ms?: number | null
         }
         Update: {
@@ -898,6 +900,7 @@ export type Database = {
           serving_team?: string
           set_id?: string
           updated_at?: string
+          video_end_timestamp_ms?: number | null
           video_start_timestamp_ms?: number | null
         }
         Relationships: [

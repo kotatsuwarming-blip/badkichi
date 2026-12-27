@@ -55,3 +55,15 @@ inbox #317 の「2 秒の打ち切り (END_GAP_MS)」は VAJ-5 (#326) で既定�
 - 1 打目の打点は当面構えの時刻のまま出し、score 0.3 で低確信度に見せる (人の訂正が正解になる)。
 - 天井・壁は `floor`、2 回触る・ネットタッチは `unknown`。新しい語彙は貯まってから。
 - 現在の値の列は `rallies.video_end_timestamp_ms` (`video_start_timestamp_ms` と対の名前)。
+
+## 実装での差分 (ADL-19 #371、2026-12-28) 🔵 — 人が合わせた終了時刻を列に貯める (§5-1)
+
+- マイグレーション `20261228150000_ai_draft_loop_video_end_timestamp_ms.sql` (additive): `rallies.video_end_timestamp_ms integer NULL`、`ai_draft_apply_current_value` が rally.end_ms でこの列を更新、`export_eval_current_values` が rally.end_ms の現在値をこの列から出す。
+- 学習用の書き出し `export_training_resolutions` は変えていない: 人の判断の値 (`resolved_value`) がそのまま正解で、列は「現在の値」(画面と評価用) のためにある。
+- 本体: `AnnotationRally.videoEndTimestampMs` (任意)、確認モードの `currentValueOf('end_ms')` とループ窓の終わりがこの列を予測より優先。終了時刻の行に焦点があるとき、定義 (止まった瞬間。AI の予測は最後の打球のことがある) の 1 行を出す。
+- 書いていないもの: 手で足したラリー (予測の無いラリー) の終了時刻の行 (ADL-14 は開始時刻・サーブ側・サーブ位置だけ)。終了時刻の正解が要るのは予測のあるラリーなので当面不要。
+
+### 決めたこと (覆せる)
+
+- 列は `video_end_timestamp_ms` (§6 のとおり)。精度の列 (`annotated_timestamp_precision` に相当) は作らない。人が入れる値はフレーム送りの値だけなので常に frame。
+- 説明文は終了時刻の行だけに出す (開始時刻は「構え」で今までどおり)。
