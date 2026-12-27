@@ -59,6 +59,12 @@ describe('RallyHistory', () => {
     expect(w.find('[data-testid="override-2"]').exists()).toBe(false) // overrideCount 0
   })
 
+  it('ms がある行は動画時刻 (m:ss.ss) を出し、null の行は出さない (SSA-10 #286)', () => {
+    const w = mountHistory(items)
+    expect(w.find('[data-testid="time-1"]').text()).toBe('0:01.00')
+    expect(w.find('[data-testid="time-2"]').exists()).toBe(false)
+  })
+
   it('ms=null の行はジャンプボタンを描画しない', () => {
     const w = mountHistory(items)
     expect(w.find('[data-testid="jump-2"]').exists()).toBe(false)
