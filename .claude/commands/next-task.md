@@ -18,6 +18,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 - `git -C ../badkichi-dev fetch origin` を実行し、origin/main を最新にする。
 - `git -C ~/dev/badkichi pull --ff-only origin main` で主リポジトリの main も最新にする (Claude Code はこのコマンド群を主リポジトリの `.claude/commands/` から読むので、main が遅れていると古い手順で動く)。fast-forward できない (別のセッションがブランチを切り替えている) ときは触らず、報告にその旨を 1 行書く。
 - `docs/decisions/020-ai-first-input-and-loop-engineering.md` §4 と、`docs/backlog/progress/` の**新しい順に最近の 5 件ほど** (ファイル名 `<YYYYMMDD>-<Issue 番号 | refill>.md`、1 周 1 ファイル) を読む。2026-12-06 までの履歴は `docs/backlog/progress.md` (追記しない)。
+- **積み重ね PR の付け替え** (HARNESS-15 #404): 自分の open な PR で base が main 以外のものを見る (`gh pr list --author app/badkichi-loop --state open --json number,baseRefName,isDraft,labels --jq '.[] | select(.baseRefName != "main")'`)。base の枝の PR がマージ済み (`gh pr list --state merged --head <base の枝>`) なら、**この順で**: `gh pr edit <n> --base main` → `gh pr ready <n>` (draft を外す。CI が `ready_for_review` で base = main に対して走り直す) → ラベルが `merge:auto` なら `gh pr merge <n> --auto --merge` → タスクの Issue にコメント。base の枝の PR がまだ open なら触らない。
 - 候補を取る: `gh issue list --label loop:task --state open --json number,title,labels,body --limit 50`。
   次の条件をすべて満たす最初の 1 件を選ぶ:
   - ラベルに `in-progress`、`blocked`、`needs-human`、`drop-candidate` が無い
@@ -30,7 +31,7 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 
 - 主リポジトリのブランチは触らない (他のセッションが使っている)。例外は手順 0 の `pull --ff-only` だけ (main を進めるだけで、切り替えもコミットもしない)。
 - `git -C ../badkichi-dev worktree add ../badkichi-<短い名前> -b <種別>/<短い名前> origin/main` で作業ツリーを切る。種別は feature / fix / docs (Issue の `kind:*` に合わせる)。
-  stacked PR のときは `origin/<依存先の枝>` から切り、PR の `--base` も依存先の枝にする。依存先がマージされたら `gh pr edit <n> --base main` で付け替える。
+  stacked PR のときは `origin/<依存先の枝>` から切り、PR の `--base` も依存先の枝にして **draft で開く** (手順 4)。依存先がマージされたら手順 0 の「積み重ね PR の付け替え」で base を main にして draft を外す。付け替える前にマージされると変更は依存先の枝に入って main に届かない (2026-12-28 の #374 / #375 / #384、inbox #401)。
 - コードを変える場合はそこで `pnpm install --prefer-offline` を実行する (pre-commit と Stop hook に必要)。
 
 ## 2. 実装
@@ -54,9 +55,9 @@ description: 開発ループ L0 の 1 周 (実行係)。GitHub Issues (label loo
 
 ## 4. 出口 (a): PR と後始末
 
-- `gh pr create --base main --head <branch>` で PR を開く (stacked なら `--base <依存先の枝>`)。本文は `.github/pull_request_template.md` の項目をすべて埋める。「起点」は `/next-task`、「完了条件」は Issue 本文の完了条件をそのまま写す。**本文に `Closes #<Issue 番号>` を必ず書く** (マージで Issue が自動で閉じる = 完了)。
+- `gh pr create --base main --head <branch>` で PR を開く (stacked なら `--base <依存先の枝> --draft`。本文の冒頭に「**積み重ね PR**: 依存先 #n のマージ後、実行係が base を main に付け替えて draft を外すまでマージしないでください (HARNESS-15)」と書く。draft の間は人もマージを押せず自動マージも効かないので、依存先の枝に入る事故が起きない。CI の merge-gate も base が main 以外なら赤にする)。本文は `.github/pull_request_template.md` の項目をすべて埋める。「起点」は `/next-task`、「完了条件」は Issue 本文の完了条件をそのまま写す。**本文に `Closes #<Issue 番号>` を必ず書く** (マージで Issue が自動で閉じる = 完了)。
 - **マージのラベルを付ける** (決定 2): 5 条件をすべて満たすなら `merge:auto`、1 つでも外れれば `merge:human` (理由を本文の「マージ」に 1 行)。機械で見える信号 (`scripts/harness/merge-gate.mjs`、CI の `merge-gate`) と自己申告 ((b) 🟡🔴 を推測で埋めた、(c) 受け入れ条件に無い画面・操作、(d) 体験を変える既定値) の両方で判定する。**自己申告 (b)〜(d) で `merge:human` にするのは、既に利用者が使っている機能の挙動を変えるときだけ** (決定 10)。まだ誰も使えない新機能の中の既定値は `merge:auto` にして「決めたこと (覆せる)」に書く。機械の信号で迷ったら `merge:human`。
-  `gh pr edit <n> --add-label merge:auto` → `gh pr merge <n> --auto --merge` (必須チェックが緑になった時点でマージされる。`merge:human` は人がマージ)。
+  `gh pr edit <n> --add-label merge:auto` → `gh pr merge <n> --auto --merge` (必須チェックが緑になった時点でマージされる。`merge:human` は人がマージ)。**stacked PR ではラベルだけ付けて `--auto` は打たない** (base が依存先の枝のまま自動マージされる)。手順 0 で base を main に付け替えたときに打つ。
 - **完了の判定は「PR が開いた」という事実だけ**。自分の判断で完了と書かない。Issue は閉じない (マージで閉じる)。
 - 作業中に気づいたこと (別の不具合、文書の矛盾、改善の種) は、1 件ずつ `loop:inbox` の Issue を立てる:
   `gh issue create --label loop:inbox --title "finding: <要約>" --body "<種類: finding / 発生元: #<タスク> / 何が起きたか / 試したこと / 決まっていれば進める問い>"`。扱いは決めない。

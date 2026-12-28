@@ -6,7 +6,8 @@ on:
   pull_request:
     branches: [main, dev]
     # labeled / unlabeled: merge:auto ⇄ merge:human の付け替えで merge-gate を評価し直す (HARNESS-6)
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # ready_for_review: 積み重ね PR の draft を外したとき (base を main に付け替えた直後) に走り直す (HARNESS-15)
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
   # gen-types の commit-back (bot 名義の push) の後に CI を起動し直すため (HARNESS-3、#155)。
   # 手動実行扱いなので承認待ち (action_required) にならない。check run は ref の先頭コミットに付く
   workflow_dispatch: {}
@@ -318,6 +319,17 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 積み重ね PR (base が依存先の枝) は付け替える前にマージされると変更が main に届かない (2026-12-28 #374 / #375 / #384、#401)。
+      # draft で開くのが一次の防ぎ (next-task 手順 4)。ここは二次: base が main でなければ赤にして理由を出す (HARNESS-15 #404)
+      - name: base は main か (積み重ね PR は付け替えるまでマージしない)
+        if: github.event.pull_request.base.ref != 'main'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "::error::この PR の base は '$BASE_REF' で main ではありません。積み重ね PR は依存先のマージ後に 'scripts/harness/ghl pr edit $PR_NUMBER --base main' → 'ghl pr ready $PR_NUMBER' で付け替えてからマージしてください。このままマージすると変更は main に届きません (HARNESS-15 #404)。"
+          exit 1
 
       - name: Changed files and diff
         env:
