@@ -797,7 +797,7 @@
       "moved": "moved by {ms} ms",
       "score": "Confidence",
       "detected": "Detected",
-      "expected": "Predicted",
+      "expected": "By rule (from the chosen side)",
       "serverReceiver": "{server} → {receiver}",
       "stillHint": "Paused on a still. R loops ±1.5 s, , . step one frame (33 ms), Shift for 0.5 s."
     },
