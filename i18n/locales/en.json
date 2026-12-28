@@ -792,6 +792,13 @@
     "errorLoad": "Failed to load.",
     "errorSave": "Failed to save.",
     "counts": "{normal} normal / {low} low-threshold",
+    "help": {
+      "title": "How to operate"
+    },
+    "other": {
+      "title": "Other",
+      "summary": "unresolved suspicions {n} · threshold · end of set · court change"
+    },
     "lowNote": "Low-threshold candidates are shown only inside a suspected gap (\"Find a gap\").",
     "remaining": "{n} left",
     "candidate": {
@@ -808,6 +815,30 @@
     "side": {
       "left": "left",
       "right": "right"
+    },
+    "stage": {
+      "default": "default",
+      "gap": {
+        "question": "Is a rally missing before this candidate?",
+        "look": "Look",
+        "none": "Nothing missing"
+      },
+      "side": {
+        "question": "The side differs from the prediction (predicted {expected} / detected {detected})"
+      },
+      "team": {
+        "question": "The serving side differs from the detection"
+      },
+      "let": {
+        "note": "Same server and side as the previous rally, and nothing is missing → this is a let",
+        "confirmLet": "Confirm as let",
+        "confirmServe": "Confirm as serve (fixes the previous point winner)"
+      },
+      "reason": {
+        "duplicate": "same setup as the previous rally",
+        "mismatch": "differs from the prediction",
+        "sep": " · "
+      }
     },
     "mismatch": {
       "side": "Side differs from the prediction. Choose “prediction is right” or, if the video shows the detected placement, “detection is right (swap)”.",
@@ -831,7 +862,7 @@
       "resetTime": "Reset to candidate time"
     },
     "keys": {
-      "legend": "Keys: Enter confirm / X not a serve / C let / A・B serving side / , . frame step / R replay / G find a gap / M serve here / N no gap / Backspace undo"
+      "legend": "Keys: Enter confirm (answers the question while one is open) / Shift+Enter confirm as serve / X not a serve / C let / A・B serving side / 1・2 prediction right · detection right / , . frame step / R replay / G look for a gap / M serve here / N nothing missing / Backspace undo"
     },
     "offset": {
       "needed": "The video is {sec} s longer/shorter than the analyzed file. Align this candidate to the serve frame and press “Align here”; the same offset applies to all later candidates.",
