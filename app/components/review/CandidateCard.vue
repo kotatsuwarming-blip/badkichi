@@ -370,9 +370,6 @@ function teamSide(ts: TeamSide | null): string {
         {{ t('review.buttons.undo') }} <kbd>⌫</kbd>
       </UButton>
     </div>
-    <p class="hint">
-      {{ t('review.candidate.stillHint') }}
-    </p>
   </section>
 </template>
 
@@ -396,5 +393,4 @@ function teamSide(ts: TeamSide | null): string {
 .frame-controls { display: flex; gap: 0.25rem; flex-wrap: wrap; align-items: center; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 kbd { font-size: 0.7rem; padding: 0 0.25rem; border: 1px solid var(--ui-border); border-radius: 0.25rem; margin-left: 0.25rem; }
-.hint { font-size: 0.75rem; color: var(--ui-text-muted); }
 </style>

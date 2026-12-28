@@ -22,6 +22,7 @@ import { toPlaybackMs } from '~/utils/serve-assist/offset'
 import type { VideoSource, UseVideoPlayerReturn } from '~/types/video-playback'
 import type { BuildSetResult } from '~/utils/match-recording/build-set-input'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
+import { helpOpen } from '~/utils/serve-assist/fold'
 import { useMatchForRecording } from '~/composables/useMatchForRecording'
 import { useVideoPlayer } from '~/composables/useVideoPlayer'
 import { useRallyReview } from '~/composables/useRallyReview'
@@ -119,6 +120,13 @@ const nextSetNumber = computed(() => (session.sets.value.reduce((m, s) => Math.m
 const teamSideLabel = (ts: TeamSide) => `${t(`record.team.${ts.team}`)} ${t(`review.side.${ts.side}`)}`
 const findGap = () => session.findGap(teamSideLabel)
 const showCount = ref(false)
+// 畳むもの (NFR-204 / 205、SSA-15 #370): 操作の説明はセットの最初の 3 候補だけ開き、人の開閉は候補をまたいで保つ。「その他」は常に畳む
+const helpChoice = ref<boolean | null>(null)
+const helpShown = computed(() => helpOpen(helpChoice.value, history.value.length))
+const otherOpen = ref(false)
+function toggleHelp() {
+  helpChoice.value = !helpShown.value
+}
 const thresholdSec = computed({
   get: () => Math.round(gapSettings.value.normalMs / 1000),
   set: (v: number) => session.setGapThresholdSec(Number(v))
@@ -235,6 +243,11 @@ async function onSetupSubmit(payload: BuildSetResult) {
 // ---- キー (NFR-201) ----
 function onKeydown(e: KeyboardEvent) {
   if (isTextEntryTarget(e.target)) return
+  if (e.key === '?') {
+    e.preventDefault()
+    toggleHelp()
+    return
+  }
   if (status.value !== 'ready') {
     if (e.code === 'Backspace' && canUndo.value) {
       e.preventDefault()
@@ -397,9 +410,6 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
           >
             {{ t('review.offset.redo') }}
           </UButton>
-        </p>
-        <p class="keys">
-          {{ t('review.keys.legend') }}
         </p>
       </section>
 
@@ -579,8 +589,9 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
               </UButton>
             </template>
           </UAlert>
+          <!-- 開いている区間 (「見る」の答えの続き) は畳まない。未解決の一覧だけ「その他」へ (NFR-205) -->
           <ReviewSuspicionPanel
-            v-if="activeSuspicion || unresolved.length"
+            v-if="activeSuspicion"
             :active="activeSuspicion"
             :unresolved="unresolved"
             :candidates="rangeCandidates"
@@ -595,56 +606,99 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
             @close-none="session.closeSuspicionNone"
             @update:serving-team="session.setServingTeam"
           />
-          <div class="tools">
-            <label class="threshold">
-              {{ t('review.gap.threshold') }}
-              <UInput
-                v-model.number="thresholdSec"
-                type="number"
-                min="5"
-                size="xs"
-                class="num"
-                data-testid="threshold"
-              />
-            </label>
-            <UButton
-              size="xs"
-              variant="outline"
-              icon="i-lucide-flag"
-              data-testid="toggle-count"
-              @click="showCount = !showCount"
-            >
-              {{ t('review.count.open') }}
-            </UButton>
-            <!-- コートチェンジ (EDGE-106、TC-106-E01): 以降の検出スロット → チームの変換を反転 -->
-            <UButton
-              size="xs"
-              variant="outline"
-              icon="i-lucide-arrow-left-right"
-              data-testid="court-change"
-              :title="t('review.camera.current', { team: cameraNearTeam ? t(`record.team.${cameraNearTeam}`) : '-' })"
-              @click="courtChange"
-            >
-              {{ t('review.camera.courtChange') }} (V)
-            </UButton>
-          </div>
-          <ReviewCountCheck
-            v-if="showCount"
-            :final-score="finalScore"
-            :count="count"
-            :ranges="gapRanges"
-            :close-plan="closePlan"
-            :pending="pending"
-            @update:final-score="session.setFinalScore"
-            @open-range="session.openRange"
-            @close-set="closeSet"
-          />
-          <p
-            v-if="importCounts && importCounts.low > 0"
-            class="low-note"
+          <details
+            class="fold"
+            :open="otherOpen"
+            data-testid="other-fold"
+            @toggle="otherOpen = ($event.target as HTMLDetailsElement).open"
           >
-            {{ t('review.lowNote') }}
-          </p>
+            <summary class="fold-summary">
+              {{ t('review.other.title') }}
+              <small>{{ t('review.other.summary', { n: unresolved.length }) }}</small>
+            </summary>
+            <div class="fold-body">
+              <ReviewSuspicionPanel
+                v-if="!activeSuspicion && unresolved.length"
+                :active="null"
+                :unresolved="unresolved"
+                :candidates="rangeCandidates"
+                :to-playback="toPlayback"
+                :serving-team="servingTeam"
+                :can-choose-team="canChooseTeam"
+                :pending="pending"
+                :disabled="!videoReady"
+                @activate="session.activateSuspicion"
+                @inspect="session.inspectCandidate"
+                @manual="manualHere"
+                @close-none="session.closeSuspicionNone"
+                @update:serving-team="session.setServingTeam"
+              />
+              <div class="tools">
+                <label class="threshold">
+                  {{ t('review.gap.threshold') }}
+                  <UInput
+                    v-model.number="thresholdSec"
+                    type="number"
+                    min="5"
+                    size="xs"
+                    class="num"
+                    data-testid="threshold"
+                  />
+                </label>
+                <UButton
+                  size="xs"
+                  variant="outline"
+                  icon="i-lucide-flag"
+                  data-testid="toggle-count"
+                  @click="showCount = !showCount"
+                >
+                  {{ t('review.count.open') }}
+                </UButton>
+                <!-- コートチェンジ (EDGE-106、TC-106-E01): 以降の検出スロット → チームの変換を反転 -->
+                <UButton
+                  size="xs"
+                  variant="outline"
+                  icon="i-lucide-arrow-left-right"
+                  data-testid="court-change"
+                  :title="t('review.camera.current', { team: cameraNearTeam ? t(`record.team.${cameraNearTeam}`) : '-' })"
+                  @click="courtChange"
+                >
+                  {{ t('review.camera.courtChange') }} (V)
+                </UButton>
+              </div>
+              <ReviewCountCheck
+                v-if="showCount"
+                :final-score="finalScore"
+                :count="count"
+                :ranges="gapRanges"
+                :close-plan="closePlan"
+                :pending="pending"
+                @update:final-score="session.setFinalScore"
+                @open-range="session.openRange"
+                @close-set="closeSet"
+              />
+            </div>
+          </details>
+          <details
+            class="fold"
+            :open="helpShown"
+            data-testid="help-fold"
+            @toggle="helpChoice = ($event.target as HTMLDetailsElement).open"
+          >
+            <summary class="fold-summary">
+              {{ t('review.help.title') }} <kbd>?</kbd>
+            </summary>
+            <div class="fold-body keys">
+              <p>{{ t('review.keys.legend') }}</p>
+              <p>{{ t('review.candidate.stillHint') }}</p>
+              <p
+                v-if="importCounts && importCounts.low > 0"
+                class="low-note"
+              >
+                {{ t('review.lowNote') }}
+              </p>
+            </div>
+          </details>
         </template>
       </section>
 
@@ -675,6 +729,11 @@ const offsetSec = computed(() => lengthAlign.value ? (lengthAlign.value.diffMs /
 .tools { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .threshold { display: inline-flex; align-items: center; gap: 0.25rem; }
 .num { width: 4.5rem; }
+.fold { border: 1px solid var(--ui-border); border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
+.fold-summary { cursor: pointer; font-size: 0.875rem; }
+.fold-summary small { color: var(--ui-text-muted); margin-left: 0.5rem; }
+.fold-body { display: flex; flex-direction: column; gap: 0.75rem; padding-top: 0.5rem; }
+.fold kbd { font-size: 0.7rem; padding: 0 0.25rem; border: 1px solid var(--ui-border); border-radius: 0.25rem; }
 @media (min-width: 1024px) {
   .review-grid { grid-template-columns: 1.8fr 1fr; grid-template-areas: 'video aside' 'history aside'; align-items: start; }
   .video-col { grid-area: video; }
