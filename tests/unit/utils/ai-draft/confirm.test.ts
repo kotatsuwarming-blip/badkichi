@@ -6,7 +6,7 @@ import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
   buildRallyDrafts, confirmProgress, focusTargets, hitterChoices, isLowConfidence, keyToCorrection,
-  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
+  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotTypeChoices, stepFrames
 } from '~/utils/ai-draft/confirm'
 
 function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
@@ -230,5 +230,24 @@ describe('1 打目の打者はサーバーで埋める (ADL-17 #357)', () => {
     expect(focusTargets(d).filter(t => t.shotNumber !== null)).toHaveLength(2)
     const same = buildRallyDrafts(rows2, [], shots1, 0.6, () => 'A2').get('r1')!
     expect(same.shots[0]!.fields[0]!.serverMismatch).toBeUndefined()
+  })
+})
+
+describe('shotTypeChoices (VAJ-7c #415)', () => {
+  const ranked = { top: 'drive', candidates: [{ value: 'receive_short', score: 0.16 }, { value: 'drive', score: 0.71 }, { value: 'receive_drive', score: 0.08 }, { value: 'push', score: 0.03 }] }
+
+  it('候補形なら score 降順に 3 つまで、種別パスのキーと AI の印 (top) が付く', () => {
+    expect(shotTypeChoices(ranked, 2).map(c => [c.key, c.type, c.top])).toEqual([['6', 'drive', true], ['E', 'receive_short', false], ['W', 'receive_drive', false]])
+  })
+
+  it('1 打目はサーブ 3 択のキー (S/R/D)', () => {
+    const serve = { top: 'serve_short', candidates: [{ value: 'serve_short', score: 0.88 }, { value: 'serve_long', score: 0.08 }, { value: 'serve_drive', score: 0.04 }] }
+    expect(shotTypeChoices(serve, 1).map(c => c.key)).toEqual(['S', 'R', 'D'])
+  })
+
+  it('文字列だけの予測 (旧版) ・候補なし・知らない種別は空か捨てる', () => {
+    expect(shotTypeChoices('smash', 2)).toEqual([])
+    expect(shotTypeChoices(null, 2)).toEqual([])
+    expect(shotTypeChoices({ top: 'smash', candidates: [{ value: 'nope', score: 0.9 }, { value: 'smash', score: 0.1 }] }, 2).map(c => c.type)).toEqual(['smash'])
   })
 })

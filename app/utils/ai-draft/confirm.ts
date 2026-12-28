@@ -9,7 +9,8 @@ import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput }
 import { AUX_SHOT_FIELDS } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
-import { keyToShotType } from '~/utils/annotation/taxonomy'
+import { keyToShotType, SERVE_KEY_BINDINGS, TYPE_KEY_BINDINGS } from '~/utils/annotation/taxonomy'
+import { SHOT_TYPES } from '~/types/shot-annotation'
 import { slotPlayersOf } from '~/utils/video-analysis-job/slot-players'
 import type { ServerSlot } from '~/utils/serve-assist/candidate-file'
 
@@ -291,6 +292,35 @@ export function hitterChoices(
     if (sp) slotOf = new Map(Object.entries(sp).map(([slot, pid]) => [pid as string, slot as ServerSlot]))
   }
   return cands.map((p, i) => ({ key: String(i + 1), playerId: p.playerId, name: p.name, slot: slotOf.get(p.playerId) ?? null, predicted: predictedPlayerId !== null && p.playerId === predictedPlayerId }))
+}
+
+export interface ShotTypeChoice {
+  /** 種別パスと同じ固定キー (1 打目はサーブ 3 択)。キーの無い種別は null (unknown 以外は全部ある) */
+  key: string | null
+  type: ShotType
+  /** 候補の確率 (0〜1) */
+  score: number
+  /** AI の 1 位 (= 現在の値になる top) */
+  top: boolean
+}
+
+const SHOT_TYPE_SET: ReadonlySet<string> = new Set(SHOT_TYPES)
+
+/** 球種の候補 (VAJ-7c #415、shot-type-draft.md §3-4): 予測が `{ top, candidates }` の候補形なら score 降順に 3 つまで、種別パスのキーを添えて返す。
+ * 文字列だけの予測 (旧版の下書き) や候補が無いときは空 (画面は今までの hint のまま)。知らない種別は捨てる */
+export function shotTypeChoices(predicted: unknown, shotNumber: number, limit = 3): ShotTypeChoice[] {
+  if (!predicted || typeof predicted !== 'object') return []
+  const v = predicted as { top?: unknown, candidates?: unknown }
+  if (!Array.isArray(v.candidates)) return []
+  const keyOf = new Map<string, string>((shotNumber === 1 ? SERVE_KEY_BINDINGS : TYPE_KEY_BINDINGS).map(([k, t]) => [t, k]))
+  const seen = new Set<string>()
+  return v.candidates
+    .filter((c): c is { value: string, score: number } => !!c && typeof c === 'object' && typeof (c as { value?: unknown }).value === 'string' && SHOT_TYPE_SET.has((c as { value: string }).value))
+    .map(c => ({ value: c.value as ShotType, score: typeof c.score === 'number' ? c.score : 0 }))
+    .sort((a, b) => b.score - a.score)
+    .filter(c => !seen.has(c.value) && seen.add(c.value))
+    .slice(0, limit)
+    .map(c => ({ key: keyOf.get(c.value) ?? null, type: c.value, score: c.score, top: c.value === v.top }))
 }
 
 export interface KeyContext {

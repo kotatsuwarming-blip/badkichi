@@ -8,9 +8,9 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
 import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
-import type { DraftField, FocusTarget, HitterChoice } from '~/utils/ai-draft/confirm'
+import type { DraftField, FocusTarget, HitterChoice, ShotTypeChoice } from '~/utils/ai-draft/confirm'
 import { scrollFieldIntoView } from '~/utils/annotation/scroll-into-view'
-import { hitterChoices as hitterChoicesOf, scalarOf } from '~/utils/ai-draft/confirm'
+import { hitterChoices as hitterChoicesOf, scalarOf, shotTypeChoices as shotTypeChoicesOf } from '~/utils/ai-draft/confirm'
 
 const props = defineProps<{
   confirm: UseConfirmPassReturn
@@ -93,6 +93,19 @@ function choiceLabel(c: HitterChoice): string {
   const slot = c.slot ? ` (${t(`annotation.confirm.slotName.${c.slot}`)})` : ''
   const mark = c.predicted ? ` ${t('annotation.confirm.predictedMark')}` : ''
   return `${c.key}: ${c.name}${slot}${mark}`
+}
+
+/** 球種の候補 3 つ (VAJ-7c #415)。予測が候補形のときだけ。キーは種別パスと同じ (候補外のキーも今までどおり通る) */
+const shotTypeChoices = computed<ShotTypeChoice[]>(() => {
+  const f = props.confirm.focused.value
+  if (!f || f.field !== 'shot_type' || f.shotNumber === null) return []
+  return shotTypeChoicesOf(props.confirm.focusedField.value?.predicted, f.shotNumber)
+})
+/** 「2: スマッシュ 64% ★AI」 */
+function typeChoiceLabel(c: ShotTypeChoice): string {
+  const key = c.key ? `${c.key}: ` : ''
+  const mark = c.top ? ` ${t('annotation.confirm.predictedMark')}` : ''
+  return `${key}${t(`annotation.shotType.${c.type}`)} ${Math.round(c.score * 100)}%${mark}`
 }
 
 const courtMarker = computed<CourtPoint | null>(() => {
@@ -336,7 +349,20 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         data-testid="correction-box"
       >
         <template v-if="focusedKind === 'type'">
-          {{ t('annotation.confirm.typeHint') }}
+          <div class="flex flex-wrap items-center gap-2">
+            <span>{{ t('annotation.confirm.typeHint') }}</span>
+            <UButton
+              v-for="c in shotTypeChoices"
+              :key="c.type"
+              size="xs"
+              variant="soft"
+              :disabled="confirm.pending.value || c.key === null"
+              :data-testid="`type-choice-${c.type}`"
+              @click="c.key && confirm.inputKey(c.key)"
+            >
+              {{ typeChoiceLabel(c) }}
+            </UButton>
+          </div>
         </template>
         <template v-else-if="focusedKind === 'hitter'">
           <div class="flex flex-wrap items-center gap-2">
