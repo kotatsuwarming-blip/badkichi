@@ -2,14 +2,16 @@
 /**
  * ReviewCandidateCard — ラリー確認の 1 候補の表示と操作 (serve-start-assist REQ-003 / 004 / 005 / 101 / 102 / 107 / 108、NFR-202)
  * 予測 (rule-engine) と検出 (スロット → チーム・左右) を並べ、食い違いを強調する。操作はボタンとキー (NFR-201、キーは親で捕まえる)。
- * 抜けの疑い (SSA-3): 間隔の理由、同じ構え (レット / 2 本抜け)、「抜けを探す」。区間の中身は ReviewSuspicionPanel
+ * 抜けの疑い (SSA-3): 間隔の理由、同じ構え、「抜けを探す」。区間の中身は ReviewSuspicionPanel。
+ * 質問は常に 1 つ (REQ-115 / 116、SSA-14 #369): 段階 1 抜け → 段階 2 左右・サーブ側 → 段階 3 レット。順序は stages.ts
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Team, PlayerId } from '~/utils/rule-engine/types'
 import type { ReviewCandidate } from '~/utils/serve-assist/queue'
 import type { TeamSide, ServeMismatch } from '~/utils/serve-assist/slot'
-import type { GapMeasure, Suspicion, DuplicateSetup } from '~/utils/serve-assist/gaps'
+import type { GapMeasure } from '~/utils/serve-assist/gaps'
+import type { ReviewStage } from '~/utils/serve-assist/stages'
 
 const props = defineProps<{
   candidate: ReviewCandidate
@@ -31,9 +33,8 @@ const props = defineProps<{
   /** 直前の確定サーブからの間隔 (SSA-3) */
   gap: GapMeasure | null
   intervalNote: boolean
-  /** この候補の手前の区間に open な疑い */
-  suspicion: Suspicion | null
-  duplicate: DuplicateSetup | null
+  /** いま出す質問 (REQ-115) */
+  stage: ReviewStage
   /** 疑い区間から選んだ候補を見ている */
   pinned: boolean
 }>()
@@ -50,7 +51,8 @@ const emit = defineEmits<{
   'update:servingTeam': [team: Team]
   'update:override': [value: boolean]
   'findGap': []
-  'twoMissing': []
+  'answerNoGap': []
+  'answerMismatch': [detectionRight: boolean]
 }>()
 
 const { t } = useI18n()
@@ -65,6 +67,19 @@ function fmt(ms: number | null): string {
   const frac = Math.floor((ms % 1000) / 10)
   return `${m}:${String(s).padStart(2, '0')}.${String(frac).padStart(2, '0')}`
 }
+/** 段階 1 の理由 (NFR-202)。重なった疑いを 1 行に */
+const gapReasonText = computed(() => {
+  if (props.stage.kind !== 'gap') return ''
+  const parts: string[] = []
+  for (const r of props.stage.reasons) {
+    if (r === 'interval') {
+      if (props.gap) parts.push(t(props.gap.basis === 'end' ? 'review.gap.reason.intervalEnd' : 'review.gap.reason.interval', { sec: Math.round(props.gap.gapMs / 1000), expected: Math.round(props.gap.expectedMs / 1000) }))
+    } else {
+      parts.push(t(`review.stage.reason.${r}`))
+    }
+  }
+  return parts.join(t('review.stage.reason.sep'))
+})
 function teamSide(ts: TeamSide | null): string {
   if (!ts) return '-'
   return `${t(`record.team.${ts.team}`)} ${t(`review.side.${ts.side}`)}`
@@ -124,70 +139,94 @@ function teamSide(ts: TeamSide | null): string {
       </UBadge>
     </p>
 
-    <p
-      v-if="mismatch !== 'none'"
-      class="mismatch-note"
-      data-testid="mismatch"
-    >
-      {{ t(`review.mismatch.${mismatch}`) }}
-    </p>
+    <!-- 質問は常に 1 つ (REQ-115 / 116、SSA-14 #369)。答えなくても下の主な操作で確定できる -->
     <div
-      v-if="mismatch !== 'none'"
-      class="choice"
+      v-if="stage.kind === 'gap'"
+      class="question"
+      data-testid="stage-gap"
     >
-      <template v-if="mismatch === 'side'">
+      <p class="question-title">
+        {{ t('review.stage.gap.question') }}
+      </p>
+      <p
+        v-if="gapReasonText"
+        class="question-reason"
+        data-testid="stage-reason"
+      >
+        {{ gapReasonText }}
+      </p>
+      <div class="choice">
+        <UButton
+          size="sm"
+          color="warning"
+          :variant="stage.defaultAnswer === 'look' ? 'solid' : 'outline'"
+          icon="i-lucide-search"
+          :disabled="!gap"
+          data-testid="stage-look"
+          @click="emit('findGap')"
+        >
+          {{ t('review.stage.gap.look') }} <kbd>G</kbd>
+          <small v-if="stage.defaultAnswer === 'look'">({{ t('review.stage.default') }})</small>
+        </UButton>
+        <UButton
+          size="sm"
+          :variant="stage.defaultAnswer === 'none' ? 'solid' : 'outline'"
+          data-testid="stage-no-gap"
+          @click="emit('answerNoGap')"
+        >
+          {{ t('review.stage.gap.none') }} <kbd>N</kbd>
+          <small v-if="stage.defaultAnswer === 'none'">({{ t('review.stage.default') }})</small>
+        </UButton>
+      </div>
+    </div>
+    <div
+      v-else-if="stage.kind === 'mismatch' && stage.mismatch === 'side'"
+      class="question"
+      data-testid="stage-side"
+    >
+      <p class="question-title">
+        {{ t('review.stage.side.question', { expected: teamSide(expected), detected: teamSide(detected) }) }}
+      </p>
+      <div class="choice">
         <UButton
           size="sm"
           :variant="override ? 'outline' : 'solid'"
           data-testid="prediction-right"
-          @click="emit('update:override', false)"
+          @click="emit('answerMismatch', false)"
         >
-          {{ t('review.mismatch.predictionRight') }}
+          {{ t('review.mismatch.predictionRight') }} <kbd>1</kbd>
         </UButton>
         <UButton
           size="sm"
           :variant="override ? 'solid' : 'outline'"
           data-testid="detection-right"
-          @click="emit('update:override', true)"
+          @click="emit('answerMismatch', true)"
         >
-          {{ t('review.mismatch.detectionRight') }}
+          {{ t('review.mismatch.detectionRight') }} <kbd>2</kbd>
         </UButton>
-      </template>
-      <UButton
-        size="sm"
-        variant="outline"
-        color="warning"
-        icon="i-lucide-search"
-        :disabled="!gap"
-        data-testid="detection-right-missing"
-        @click="emit('findGap')"
-      >
-        {{ t('review.gap.detectionRightMissing') }} <kbd>G</kbd>
-      </UButton>
+      </div>
     </div>
-
-    <!-- 間隔 (REQ-102) と同じ構え (REQ-107)。なぜ疑うかを文言で (NFR-202) -->
-    <UAlert
-      v-if="suspicion"
-      color="warning"
-      variant="soft"
-      icon="i-lucide-alert-triangle"
-      :title="t('review.gap.heading')"
-      :description="t(suspicion.reason.key, suspicion.reason.params)"
-      data-testid="gap-suspicion"
+    <div
+      v-else-if="stage.kind === 'mismatch'"
+      class="question"
+      data-testid="stage-team"
     >
-      <template #actions>
-        <UButton
-          size="xs"
-          color="warning"
-          variant="outline"
-          data-testid="find-gap"
-          @click="emit('findGap')"
-        >
-          {{ t('review.gap.find') }} <kbd>G</kbd>
-        </UButton>
-      </template>
-    </UAlert>
+      <p class="question-title">
+        {{ t('review.stage.team.question') }}
+      </p>
+      <p class="question-reason">
+        {{ t('review.mismatch.team') }}
+      </p>
+    </div>
+    <div
+      v-else-if="stage.kind === 'let'"
+      class="question"
+      data-testid="stage-let"
+    >
+      <p class="question-title">
+        {{ t('review.stage.let.note') }}
+      </p>
+    </div>
     <p
       v-else-if="intervalNote && gap"
       class="interval-note"
@@ -195,38 +234,6 @@ function teamSide(ts: TeamSide | null): string {
     >
       {{ t('review.gap.intervalNote', { sec: Math.round(gap.gapMs / 1000) }) }}
     </p>
-
-    <div
-      v-if="duplicate"
-      class="duplicate"
-      data-testid="duplicate"
-    >
-      <p class="mismatch-note">
-        {{ t('review.gap.duplicate.note') }}
-      </p>
-      <div class="choice">
-        <UButton
-          size="sm"
-          :variant="duplicate.defaultChoice === 'let' ? 'solid' : 'outline'"
-          :disabled="disabled || pending"
-          data-testid="duplicate-let"
-          @click="emit('let')"
-        >
-          {{ t('review.gap.duplicate.let') }}
-          <small v-if="duplicate.defaultChoice === 'let'">({{ t('review.gap.duplicate.default') }})</small>
-        </UButton>
-        <UButton
-          size="sm"
-          color="warning"
-          :variant="duplicate.defaultChoice === 'two_missing' ? 'solid' : 'outline'"
-          data-testid="duplicate-two-missing"
-          @click="emit('twoMissing')"
-        >
-          {{ t('review.gap.duplicate.twoMissing') }}
-          <small v-if="duplicate.defaultChoice === 'two_missing'">({{ t('review.gap.duplicate.default') }})</small>
-        </UButton>
-      </div>
-    </div>
 
     <div class="team-choice">
       <span class="label">{{ t('review.servingTeam.label') }}</span>
@@ -297,26 +304,51 @@ function teamSide(ts: TeamSide | null): string {
     </div>
 
     <div class="actions">
-      <UButton
-        color="primary"
-        icon="i-lucide-check"
-        :disabled="disabled || pending"
-        :loading="pending"
-        data-testid="confirm"
-        @click="emit('confirm')"
-      >
-        {{ t('review.buttons.confirm') }} <kbd>Enter</kbd>
-      </UButton>
-      <UButton
-        color="neutral"
-        variant="outline"
-        icon="i-lucide-redo-dot"
-        :disabled="disabled || pending"
-        data-testid="let"
-        @click="emit('let')"
-      >
-        {{ t('review.buttons.let') }} <kbd>C</kbd>
-      </UButton>
+      <!-- 段階 3 (REQ-115-4): 主な操作が「レットとして確定」に変わる。質問が出ている間の Enter は既定の答え、Shift+Enter はいつでもサーブとして確定 (REQ-116) -->
+      <template v-if="stage.kind === 'let'">
+        <UButton
+          color="primary"
+          icon="i-lucide-redo-dot"
+          :disabled="disabled || pending"
+          :loading="pending"
+          data-testid="let"
+          @click="emit('let')"
+        >
+          {{ t('review.stage.let.confirmLet') }} <kbd>Enter</kbd>
+        </UButton>
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-check"
+          :disabled="disabled || pending"
+          data-testid="confirm"
+          @click="emit('confirm')"
+        >
+          {{ t('review.stage.let.confirmServe') }} <kbd>Shift+Enter</kbd>
+        </UButton>
+      </template>
+      <template v-else>
+        <UButton
+          color="primary"
+          icon="i-lucide-check"
+          :disabled="disabled || pending"
+          :loading="pending"
+          data-testid="confirm"
+          @click="emit('confirm')"
+        >
+          {{ t('review.buttons.confirm') }} <kbd>{{ stage.kind === 'none' ? 'Enter' : 'Shift+Enter' }}</kbd>
+        </UButton>
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-redo-dot"
+          :disabled="disabled || pending"
+          data-testid="let"
+          @click="emit('let')"
+        >
+          {{ t('review.buttons.let') }} <kbd>C</kbd>
+        </UButton>
+      </template>
       <UButton
         color="error"
         variant="outline"
@@ -355,7 +387,9 @@ function teamSide(ts: TeamSide | null): string {
 .facts dd.mismatch { color: var(--ui-color-warning-600, #b45309); font-weight: 600; }
 .mismatch-note { color: var(--ui-color-warning-600, #b45309); font-size: 0.875rem; }
 .interval-note, .pinned-note { font-size: 0.75rem; color: var(--ui-text-muted); }
-.duplicate { display: flex; flex-direction: column; gap: 0.25rem; }
+.question { display: flex; flex-direction: column; gap: 0.375rem; padding: 0.5rem 0.75rem; border-left: 3px solid var(--ui-color-warning-500, #f59e0b); background: var(--ui-bg-elevated); border-radius: 0.25rem; }
+.question-title { font-weight: 600; }
+.question-reason { font-size: 0.8125rem; color: var(--ui-text-muted); }
 .choice { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .team-choice { display: flex; flex-direction: column; gap: 0.25rem; }
 .team-choice .label { font-size: 0.875rem; color: var(--ui-text-muted); }
