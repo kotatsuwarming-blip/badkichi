@@ -391,3 +391,15 @@ Preview 側の環境変数は Vercel が次のデプロイから反映する。�
 - 契約 v1 への追加 (版は 1 のまま): `segments[].slot_players` (任意)、`features/tracks.parquet` (`FEATURE_FILE_NAMES` に追加 = 署名 PUT が 1 本増えるだけ)、draft v1 の shot に補助項目 `hit_slot` (`server_slot` と同じ形)。
 - **補助項目** (設計に無かった実装の差分): `hit_slot` をそのまま `ai_predictions` に足すと `ai_draft_field_states` に出て、一括確認が `ai_draft_apply_current_value('shot', …, 'hit_slot')` で「unknown shot field」の例外になり、未確認も 0 にならない。そこで migration `20261227170000` で状態の導出から補助項目を除き、列への適用を no-op にした (関数の CREATE OR REPLACE だけ。GRANT / RLS は変えない)。本体側の一覧は `AUX_SHOT_FIELDS` (`app/utils/ai-draft/draft-json.ts`)。確認モード (`buildRallyDrafts`) も同じ一覧で弾く。評価 (VAJ-4e) は `ai_predictions` の `shot_candidate` 行を anchor (rally_id + shot_number) で shots に結合して読む。
 
+
+## 実装での差分 (VAJ-7b #414、2026-12-28) 🔵 — 2 段目が球種の候補 3 つを出す (ワーカー側)
+
+設計 [shot-type-draft.md](shot-type-draft.md) §3 の実装。本体のコード変更は無し (契約・取り込みは変えない。確認モードの候補ボタンは VAJ-7c #415)。
+
+- **ワーカー** (badkichi-ai、版 `badkichi-ai@2026-12-28f+2026-12-28-st1`、Modal `dev` に配備済み): `badkichi_worker/shot_type.py` (特徴量の定義 `features_for_rally` を学習と推論で共有、`ShotTypeModel`、`shot_type_drafts`)。`run_job.run_shots` で打刻 → 打者のあとに呼び、shot の `shot_type` を `{ top, candidates: 上位 3 つ }` + 行の `score` = 1 位の確率 + `meta.model` (`serve_table` / `with_pos` / `no_pos`) + `meta.features` で出す。`BADKICHI_SHOT_TYPE=0` で止まる。モデルが無い・失敗したら球種を出さないだけ (2 段目は失敗にしない)。
+- **位置の出所**: `hitter.PoseTracks.foot_cy_at` (打者と見た追跡の、打刻 ±3 フレームの足元のコート座標 cy の中央値) を `hitter_for_segments(positions_out=…)` で受け取り、ネットからの距離 0〜0.5 に直す (`|cy| / 13.4`。学習側は人の打点 `|hit_y − 0.5|`)。打者が決まらないラリー・打は位置なしのモデル。
+- **学習**: `export_training.py --shot-labels` が人手の球種ラベルを `train/shot_labels/<日付>.json` に書き出し (dev 1,203 打、4 試合)、`train_shot_type.py --out models/<版> --holdout-match 南区` が位置あり / なしの 2 本を **1 つの pickle** `shot_type_clf.pkl` に入れる (設計は 2 ファイルだったが、Modal の同梱が `*_no*.pkl` を除くので 1 ファイルに。held-out 版 `shot_type_clf_no南区.pkl` はその規則で同梱されない)。記録は `shot_type_manifest.json`。
+- **版**: `models/2026-12-28-st1/` = champion `2026-12-27-p1` の pkl をコピー + `shot_type_clf.pkl`。1 段目と音の分類器は変えていない。
+- **数字** (学習時、試合を 1 つ抜く交差検証 995 打): 位置あり 1 位 62.0% / 3 候補 89.0%、位置なし 36.1% / 66.2%。南区 602 打を外して測った held-out: 59.6% / 86.7% (位置あり)。
+- **dev での確認**: 戸塚区ミックス 古武あすかVS大嶋坂井 セット 1 (30 ラリー) で 2 段目を再実行 (ジョブ `618021b5`、33 秒)。224 打すべてに球種の下書き (サーブ 30 = 固定表、位置あり 80、位置なし 114)。確認モードの種別の行に「予測: serve_short 88% / drive 64% / push 97% / drop 53% (低確信度の色)」が出た。top の分布: smash 46、serve_short 30、push 24、drop 19。
+- **manifest**: `features/manifest.json` の extractors に `shot_type` を追加。
