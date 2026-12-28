@@ -392,3 +392,17 @@ Ignored Build Step (`ignoreCommand`) は採らない: Vercel の文書に「取�
 
 **人が残す点**: マージ直後に Vercel の Deployments で (1) main の本番配備が作られること、(2) 次の feature / fix / docs の push で配備が作られないこと、を確かめる。
 もし main の配備が作られなければ `"**": false` を外して `"feature/**": false, "fix/**": false, "docs/**": false, "feat/**": false, "chore/**": false, "dependabot/**": false` の形に戻す。
+
+## 追補 (2026-12-28): 積み重ね PR は draft で開き、base を main に付け替えるまでマージできないようにする (HARNESS-15、#404)
+
+**何が起きたか**: 決定 4 の積み重ね PR (#374 / #375 / #384) は base が依存先の枝 (#311 / #376 の枝) だった。人が依存先と積み重ねた PR を数分の間に続けてマージしたため、実行係が `gh pr edit --base main` で付け替える前にマージされ、変更は**依存先の枝に**入って main に届かなかった (Issue も閉じなかった)。同じ枝から main へ出し直して回収した (#399 / #400、inbox #401)。`merge:auto` の積み重ね PR なら、依存先を待たずに CI が緑になった時点で依存先の枝にマージされるので、もっと悪い。
+
+**決定**:
+
+1. 積み重ね PR は **draft で開く** (`gh pr create --draft`)。draft の間は人はマージを押せず、自動マージも有効にできない。本文の冒頭に「依存先 #n のマージ後、実行係が base を main に付け替えて draft を外すまでマージしないでください」と書く。`merge:auto` のラベルは付けるが、`gh pr merge --auto` は付け替えのあとで打つ。
+2. 実行係は毎周の手順 0 で、自分の open な PR のうち base が main 以外のものを見て、base の枝の PR がマージ済みなら **`gh pr edit --base main` → `gh pr ready` → (merge:auto なら) `gh pr merge --auto --merge`** の順で付け替える。`ready_for_review` で CI が base = main に対して走り直す (ci.yml の `types` に追加)。
+3. CI の merge-gate は base が main 以外なら赤にして理由を出す (二次の防ぎ。base の枝に保護は無いので赤だけでは止まらないが、人の目に入る)。
+
+**選ばなかった案**: GitHub の「Automatically delete head branches」(依存先のマージで枝が消え、GitHub が積み重ね PR の base を main に自動で付け替える) は、設定の変更が人の操作で、`dev` への直接マージの運用で枝が残る前提が崩れるので、人が望めば入れる (入れても 1〜3 と両立する)。merge queue は決定 9 のとおり Organization 移行後。
+
+**影響**: `/next-task` 手順 0・1・4、`.github/workflows/ci.yml` (merge-gate の最初の step と `types`)。人は積み重ね PR を見ても draft が外れるまで待てばよい。
