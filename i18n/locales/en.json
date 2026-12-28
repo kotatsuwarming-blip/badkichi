@@ -580,6 +580,9 @@
       },
       "confirmAll": "Confirm this rally",
       "rejectAll": "Reject this rally",
+      "candidateHint": "If this candidate is not a real shot, rejecting it keeps bulk confirm from creating a row (it is kept as a negative example)",
+      "rejectCandidate": "No such shot",
+      "rejectCandidatesAfter": "No shots from here on",
       "rejected": "Rejected. You can re-enter it from the Outcome pass",
       "goQuick": "Re-enter in the Outcome pass",
       "prevRally": "Previous rally",
@@ -606,6 +609,7 @@
       "keyList": {
         "enter": "Enter: confirm the rally and move on",
         "x": "X: reject the rally",
+        "minus": "- / Shift + -: reject the focused shot candidate / all candidates from here on (row-less candidates only)",
         "arrows": "↑ ↓: move between fields",
         "tab": "Tab: next low-confidence field",
         "nb": "N / B: next / previous rally",

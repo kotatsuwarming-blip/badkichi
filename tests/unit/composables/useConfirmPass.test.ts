@@ -154,6 +154,35 @@ describe('useConfirmPass', () => {
     expect(pass.currentRally.value?.id).toBe('r1')
   })
 
+  it('焦点がショット候補のとき「このショットは無い」は候補の全項目に rejected を 1 回の resolve で書き、その場に留まる (ADL-7 #296)。候補以外では何もしない', async () => {
+    const state = { rows: [
+      row('shot', 's1', 'shot_type'),
+      row('shot_candidate', 'c3', 'timestamp_ms', { predicted_value: 3000 }),
+      row('shot_candidate', 'c3', 'shot_type'),
+      row('shot_candidate', 'c4', 'timestamp_ms', { predicted_value: 4000 })
+    ] }
+    const { pass, io, tick } = setup(state)
+    vi.mocked(io.fetchAnchors).mockResolvedValue([{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3 }, { candidateId: 'c4', rallyId: 'r1', shotNumber: 4 }])
+    await pass.load()
+    pass.start()
+    expect(pass.canRejectCandidate.value).toBe(false) // 焦点は s1.shot_type
+    await pass.rejectCandidate(false)
+    expect(io.resolve).not.toHaveBeenCalled()
+
+    // 先頭は手入力のラリー行 (ADL-14) なので添字で数えず c3.timestamp_ms を探す
+    const c3 = pass.targets.value.findIndex(t => t.targetId === 'c3' && t.field === 'timestamp_ms')
+    pass.focusAt(c3)
+    expect(pass.canRejectCandidate.value).toBe(true)
+    tick(700)
+    await pass.rejectCandidate(true) // ここから後は無い: c3 の 2 項目 + c4 の 1 項目
+    expect(io.resolve).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(io.resolve).mock.calls[0]![0].map(i => [i.target_id, i.field, i.kind, i.lead_time_ms])).toEqual([
+      ['c3', 'timestamp_ms', 'rejected', 700], ['c3', 'shot_type', 'rejected', 0], ['c4', 'timestamp_ms', 'rejected', 0]
+    ])
+    expect(pass.currentRally.value?.id).toBe('r1')
+    expect(pass.focusIndex.value).toBe(c3)
+  })
+
   it('フレーム送りは時刻の項目だけ。確定で corrected を書く', async () => {
     const state = { rows: [row('shot', 's1', 'timestamp_ms', { predicted_value: 1000 }), row('shot', 's1', 'shot_type')] }
     const { pass, io } = setup(state)

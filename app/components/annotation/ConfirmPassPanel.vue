@@ -298,6 +298,37 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         </template>
       </div>
 
+      <!-- 焦点がショット候補 (行なし) のとき: 候補単位の却下 (ADL-7 #296、REQ-005 追補) -->
+      <div
+        v-if="confirm.canRejectCandidate.value"
+        class="flex flex-wrap items-center gap-2 rounded border border-dashed border-warning-300 p-2 text-sm dark:border-warning-700"
+        data-testid="candidate-reject-box"
+      >
+        <span class="text-xs opacity-80">{{ t('annotation.confirm.candidateHint') }}</span>
+        <UButton
+          size="xs"
+          color="warning"
+          variant="outline"
+          icon="i-lucide-minus"
+          :disabled="confirm.pending.value"
+          data-testid="reject-candidate"
+          @click="confirm.rejectCandidate(false)"
+        >
+          {{ t('annotation.confirm.rejectCandidate') }} (-)
+        </UButton>
+        <UButton
+          size="xs"
+          color="warning"
+          variant="outline"
+          icon="i-lucide-scissors-line-dashed"
+          :disabled="confirm.pending.value"
+          data-testid="reject-candidates-after"
+          @click="confirm.rejectCandidate(true)"
+        >
+          {{ t('annotation.confirm.rejectCandidatesAfter') }} (Shift + -)
+        </UButton>
+      </div>
+
       <!-- 焦点の項目の訂正手段 (REQ-013) -->
       <div
         v-if="focusedKind"
@@ -403,7 +434,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         data-testid="key-list"
       >
         <li
-          v-for="k in ['enter', 'x', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
+          v-for="k in ['enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
           :key="k"
         >
           {{ t(`annotation.confirm.keyList.${k}`) }}

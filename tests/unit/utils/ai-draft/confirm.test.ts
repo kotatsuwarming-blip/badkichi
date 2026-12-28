@@ -6,7 +6,7 @@ import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
   buildRallyDrafts, confirmProgress, focusTargets, hitterChoices, isLowConfidence, keyToCorrection,
-  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, scalarOf, serverFixups, stepFrames
+  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
 } from '~/utils/ai-draft/confirm'
 
 function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
@@ -116,6 +116,38 @@ describe('stepFrames / scalarOf', () => {
     expect(scalarOf({ top: 'smash', candidates: [] })).toBe('smash')
     expect(scalarOf({ x: 0.5, y: 0.25 })).toBe('(0.50, 0.25)')
     expect(scalarOf(null)).toBeNull()
+  })
+})
+
+describe('rejectCandidateItems: ショット候補を「無い」とする却下 (ADL-7 #296、REQ-005 追補)', () => {
+  // 候補 3 / 4 / 5 打目 (4 打目は 1 項目が却下済み)
+  const anchors3: CandidateAnchor[] = [
+    { candidateId: 'c3', rallyId: 'r1', shotNumber: 3 }, { candidateId: 'c4', rallyId: 'r1', shotNumber: 4 }, { candidateId: 'c5', rallyId: 'r1', shotNumber: 5 }
+  ]
+  const rows3: FieldStateRow[] = [
+    row({ target_type: 'shot_candidate', target_id: 'c3', field: 'timestamp_ms' }),
+    row({ target_type: 'shot_candidate', target_id: 'c3', field: 'shot_type', state: 'corrected', resolution_kind: 'corrected', resolved_value: 'drop' }),
+    row({ target_type: 'shot_candidate', target_id: 'c4', field: 'timestamp_ms', state: 'rejected', resolution_kind: 'rejected' }),
+    row({ target_type: 'shot_candidate', target_id: 'c4', field: 'shot_type' }),
+    row({ target_type: 'shot_candidate', target_id: 'c5', field: 'timestamp_ms' }),
+    row({ target_type: 'shot', target_id: 's1', field: 'shot_type' })
+  ]
+  const draft = buildRallyDrafts(rows3, anchors3, shots).get('r1')!
+  const at = (id: string, n: number) => ({ targetType: 'shot_candidate' as const, targetId: id, field: 'timestamp_ms', shotNumber: n })
+
+  it('焦点の候補の全項目 (訂正済みも含む、却下済みは除く) に rejected。lead_time は先頭だけ', () => {
+    const items = rejectCandidateItems(draft, at('c3', 3), { through: false, leadTimeMs: 1200 })
+    expect(items.map(i => [i.target_id, i.field, i.kind, i.value, i.lead_time_ms])).toEqual([
+      ['c3', 'timestamp_ms', 'rejected', null, 1200], ['c3', 'shot_type', 'rejected', null, 0]
+    ])
+    expect(items[0]!.prediction_id).toBe('p-c3-timestamp_ms')
+  })
+
+  it('「ここから後は無い」は以降の候補も (却下済みの項目は飛ばす)。既存の shot 行は対象外、焦点が候補でなければ空', () => {
+    const items = rejectCandidateItems(draft, at('c4', 4), { through: true, leadTimeMs: 300 })
+    expect(items.map(i => `${i.target_id}.${i.field}`)).toEqual(['c4.shot_type', 'c5.timestamp_ms'])
+    expect(rejectCandidateItems(draft, { targetType: 'shot', targetId: 's1', field: 'shot_type', shotNumber: 1 }, { through: true, leadTimeMs: 0 })).toEqual([])
+    expect(rejectCandidateItems(null, at('c3', 3), { through: false, leadTimeMs: 0 })).toEqual([])
   })
 })
 

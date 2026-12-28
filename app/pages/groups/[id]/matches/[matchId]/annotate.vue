@@ -459,6 +459,10 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
     case 'KeyF':
       void confirmPass.commitFrame()
       return true
+    case 'Minus': // ADL-7 #296: 焦点のショット候補を「無い」に (Shift で以降の候補も)。候補以外では何もしない
+      if (!confirmPass.canRejectCandidate.value) return false
+      void confirmPass.rejectCandidate(event.shiftKey)
+      return true
     default: {
       const key = codeToKey(event.code)
       if (key === null || !confirmPass.peekKey(key)) return false // 焦点の項目の訂正にならないキーは止めない
