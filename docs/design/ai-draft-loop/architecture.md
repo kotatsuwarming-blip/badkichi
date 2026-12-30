@@ -154,7 +154,7 @@ shot 行の生成と候補の写しはラリーの一括確認 `confirm_rally_dr
 
 ## 確認モード (ADL-3) / 統計 (ADL-4)
 
-既存の `annotate.vue` に 4 つ目のモードを足す。UI 設計は ADL-3 の `ui-design.md`。統計は `stats_annotation_coverage`
+既存の `annotate.vue` に 4 つ目のモードを足す。UI 設計は ADL-3 の `ui-design.md`。 2 段構え (段 1 ラリー → 段 2 時刻だけ → 作り直し → 段 3 球種、作者決定 2026-12-30) は ADL-21 の [two-pass-confirm.md](two-pass-confirm.md) (REQ-036〜041)。統計は `stats_annotation_coverage`
 と同じ位置に未確認割合を出す。本書では範囲の確認のみ。
 
 ## 技術的制約と運用 🔵
