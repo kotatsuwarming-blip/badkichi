@@ -53,6 +53,7 @@ const confirmPass = useConfirmPass({
   reload: session.load,
   insertShot: (rallyId, position, ms) => session.insertShotAfter(rallyId, position, ms),
   deleteShot: shotId => session.deleteShotAt(shotId),
+  restoreShot: (shotId, rallyId, shotNumber) => session.restoreShotAt(shotId, rallyId, shotNumber),
   io: createConfirmIo(useSupabaseClient(), matchId)
 })
 /** モードバーの進捗: 3 パス + 確認 (下書きのあるラリーのうち確認済み) */
@@ -477,6 +478,10 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
     case 'KeyF':
       void confirmPass.commitFrame()
       return true
+    case 'Backspace': // ADL-25 #439: 却下の取り消し (焦点が却下済みならその候補、そうでなければ直前の − / X)
+      if (!confirmPass.canUndoReject.value) return true // 確認モードでは他の取り消しは無い (追記のみ)
+      void confirmPass.undoReject()
+      return true
     case 'KeyA': // ADL-22 #432: 現在のフレームにショットを足す (段 2 / 全部)。A は球種キーに無い
       if (!confirmPass.canAddShot.value) return false
       void addShotAtCurrentFrame()
@@ -736,6 +741,7 @@ onBeforeUnmount(() => {
             @go-quick="goQuickFromConfirm"
             @refine="onRefine"
             @add-shot="addShotAtCurrentFrame"
+            @undo-reject="() => confirmPass.undoReject()"
           />
           <AnnotationPositionPassPanel
             v-else

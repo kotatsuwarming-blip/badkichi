@@ -171,3 +171,12 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - A (`addShotAt`): 焦点がヒントなら時刻順の位置に行を足し、同じ resolve でヒントに corrected (値 = 足した時刻) を書く → ヒントは消える。← → で合わせた F も同じ (`commitFrame` がヒントなら `addShotAt`)。− は従来どおり候補の却下 (rejected)。
 - 一括確認 (`confirm_rally_drafts`) は timestamp_ms を持つ候補だけ行にする。`stats_draft_unconfirmed` の shot_candidates にヒントは数えない (migration 20261231120000)。
 - テスト: unit (`confirm.test.ts` ヒントの群・数・焦点、`useConfirmPass.test.ts` F でヒントを行に)、integration TC-ADL2-18。
+
+## 実装での差分 (ADL-25 #439、2026-12-31) — 却下の取り消し (Backspace) 🔵
+
+作者の報告「間違えた却下操作を取り消したい。ができない」。追記のみの原則 (ADR-020 §2) は保ち、ADL-5 の `void` (最新が void なら draft と同じ) を使う。
+
+- `useConfirmPass.undoReject()` (Backspace、パネルの「却下を取り消す」): **1.** この画面で行った直前の却下操作 (− / Shift+− / X) があればそれを戻す: 却下した項目に void を追記し、− で消した行は `session.restoreShotAt` (以降の行を後ろから +1 して場所を空け、`deleted_at = NULL` と元の打順) で復元。操作の記録は画面の中だけ (再読込で消える)。**2.** 無ければ焦点が却下済みの項目を戻す: 候補ならその全項目、行の項目ならその項目だけ void。
+- X (一括却下) の記録は、却下の前後で rejected になった項目の差分 (元から却下だった項目は戻さない)。
+- 確定 (confirmed / corrected) の取り消しは引き続き無い (keyList.undo の文言)。
+- テスト: `useConfirmPass.test.ts` (− → Backspace で void + 復元、焦点の却下済み候補、X → Backspace の差分)。

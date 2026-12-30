@@ -22,6 +22,8 @@ export interface UseAnnotationSaveReturn {
   updateShotNumber: (shotId: string, shotNumber: number) => Promise<ActionResult<true>>
   insertShotRow: (rallyId: string, shotNumber: number, videoTimestampMs: number | null) => Promise<ActionResult<string>>
   deleteShotRow: (shotId: string) => Promise<ActionResult<true>>
+  /** 論理削除を戻す (deleted_at = NULL、打順も戻す)。確認モードの却下の取り消し (ADL-25 #439) */
+  restoreShotRow: (shotId: string, shotNumber: number) => Promise<ActionResult<true>>
   pending: Ref<boolean>
   lastError: Ref<unknown>
 }
@@ -118,12 +120,21 @@ export function useAnnotationSave(): UseAnnotationSaveReturn {
     return toResult(error)
   }
 
+  async function restoreShot(shotId: string, shotNumber: number): Promise<ActionResult<true>> {
+    const { error } = await client
+      .from('shots')
+      .update({ deleted_at: null, shot_number: shotNumber })
+      .eq('id', shotId)
+    return toResult(error)
+  }
+
   return {
     saveShotPatch: (shotId, patch) => enqueue(() => updateShot(shotId, toShotRow(patch))),
     saveRallyPatch: (rallyId, patch) => enqueue(() => updateRally(rallyId, toRallyRow(patch))),
     updateShotNumber: (shotId, shotNumber) => enqueue(() => updateShot(shotId, { shot_number: shotNumber })),
     insertShotRow: (rallyId, shotNumber, videoTimestampMs) => enqueue(() => insertShot(rallyId, shotNumber, videoTimestampMs)),
     deleteShotRow: shotId => enqueue(() => deleteShot(shotId)),
+    restoreShotRow: (shotId, shotNumber) => enqueue(() => restoreShot(shotId, shotNumber)),
     pending,
     lastError
   }
