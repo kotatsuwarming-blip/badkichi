@@ -151,10 +151,11 @@ describe('useConfirmPass', () => {
     expect(pass.targets.value).toEqual([{ targetType: 'shot', targetId: 's2', field: 'timestamp_ms', shotNumber: 2 }])
   })
 
-  it('A (addShotAt): 候補が残っていれば先に p_fields = [] で行にし、時刻順の位置に行を足して prediction_id = null の corrected を書き、足した行の時刻に焦点を置く (ADL-22 #432、REQ-037)', async () => {
-    // r1: s1 (1000 ms) / s2 (2000 ms) の行と、3 打目の候補 c3 (3000 ms、行なし)
+  it('A (addShotAt): 候補が残っていれば先に p_fields = [] で行にし、焦点のショットの次の打順に行を足して prediction_id = null の corrected を書き、足した行の時刻に焦点を置く (ADL-22 #432、ADL-24 #437、REQ-037)', async () => {
+    // r1: s1 (1000 ms) / s2 (2000 ms) の行と、3 打目の候補 c3 (3000 ms、行なし)。ラリー属性 end_ms も段 2 の焦点になる
     const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
       rows: [
+        row('rally', 'r1', 'end_ms', { predicted_value: 5000 }),
         row('shot', 's1', 'timestamp_ms', { predicted_value: 1000, state: 'confirmed', resolution_kind: 'confirmed' }),
         row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 }),
         row('shot_candidate', 'c3', 'timestamp_ms', { predicted_value: 3000 })
@@ -184,7 +185,8 @@ describe('useConfirmPass', () => {
     pass.setPass('time')
     pass.start()
     expect(pass.canAddShot.value).toBe(true)
-    await pass.addShotAt(2500) // 2 打目 (2000) と 3 打目 (3000) の間
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's2')) // 焦点は 2 打目 (段 2 は終了時刻も含むので先頭はラリー属性)
+    await pass.addShotAt(2500) // 焦点 (2 打目) の次 = 3 打目に
     expect(io.confirmRally).toHaveBeenCalledWith('r1', 0, [])
     expect(deps.insertShot).toHaveBeenCalledWith('r1', 2, 2500)
     expect(io.resolve).toHaveBeenCalledWith([{ prediction_id: null, target_type: 'shot', target_id: 'new', field: 'timestamp_ms', kind: 'corrected', value: 2500, lead_time_ms: 0 }])
@@ -192,10 +194,14 @@ describe('useConfirmPass', () => {
     expect(pass.focused.value).toEqual({ targetType: 'shot', targetId: 'new', field: 'timestamp_ms', shotNumber: 3 })
     expect(pass.currentDraft.value?.shots.map(g => `${g.kind}:${g.shotNumber}:${g.targetId}`)).toEqual(['shot:1:s1', 'shot:2:s2', 'shot:3:new', 'shot:4:s3'])
 
-    // 候補が無ければ行にする呼び出しは無い。段 3 では足せない
+    // 候補が無ければ行にする呼び出しは無い。時刻が前でも焦点 (3 打目 new) の次 = 4 打目に入る (ADL-24: 末尾にも足せる)
     vi.mocked(io.confirmRally).mockClear()
-    await pass.addShotAt(500) // 先頭へ
+    await pass.addShotAt(500)
     expect(io.confirmRally).not.toHaveBeenCalled()
+    expect(deps.insertShot).toHaveBeenLastCalledWith('r1', 3, 500)
+    // 焦点がショットでない (ラリー属性) ときだけ時刻順の位置
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetType === 'rally'))
+    await pass.addShotAt(500)
     expect(deps.insertShot).toHaveBeenLastCalledWith('r1', 0, 500)
     pass.setPass('type')
     expect(pass.canAddShot.value).toBe(false)

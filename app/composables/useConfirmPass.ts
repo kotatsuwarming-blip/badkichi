@@ -356,6 +356,9 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     const rally = currentRally.value
     if (!rally || !currentDraft.value || !canAddShot.value) return
     noteActivity()
+    // ADL-24 #437 (作者の報告 2026-12-31): 焦点がショットなら、その次の打順に足す (4 打目で押せば 5 打目)。時刻順だと同じ時刻の前後が決まらず末尾に足せない
+    const f = focused.value
+    const afterShot = f && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? f.shotNumber : null
     let position = -1
     await run(async () => {
       if (currentDraft.value?.shots.some(g => g.kind === 'candidate')) {
@@ -364,7 +367,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
       }
       const d = drafts.value.get(rally.id)
       const rows = [...deps.shotsOf(rally.id)].sort((x, y) => x.shotNumber - y.shotNumber)
-      position = shotInsertPosition(rows.map(s => ({ timeMs: shotTimeMs(s, d) })), ms)
+      position = afterShot ?? shotInsertPosition(rows.map(s => ({ timeMs: shotTimeMs(s, d) })), ms)
       const ok = await deps.insertShot(rally.id, position, ms)
       if (!ok) throw new Error('insert_shot_failed')
       const added = deps.shotsOf(rally.id).find(s => s.shotNumber === position + 1)
