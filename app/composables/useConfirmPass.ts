@@ -365,7 +365,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     const after = f && !hint && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? { id: f.targetId, shotNumber: f.shotNumber } : null
     let addedId: string | null = null
     await run(async () => {
-      if (currentDraft.value?.shots.some(g => g.kind === 'candidate')) {
+      if (currentDraft.value?.shots.some(g => g.kind === 'candidate' && !g.hint)) { // ヒントは行にならない候補なので数えない (ML-16)
         await deps.io.confirmRally(rally.id, 0, [])
         await Promise.all([deps.reload(), load()])
       }

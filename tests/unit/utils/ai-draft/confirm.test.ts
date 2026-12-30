@@ -207,6 +207,33 @@ describe('rejectCandidateItems: ショット候補を「無い」とする却下
   })
 })
 
+describe('軌跡のヒント (hint_ms の shot_candidate、ML-16 #435)', () => {
+  const anchorsH: CandidateAnchor[] = [
+    { candidateId: 'c2', rallyId: 'r1', shotNumber: 2 }, { candidateId: 'h1', rallyId: 'r1', shotNumber: 101 }, { candidateId: 'h2', rallyId: 'r1', shotNumber: 102 }
+  ]
+  const rowsH: FieldStateRow[] = [
+    row({ target_type: 'shot', target_id: 's1', field: 'timestamp_ms', score: 0.9 }),
+    row({ target_type: 'shot_candidate', target_id: 'c2', field: 'timestamp_ms', score: 0.9 }),
+    row({ target_type: 'shot_candidate', target_id: 'h1', field: 'hint_ms', predicted_value: 2500, score: 0.2 }),
+    row({ target_type: 'shot_candidate', target_id: 'h2', field: 'hint_ms', predicted_value: 3000, score: 0.2, state: 'corrected', resolution_kind: 'corrected', resolved_value: 3000 })
+  ]
+  const d = buildRallyDrafts(rowsH, anchorsH, [{ id: 's1', rallyId: 'r1', shotNumber: 1 }]).get('r1')!
+
+  it('ヒントは候補の群 (hint = true、低確信度) として末尾に出る。行にした (corrected) ヒントは消える。未確認・低確信度の数には入れない', () => {
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}:${g.hint ? 'hint' : ''}`)).toEqual(['shot:1:', 'candidate:2:', 'candidate:101:hint'])
+    expect(d.shots[2]!.fields[0]).toMatchObject({ field: 'hint_ms', low: true, state: 'draft' })
+    expect(d.unconfirmed).toBe(2) // s1 と c2 の timestamp_ms
+    expect(d.low).toBe(0)
+    expect(passUnconfirmed(d, 'time')).toBe(2)
+  })
+
+  it('段 2 と「全部」の焦点に入り (時刻の項目として動画が飛ぶ)、段 3 には入らない', () => {
+    expect(focusTargets(d, 'time').map(t => `${t.targetId}.${t.field}`)).toEqual(['s1.timestamp_ms', 'c2.timestamp_ms', 'h1.hint_ms'])
+    expect(focusTargets(d, 'type').some(t => t.field === 'hint_ms')).toBe(false)
+    expect(focusSeekMs({ targetType: 'shot_candidate', targetId: 'h1', field: 'hint_ms', shotNumber: 101 }, d.shots[2]!.fields[0]!, null)).toBe(2500)
+  })
+})
+
 describe('rejectShotPlan: 行になったショットも「無い」にできる (ADL-23 #434)', () => {
   // 1 打目は行 s1 (候補 c1 から写し)、2 打目は手で足した行 m2 (候補なし)、3 打目は行 s3 (候補 c3 から写し)、4 打目は候補 c4 (行なし)
   const anchorsP: CandidateAnchor[] = [
