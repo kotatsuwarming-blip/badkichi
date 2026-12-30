@@ -10,7 +10,7 @@ import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
 import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
 import type { DraftField, FocusTarget, HitterChoice, ShotTypeChoice } from '~/utils/ai-draft/confirm'
 import { scrollFieldIntoView } from '~/utils/annotation/scroll-into-view'
-import { hitterChoices as hitterChoicesOf, scalarOf, shotTypeChoices as shotTypeChoicesOf } from '~/utils/ai-draft/confirm'
+import { CONFIRM_PASSES, hitterChoices as hitterChoicesOf, scalarOf, shotTypeChoices as shotTypeChoicesOf } from '~/utils/ai-draft/confirm'
 
 const props = defineProps<{
   confirm: UseConfirmPassReturn
@@ -145,12 +145,40 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
     </div>
 
     <template v-else-if="confirm.currentRally.value">
+      <!-- 段 (ADL-21a #425、REQ-036): 1 ラリー / 2 時刻 / 3 球種 / 全部。[ ] でも切り替える -->
+      <div
+        class="flex flex-wrap items-center gap-1 text-xs"
+        data-testid="pass-selector"
+      >
+        <span class="opacity-60">{{ t('annotation.confirm.passLabel') }}</span>
+        <UButton
+          v-for="p in CONFIRM_PASSES"
+          :key="p"
+          size="xs"
+          :variant="confirm.pass.value === p ? 'solid' : 'ghost'"
+          :color="confirm.pass.value === p ? 'primary' : 'neutral'"
+          :data-testid="`pass-${p}`"
+          @click="confirm.setPass(p)"
+        >
+          {{ t(`annotation.confirm.pass.${p}`) }}
+        </UButton>
+        <span class="opacity-60">([ ])</span>
+      </div>
+
       <!-- ラリーの見出し -->
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="font-medium">
           {{ t('annotation.confirm.rally', { set: confirm.currentRally.value.setNumber, rally: confirm.currentRally.value.rallyNumber }) }}
         </div>
         <div class="flex items-center gap-2 text-xs">
+          <UBadge
+            v-if="confirm.currentDraft.value && confirm.pass.value !== 'all'"
+            :color="confirm.passUnconfirmed.value === 0 ? 'success' : 'primary'"
+            variant="subtle"
+            data-testid="pass-unconfirmed"
+          >
+            {{ confirm.passUnconfirmed.value === 0 ? t('annotation.confirm.passDone') : t('annotation.confirm.passUnconfirmed', { n: confirm.passUnconfirmed.value }) }}
+          </UBadge>
           <UBadge
             v-if="confirm.currentDraft.value"
             :color="confirm.currentDraft.value.unconfirmed === 0 ? 'success' : 'neutral'"
@@ -178,7 +206,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           data-testid="confirm-all"
           @click="confirm.confirmCurrent()"
         >
-          {{ t('annotation.confirm.confirmAll') }} (Enter)
+          {{ confirm.pass.value === 'time' ? t('annotation.confirm.confirmTimes') : confirm.pass.value === 'rally' ? t('annotation.confirm.confirmRallyFields') : t('annotation.confirm.confirmAll') }} (Enter)
         </UButton>
         <UButton
           size="sm"
@@ -460,7 +488,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         data-testid="key-list"
       >
         <li
-          v-for="k in ['enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
+          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
           :key="k"
         >
           {{ t(`annotation.confirm.keyList.${k}`) }}

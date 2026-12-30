@@ -121,3 +121,13 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - 打者・位置は段 3 の焦点に入れず Enter で確定。1 打目の打者はサーバー (ADL-17)。
 - 段はキー `[` `]` と URL クエリ `pass`。既定は未完了の最初の段。
 - 段の集計は項目から導く (列は足さない)。
+
+## 実装での差分 (ADL-21a #425、2026-12-30) 🔵
+
+- 段は `app/utils/ai-draft/confirm.ts` の `ConfirmPass` (`rally` / `time` / `type` / `all`) と純粋関数 (`passOfField` / `inPass` / `passUnconfirmed` / `defaultPass` / `confirmFieldsFor`)。`focusTargets` / `nextUnconfirmedRallyId` / `confirmProgress` は段の引数を取る (既定 `all` = 従来)。
+- `useConfirmPass` に `pass` / `setPass` / `nextPass` / `prevPass` / `passUnconfirmed`。`start()` は人 (か `?pass=`) が選んでいなければ既定の段。段を変えると焦点は先頭へ。進捗 (モードバーの確認の分子) は**いまの段**の未確認で数える。
+- `ConfirmPassIo.confirmRally(rallyId, leadTimeMs, fields)`: `fields` が null なら従来 (p_fields を省く)。段 2 は `['timestamp_ms', 'end_ms']` (+ 未確認の `start_ms`)、段 1 はラリー属性 (end_ms 以外)、段 3 と全部は null。
+- migration `20261230150000`: `confirm_rally_drafts(uuid, integer, text[] DEFAULT NULL)`。古い 2 引数版は DROP (残すと呼び出しが曖昧)。GRANT を付け直し。写しは全項目、確定は p_fields の項目だけ。
+- 画面: パネル上部に段のボタン (`data-testid="pass-<段>"`)、見出しに「この段の未確認 n」、Enter のラベルは段 2 で「時刻だけ確定して次へ」。キー `[` `]` と URL クエリ `pass`。
+- 段 3 の「候補は作り直し前」の表示 (EDGE-011) は 21b (作り直しができてから)。
+- テスト: unit (`confirm.test.ts` 段の 3 件、`useConfirmPass.test.ts` 2 件。既存 3 件は `setPass('all')` を足して従来の巡回を保つ)、integration TC-ADL2-16 (AC-043)。

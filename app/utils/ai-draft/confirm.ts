@@ -25,6 +25,54 @@ export function isTimeField(field: string | null | undefined): boolean {
   return field !== null && field !== undefined && (TIME_FIELDS as readonly string[]).includes(field)
 }
 export const SHOT_FIELD_ORDER = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit'] as const
+
+/**
+ * 確認モードの段 (ADL-21a #425、REQ-036、two-pass-confirm.md §2)。作者決定 2026-12-30「B で一旦試す」。
+ * rally = 段 1 (ラリー属性: start_ms と時刻以外の属性)、time = 段 2 (打球時刻と終了時刻)、type = 段 3 (球種)、all = 段で絞らない (従来の巡回)。
+ * 打者 (hit_player_id) と打点 (hit) はどの段の焦点にも入れず、段 3 か「全部」の Enter で候補の値のまま確定する (REQ-040)
+ */
+export type ConfirmPass = 'rally' | 'time' | 'type' | 'all'
+export const CONFIRM_PASSES: readonly ConfirmPass[] = ['rally', 'time', 'type', 'all'] as const
+export function isConfirmPass(v: unknown): v is ConfirmPass {
+  return typeof v === 'string' && (CONFIRM_PASSES as readonly string[]).includes(v)
+}
+/** 項目が属する段。どの段にも属さない項目 (打者・打点) は null */
+export function passOfField(targetType: DraftField['targetType'], field: string): Exclude<ConfirmPass, 'all'> | null {
+  if (targetType === 'rally') return field === 'end_ms' ? 'time' : 'rally'
+  if (field === 'timestamp_ms') return 'time'
+  if (field === 'shot_type') return 'type'
+  return null
+}
+export function inPass(pass: ConfirmPass, targetType: DraftField['targetType'], field: string): boolean {
+  return pass === 'all' || passOfField(targetType, field) === pass
+}
+/** その段の未確認 (state = draft) の項目数。all は draft.unconfirmed と同じ */
+export function passUnconfirmed(draft: RallyDraft, pass: ConfirmPass): number {
+  if (pass === 'all') return draft.unconfirmed
+  const all = [...draft.rallyFields, ...draft.shots.flatMap(g => g.fields)]
+  return all.filter(f => f.state === 'draft' && inPass(pass, f.targetType, f.field)).length
+}
+/** 既定の段: 未確認が残る最初の段 (rally → time → type)。どの段にも無ければ all (REQ-036) */
+export function defaultPass(drafts: Map<string, RallyDraft>): ConfirmPass {
+  for (const pass of ['rally', 'time', 'type'] as const) {
+    for (const d of drafts.values()) if (passUnconfirmed(d, pass) > 0) return pass
+  }
+  return 'all'
+}
+/**
+ * 一括確認 (confirm_rally_drafts) で確定する項目 (REQ-038)。null = 全項目 (従来)。
+ * 段 2 は時刻だけ。段 1 を飛ばして開始時刻が未確認のまま残っていれば start_ms も含める (段 1 を強制しない、決めたこと)。
+ * 段 1 はラリー属性 (時刻以外 + start_ms)。段 3 と全部は null (打者・打点を候補の値のまま確定するため)
+ */
+export function confirmFieldsFor(pass: ConfirmPass, draft: RallyDraft | null): string[] | null {
+  if (pass === 'time') {
+    const fields = ['timestamp_ms', 'end_ms']
+    if (draft?.rallyFields.some(f => f.field === 'start_ms' && f.state === 'draft')) fields.push('start_ms')
+    return fields
+  }
+  if (pass === 'rally') return RALLY_FIELD_ORDER.filter(f => f !== 'end_ms')
+  return null
+}
 /**
  * 手で足したラリー (AI の候補からではない) でも行として出すラリー属性 (ADL-14 #329、作者の報告 2026-12-27)。
  * 候補から確定したラリーは REQ-026 の写しでこの 3 項目の予測を持つが、手動追加は持たない (prediction_id = null の corrected だけ)。
@@ -208,12 +256,12 @@ export function serverFixups(draft: RallyDraft | null): ResolutionInput[] {
   return out
 }
 
-/** 巡回順: ラリー属性 → ショット (打順) の項目。サーバーで埋めた項目 (state = server) は飛ばす */
-export function focusTargets(draft: RallyDraft | null): FocusTarget[] {
+/** 巡回順: ラリー属性 → ショット (打順) の項目。サーバーで埋めた項目 (state = server) は飛ばす。段 (ADL-21a) を渡すとその段の項目だけ */
+export function focusTargets(draft: RallyDraft | null, pass: ConfirmPass = 'all'): FocusTarget[] {
   if (!draft) return []
   return [
-    ...draft.rallyFields.map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: null })),
-    ...draft.shots.flatMap(g => g.fields.filter(f => f.state !== 'server').map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
+    ...draft.rallyFields.filter(f => inPass(pass, f.targetType, f.field)).map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: null })),
+    ...draft.shots.flatMap(g => g.fields.filter(f => f.state !== 'server' && inPass(pass, f.targetType, f.field)).map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
   ]
 }
 
@@ -238,22 +286,25 @@ export function nextLowIndex(draft: RallyDraft | null, targets: FocusTarget[], f
  * 次の未確認ラリー (REQ-011): from より後ろを順に見て、無ければ先頭から from の手前まで。
  * 下書きの無いラリーは飛ばす。全部確認済みなら null。
  */
-export function nextUnconfirmedRallyId(order: string[], drafts: Map<string, RallyDraft>, from: number): string | null {
+export function nextUnconfirmedRallyId(order: string[], drafts: Map<string, RallyDraft>, from: number, pass: ConfirmPass = 'all'): string | null {
   const n = order.length
   for (let step = 1; step <= n; step++) {
     const id = order[(from + step) % n]
     if (!id) continue
     const d = drafts.get(id)
-    if (d && d.unconfirmed > 0) return id
+    if (d && passUnconfirmed(d, pass) > 0) return id
   }
   return null
 }
 
-/** モードバーの進捗: 下書きのあるラリーのうち、未確認が 0 のもの */
-export function confirmProgress(order: string[], drafts: Map<string, RallyDraft>): { done: number, total: number, nextRallyId: string | null } {
+/** モードバーの進捗: 下書きのあるラリーのうち、未確認が 0 のもの (段を渡せばその段の未確認で数える、ADL-21a) */
+export function confirmProgress(order: string[], drafts: Map<string, RallyDraft>, pass: ConfirmPass = 'all'): { done: number, total: number, nextRallyId: string | null } {
   const withDraft = order.filter(id => drafts.has(id))
-  const done = withDraft.filter(id => (drafts.get(id)?.unconfirmed ?? 0) === 0).length
-  return { done, total: withDraft.length, nextRallyId: nextUnconfirmedRallyId(order, drafts, -1) }
+  const done = withDraft.filter((id) => {
+    const d = drafts.get(id)
+    return !d || passUnconfirmed(d, pass) === 0
+  }).length
+  return { done, total: withDraft.length, nextRallyId: nextUnconfirmedRallyId(order, drafts, -1, pass) }
 }
 
 /** 候補の名前 (打者の二択は打順の偶奇で決まる: 奇数打 = サーブ側) */
