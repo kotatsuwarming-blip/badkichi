@@ -11,7 +11,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
+  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotInsertPosition, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft, ConfirmPass } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -35,6 +35,8 @@ export interface ConfirmPassDeps {
   goTo: (cursor: AnnotationCursor) => void
   /** 確定の後に rallies / shots を読み直す (一括確認で shot 行が増える) */
   reload: () => Promise<void>
+  /** 打順 position (0 始まり) にショット行を 1 本足し、以降の打順を +1 する (session.insertShotAt)。打球時刻は timestampMs。読み直しまで行う */
+  insertShot: (rallyId: string, position: number, timestampMs: number) => Promise<boolean>
   io: ConfirmPassIo
   /** 時計 (テスト用)。既定 Date.now */
   now?: () => number
@@ -87,6 +89,10 @@ export interface UseConfirmPassReturn {
   canRejectCandidate: ComputedRef<boolean>
   /** 焦点のショット候補を「無い」とする (through = true で同じラリーの以降の候補も)。候補の全項目に rejected を書く */
   rejectCandidate: (through: boolean) => Promise<void>
+  /** 段 2 (時刻) か「全部」で、いまのラリーにショットを足せるか (ADL-22 #432) */
+  canAddShot: ComputedRef<boolean>
+  /** 現在のフレーム (ms) にショットを足す (REQ-037 の手動追加)。候補が行になっていなければ先に行にする (何も確定しない)。足した行の時刻に焦点を置く */
+  addShotAt: (ms: number) => Promise<void>
   /** 焦点の項目へのキー入力。処理したら true */
   inputKey: (key: string) => Promise<boolean>
   /** そのキーが焦点の項目の訂正になるか (同期。preventDefault の判定用) */
@@ -330,6 +336,44 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (!error.value) justRejected.value = true
   }
 
+  const canAddShot = computed(() => !!currentRally.value && !!currentDraft.value && (pass.value === 'time' || pass.value === 'all'))
+  /** ショットの時刻: 人の値 (session の行) → 無ければ下書きの予測。無ければ null (挿入位置の比較に使わない) */
+  function shotTimeMs(s: AnnotationShot, d: RallyDraft | undefined): number | null {
+    const cur = s.annotatedTimestampMs ?? s.videoTimestampMs
+    if (cur !== null) return cur
+    const f = d?.shots.find(g => g.targetId === s.id)?.fields.find(x => x.field === 'timestamp_ms')
+    const p = f ? scalarOf(f.resolved ?? f.predicted) : null
+    return typeof p === 'number' ? p : null
+  }
+  /**
+   * 現在のフレームにショットを足す (ADL-22 #432、REQ-037「無ければ現在のフレームに手で追加する」、two-pass-confirm.md §3 の A)。
+   * 候補 (行の無いショット) が残っていれば先に confirm_rally_drafts(p_fields = []) で行にする (写しだけ作り、何も確定しない)。
+   * 候補と行の打順が 1 つの列に揃ってから、時刻順の位置に行を 1 本足し、以降を +1 する。足した時刻は prediction_id = null の corrected で残す
+   */
+  async function addShotAt(ms: number): Promise<void> {
+    const rally = currentRally.value
+    if (!rally || !currentDraft.value || !canAddShot.value) return
+    noteActivity()
+    let position = -1
+    await run(async () => {
+      if (currentDraft.value?.shots.some(g => g.kind === 'candidate')) {
+        await deps.io.confirmRally(rally.id, 0, [])
+        await Promise.all([deps.reload(), load()])
+      }
+      const d = drafts.value.get(rally.id)
+      const rows = [...deps.shotsOf(rally.id)].sort((x, y) => x.shotNumber - y.shotNumber)
+      position = shotInsertPosition(rows.map(s => ({ timeMs: shotTimeMs(s, d) })), ms)
+      const ok = await deps.insertShot(rally.id, position, ms)
+      if (!ok) throw new Error('insert_shot_failed')
+      const added = deps.shotsOf(rally.id).find(s => s.shotNumber === position + 1)
+      if (!added) throw new Error('inserted_shot_not_found')
+      await deps.io.resolve([{ prediction_id: null, target_type: 'shot', target_id: added.id, field: 'timestamp_ms', kind: 'corrected', value: ms, lead_time_ms: 0 }])
+    })
+    if (error.value) return
+    const i = targets.value.findIndex(t => t.targetType === 'shot' && t.field === 'timestamp_ms' && t.shotNumber === position + 1)
+    if (i >= 0) focusAt(i)
+  }
+
   const canRejectCandidate = computed(() => focused.value?.targetType === 'shot_candidate')
   /** 候補単位の却下 (ADL-7 #296、REQ-005 追補)。その場に留まり、焦点は同じ位置 (末尾を超えたら最後) */
   async function rejectCandidate(through: boolean): Promise<void> {
@@ -445,6 +489,6 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, pass, setPass, nextPass, prevPass, passUnconfirmed: passUnconfirmedCount, targets, focusIndex, focused, focusedField,
     pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
     load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
-    confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
+    confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, canAddShot, addShotAt, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
   }
 }

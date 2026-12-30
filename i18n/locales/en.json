@@ -630,8 +630,11 @@
         "frame": "← → / F: step hit time by frame / commit",
         "type": "Shot-type keys, 1/2, 1–6: correct the focused field",
         "video": "Space / J / K / L: video (play, back 10 s, pause, forward 10 s)",
+        "add": "A: add a shot at the current video frame (pass 2 / all; shots are renumbered by time)",
         "undo": "Backspace: disabled in review mode (confirmations are append-only; undo belongs to the other modes)"
       },
+      "addShot": "Add a shot here",
+      "addShotHint": "Add one shot whose hit time is the current video frame. Shots are renumbered by time (remaining candidates become rows first).",
       "error": "Saving the review failed",
       "leadTime": "{s} s elapsed"
     }

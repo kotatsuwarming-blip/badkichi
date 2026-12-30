@@ -167,7 +167,8 @@ export function buildRallyDrafts(
   const anchorOf = new Map(anchors.map(a => [a.candidateId, a]))
   const shotOf = new Map(shots.map(s => [s.id, s]))
   // 一括確認で shot 行が作られても、候補 (shot_candidate) の行は draft のまま残る (確定は写し先に書く、REQ-026)。
-  // 宛先に行があれば候補は済んだものとして出さない (出すと未確認が 0 にならず、同じラリーに留まる)
+  // 写しがある候補 (anchor.shotId) は済んだものとして出さない (出すと未確認が 0 にならず、同じラリーに留まる)。
+  // 写しの無い古い行は宛先の番号で見る (ADL-22 #432: 打順を振り直しても写し済みの候補が二重に出ないよう、番号より写しを先に見る)
   const shotAt = new Set(shots.map(s => `${s.rallyId}:${s.shotNumber}`))
   const out = new Map<string, RallyDraft>()
   const ensure = (rallyId: string): RallyDraft => {
@@ -196,9 +197,18 @@ export function buildRallyDrafts(
       groupOf(ensure(shot.rallyId), 'shot', shot.id, shot.shotNumber).fields.push(toField(row, threshold))
     } else if (row.target_type === 'shot_candidate') {
       const a = anchorOf.get(row.target_id)
-      if (!a || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
+      if (!a || a.shotId || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
       groupOf(ensure(a.rallyId), 'candidate', a.candidateId, a.shotNumber).fields.push(toField(row, threshold))
     }
+  }
+  // 手で足したショット (予測が 1 つも無い shot 行、REQ-037 の手動追加) は時刻の行を manual で出す (ADL-22 #432)。
+  // 焦点でそのフレームに飛び、フレーム送りで直せる。予測の無いラリー (下書きが無い) には出さない
+  for (const s of shots) {
+    const d = out.get(s.rallyId)
+    if (!d || d.shots.some(g => g.targetId === s.id)) continue
+    d.shots.push({ kind: 'shot', targetId: s.id, shotNumber: s.shotNumber, fields: [
+      { targetType: 'shot', targetId: s.id, field: 'timestamp_ms', state: 'manual', predictionId: null, predicted: null, resolved: null, score: null, low: false }
+    ] })
   }
   for (const d of out.values()) {
     // 手で足したラリーの補い (ADL-14): 予測の無いラリー属性を manual の行で出す (記録の列に人の値が出る)
@@ -254,6 +264,15 @@ export function serverFixups(draft: RallyDraft | null): ResolutionInput[] {
     }
   }
   return out
+}
+
+/**
+ * 現在のフレームに足すショットの挿入位置 (0 始まり。ADL-22 #432、REQ-037 の手動追加)。
+ * 行は打順で並んでいる前提。時刻が ms 以上の最初の行の前に入れる (同じ時刻なら前)。時刻の無い行は比べない (飛ばす)
+ */
+export function shotInsertPosition(shots: Array<{ timeMs: number | null }>, ms: number): number {
+  const i = shots.findIndex(s => s.timeMs !== null && s.timeMs >= ms)
+  return i === -1 ? shots.length : i
 }
 
 /** 巡回順: ラリー属性 → ショット (打順) の項目。サーバーで埋めた項目 (state = server) は飛ばす。段 (ADL-21a) を渡すとその段の項目だけ */

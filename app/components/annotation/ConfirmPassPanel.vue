@@ -24,6 +24,8 @@ const emit = defineEmits<{
   goQuick: [rallyId: string]
   /** 作り直し (段 2 の出口、REQ-039): いまのラリーのセットで shots_refine を起こす */
   refine: [setId: string]
+  /** 動画の現在のフレームにショットを足す (段 2 / 全部。REQ-037 の手動追加、ADL-22 #432) */
+  addShot: []
 }>()
 
 const refineStatus = computed(() => props.refine?.status ?? 'none')
@@ -188,6 +190,18 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           class="text-warning-600 dark:text-warning-400"
           data-testid="refine-before"
         >{{ t('annotation.confirm.refineBefore') }}</span>
+        <UButton
+          v-if="confirm.canAddShot.value"
+          size="xs"
+          variant="outline"
+          icon="i-lucide-plus"
+          :disabled="confirm.pending.value"
+          :title="t('annotation.confirm.addShotHint')"
+          data-testid="add-shot"
+          @click="emit('addShot')"
+        >
+          {{ t('annotation.confirm.addShot') }} (A)
+        </UButton>
       </div>
 
       <!-- ラリーの見出し -->
@@ -513,7 +527,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         data-testid="key-list"
       >
         <li
-          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
+          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'add', 'type', 'video', 'undo']"
           :key="k"
         >
           {{ t(`annotation.confirm.keyList.${k}`) }}
