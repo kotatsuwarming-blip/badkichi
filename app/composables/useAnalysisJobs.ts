@@ -10,7 +10,7 @@ import type { PublicOutputs } from '~/utils/video-analysis-job/status'
 export type JobPublic = Omit<AnalysisJob, 'error_detail' | 'cost_estimate' | 'gpu_sec' | 'outputs'> & { outputs: PublicOutputs }
 export interface JobsByMatch {
   jobs: JobPublic[]
-  latest: { serve: JobPublic | null, shots: JobPublic | null }
+  latest: { serve: JobPublic | null, shots: JobPublic | null, shots_refine: JobPublic | null }
   eta_sec: number | null
 }
 
@@ -50,7 +50,7 @@ export function useAnalysisJobs(matchId: string, opts: { pollMs?: number } = {})
   })
 
   /** 再実行 (REQ-101 / 103): 1 段目は原本から、2 段目はセット単位 */
-  async function rerun(stage: 'serve' | 'shots', setId?: string): Promise<{ job_id: string, started: boolean }> {
+  async function rerun(stage: 'serve' | 'shots' | 'shots_refine', setId?: string): Promise<{ job_id: string, started: boolean }> {
     const r = await $fetch<{ data: { job_id: string, started: boolean } }>('/api/analysis/jobs', { method: 'POST', body: { match_id: matchId, stage, set_id: setId } })
     await refresh()
     return r.data

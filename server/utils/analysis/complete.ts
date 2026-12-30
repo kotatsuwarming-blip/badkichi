@@ -90,7 +90,7 @@ export async function completeJob(deps: CompleteDeps, job: AnalysisJob, manifest
     const r = await importCandidates(deps.service, { matchId: job.match_id, batchId: job.id, file, aiModelVersion: manifest.worker_version })
     if (!r.ok) return fail(deps, job, 'internal', `importCandidates: ${r.errors.join('; ')}`)
     imported = { status: r.status, counts: r.counts, predictions: r.predictions, import_id: r.importId }
-  } else if (job.stage === 'shots' && manifest.files.draft) {
+  } else if ((job.stage === 'shots' || job.stage === 'shots_refine') && manifest.files.draft) { // shots_refine (ADL-21b) も同じ draft v1。anchor は既存の shot 行に解決される
     const text = await readVerified(deps, job, manifest.files.draft)
     const raw = parseJson(text)
     if (raw === undefined) return fail(deps, job, 'internal', 'draft.json is not JSON')

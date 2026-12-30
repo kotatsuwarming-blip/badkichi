@@ -1,6 +1,6 @@
 /** buildShotsSegments (VAJ-4 #139): 確定したラリーの区間。契約 v1 §1 segments。REQ-107。境界値と分岐だけ */
 import { describe, expect, it } from 'vitest'
-import { buildShotsSegments } from '~/utils/video-analysis-job/jobs'
+import { attachRefineShots, buildShotsSegments } from '~/utils/video-analysis-job/jobs'
 
 const r = (id: string, n: number, t: number | null, team: 'A' | 'B' = 'A') => ({ id, rally_number: n, video_start_timestamp_ms: t, serving_team: team })
 
@@ -30,5 +30,19 @@ describe('buildShotsSegments', () => {
   it('同じ打刻のラリーは長さ 0 になるので落とす。空なら空', () => {
     expect(buildShotsSegments([r('a', 1, 5_000), r('b', 2, 5_000)], 60_000)).toEqual([{ rally_id: 'b', from_ms: 5_000, to_ms: 20_000, serving_team: 'A' }])
     expect(buildShotsSegments([], 60_000)).toEqual([])
+  })
+})
+
+describe('attachRefineShots (ADL-21b #426): 作り直しの区間に確定した打球時刻を付ける', () => {
+  it('ラリーごとに打順で並べ、時刻の無い shot は除き、shot の無いラリーは区間ごと除く', () => {
+    const segs = buildShotsSegments([r('a', 1, 10_000), r('b', 2, 30_000)], 60_000)
+    const out = attachRefineShots(segs, [
+      { id: 's2', rally_id: 'a', shot_number: 2, annotated_timestamp_ms: 11_000 },
+      { id: 's1', rally_id: 'a', shot_number: 1, annotated_timestamp_ms: 10_200 },
+      { id: 's3', rally_id: 'a', shot_number: 3, annotated_timestamp_ms: null },
+      { id: 'zz', rally_id: 'other', shot_number: 1, annotated_timestamp_ms: 1 }
+    ])
+    expect(out).toEqual([{ rally_id: 'a', from_ms: 10_000, to_ms: 30_000, serving_team: 'A', shots: [{ shot_id: 's1', shot_number: 1, timestamp_ms: 10_200 }, { shot_id: 's2', shot_number: 2, timestamp_ms: 11_000 }] }])
+    expect(attachRefineShots(segs, [])).toEqual([])
   })
 })
