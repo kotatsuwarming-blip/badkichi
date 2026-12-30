@@ -616,7 +616,7 @@
       "refineRunning": "Recomputing…",
       "refineHint": "Once every time in this set is confirmed, recompute hitter and shot type candidates from the confirmed times (from stage-1 pose; no audio detection)",
       "refineStarted": "Recompute started. Candidates are replaced when it finishes (about a minute)",
-      "refineUnconfirmed": "Some times are still unconfirmed ({n} left). Finish pass 2 first",
+      "refineUnconfirmed": "Some times are still unconfirmed. Finish pass 2 (times) first",
       "refineFailed": "Could not start the recompute ({code})",
       "refineBefore": "Candidates predate the recompute (based on stage-2 audio times)",
       "keyList": {
