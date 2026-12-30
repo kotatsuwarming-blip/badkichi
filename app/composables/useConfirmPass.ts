@@ -9,6 +9,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
+import { HINT_FIELD, isHintShotNumber } from '~/utils/ai-draft/draft-json'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
   CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotInsertPosition, stepFrames
@@ -358,7 +359,10 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     noteActivity()
     // ADL-24 #437 (作者の報告 2026-12-31): 焦点がショットなら、その次の打順に足す (4 打目で押せば 5 打目)。時刻順だと同じ時刻の前後が決まらず末尾に足せない
     const f = focused.value
-    const afterShot = f && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? f.shotNumber : null
+    const ff = focusedField.value
+    // 軌跡のヒント (ML-16 #435) に焦点があれば時刻順の位置に入れ、ヒントは「行にした」(corrected) として消す
+    const hint = f && ff && isHintShotNumber(f.shotNumber) && f.targetType === 'shot_candidate' ? { target: f, field: ff, lead: leadSince(fieldFocusAt) } : null
+    const afterShot = f && !hint && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? f.shotNumber : null
     let position = -1
     await run(async () => {
       if (currentDraft.value?.shots.some(g => g.kind === 'candidate')) {
@@ -372,7 +376,9 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
       if (!ok) throw new Error('insert_shot_failed')
       const added = deps.shotsOf(rally.id).find(s => s.shotNumber === position + 1)
       if (!added) throw new Error('inserted_shot_not_found')
-      await deps.io.resolve([{ prediction_id: null, target_type: 'shot', target_id: added.id, field: 'timestamp_ms', kind: 'corrected', value: ms, lead_time_ms: 0 }])
+      const items: ResolutionInput[] = [{ prediction_id: null, target_type: 'shot', target_id: added.id, field: 'timestamp_ms', kind: 'corrected', value: ms, lead_time_ms: 0 }]
+      if (hint) items.push({ prediction_id: hint.field.predictionId, target_type: 'shot_candidate', target_id: hint.target.targetId, field: HINT_FIELD, kind: 'corrected', value: ms, lead_time_ms: hint.lead })
+      await deps.io.resolve(items)
     })
     if (error.value) return
     const i = targets.value.findIndex(t => t.targetType === 'shot' && t.field === 'timestamp_ms' && t.shotNumber === position + 1)
@@ -487,6 +493,10 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (pendingMs.value === null) return
     const v = pendingMs.value
     pendingMs.value = null
+    if (focused.value && isHintShotNumber(focused.value.shotNumber)) {
+      await addShotAt(v) // ヒントの時刻を直して確定 = その時刻に行を足す (ML-16 #435)
+      return
+    }
     await correctFocused(v)
   }
   /** コート図のタップ: 焦点が打点 / 落下点のときだけ */
