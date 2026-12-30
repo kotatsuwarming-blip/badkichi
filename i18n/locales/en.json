@@ -582,6 +582,9 @@
       "rejectAll": "Reject this rally",
       "candidateHint": "Remove a shot that did not happen. A candidate is rejected (kept as a negative example); a shot row is deleted and later shots are renumbered",
       "rejectCandidate": "No such shot",
+      "undoReject": "Undo rejection",
+      "undoRejectFocusedHint": "Undo the focused rejection and return it to draft (all fields of a candidate)",
+      "undoRejectLastHint": "Undo the last rejection (- / X). Deleted rows come back too",
       "rejectCandidatesAfter": "No shots from here on",
       "rejected": "Rejected. You can re-enter it from the Outcome pass",
       "goQuick": "Re-enter in the Outcome pass",
@@ -624,7 +627,7 @@
         "type": "Shot-type keys, 1/2, 1–6: correct the focused field",
         "video": "Space / J / K / L: video (play, back 10 s, pause, forward 10 s)",
         "add": "A: add a shot at the current video frame (pass 2 / all; shots are renumbered by time)",
-        "undo": "Backspace: disabled in review mode (confirmations are append-only; undo belongs to the other modes)"
+        "undo": "Backspace: undo a rejection (the focused rejected candidate, otherwise the last - / Shift+- / X; deleted rows come back). Confirmations cannot be undone (append-only)"
       },
       "addShot": "Add a shot here",
       "addShotHint": "Add one shot whose hit time is the current video frame. Shots are renumbered by time (remaining candidates become rows first).",

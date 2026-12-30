@@ -43,6 +43,7 @@ function setup(rowsRef: { rows: FieldStateRow[], anchors?: CandidateAnchor[] }) 
     reload: vi.fn(async () => {}),
     insertShot: vi.fn(async () => 'new'),
     deleteShot: vi.fn(async () => true),
+    restoreShot: vi.fn(async () => true),
     io,
     now: () => clock
   }
@@ -336,6 +337,74 @@ describe('useConfirmPass', () => {
     expect(deps.deleteShot).toHaveBeenCalledWith('s2')
     expect(pass.error.value).toBeNull()
     expect(pass.currentDraft.value?.shots.map(g => g.targetId)).toEqual(['s1']) // 行が消え、候補 c2 は写し済みなので出ない
+  })
+
+  it('Backspace (undoReject): 直前の − を戻す = 元候補の却下を void にし、消した行を元の打順に復元する。焦点が却下済みの候補なら、その候補の全項目を void (ADL-25 #439)', async () => {
+    const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
+      rows: [
+        row('shot_candidate', 'c1', 'timestamp_ms'), row('shot', 's1', 'timestamp_ms', { state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot_candidate', 'c2', 'timestamp_ms'), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 }),
+        row('shot_candidate', 'c3', 'timestamp_ms', { state: 'rejected', resolution_kind: 'rejected' }), row('shot_candidate', 'c3', 'shot_type', { state: 'rejected', resolution_kind: 'rejected' })
+      ],
+      anchors: [{ candidateId: 'c1', rallyId: 'r1', shotNumber: 1, shotId: 's1' }, { candidateId: 'c2', rallyId: 'r1', shotNumber: 2, shotId: 's2' }, { candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: null }]
+    }
+    const { pass, io, deps, shots } = setup(state)
+    expect(pass.canUndoReject.value).toBe(false)
+    vi.mocked(deps.deleteShot).mockImplementation(async (id) => {
+      shots.set('r1', shots.get('r1')!.filter(s => s.id !== id))
+      state.rows = state.rows.map(r => (r.target_id === 'c2' ? { ...r, state: 'rejected' as const, resolution_kind: 'rejected' as const } : r)).filter(r => r.target_id !== id)
+      deps.rallies.value = [...deps.rallies.value]
+      return true
+    })
+    vi.mocked(deps.restoreShot).mockImplementation(async (id, rallyId, n) => {
+      shots.set(rallyId, [...shots.get(rallyId)!, shot(id, rallyId, n, 2000)])
+      state.rows = [...state.rows.map(r => (r.target_id === 'c2' ? { ...r, state: 'draft' as const, resolution_kind: null } : r)), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 })]
+      deps.rallies.value = [...deps.rallies.value]
+      return true
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's2'))
+    await pass.rejectCandidate(false) // 行 s2 を消す (元候補 c2 を却下)
+    expect(deps.deleteShot).toHaveBeenCalledWith('s2')
+    expect(pass.canUndoReject.value).toBe(true)
+    vi.mocked(io.resolve).mockClear()
+    await pass.undoReject()
+    expect(io.resolve).toHaveBeenCalledWith([{ prediction_id: 'p-c2-timestamp_ms', target_type: 'shot_candidate', target_id: 'c2', field: 'timestamp_ms', kind: 'void', value: null, lead_time_ms: 0 }])
+    expect(deps.restoreShot).toHaveBeenCalledWith('s2', 'r1', 2)
+    expect(pass.error.value).toBeNull()
+    expect(pass.currentDraft.value?.shots.map(g => g.targetId)).toEqual(['s1', 's2', 'c3'])
+    expect(pass.canUndoReject.value).toBe(false) // 積んだ分は使い切った
+
+    // 焦点が却下済みの候補 (c3): その全項目を void。消す行は無い
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 'c3'))
+    expect(pass.canUndoReject.value).toBe(true)
+    vi.mocked(io.resolve).mockClear()
+    vi.mocked(deps.restoreShot).mockClear()
+    await pass.undoReject()
+    expect(io.resolve).toHaveBeenCalledWith([
+      expect.objectContaining({ target_id: 'c3', field: 'timestamp_ms', kind: 'void' }), expect.objectContaining({ target_id: 'c3', field: 'shot_type', kind: 'void' })
+    ])
+    expect(deps.restoreShot).not.toHaveBeenCalled()
+  })
+
+  it('X (rejectCurrent) のあとの Backspace は、一括却下で rejected になった項目だけを void で戻す (ADL-25 #439)', async () => {
+    const state: { rows: FieldStateRow[] } = { rows: [row('rally', 'r1', 'end_reason'), row('shot', 's1', 'shot_type'), row('shot', 's1', 'hit', { state: 'rejected', resolution_kind: 'rejected' })] }
+    const { pass, io } = setup(state)
+    vi.mocked(io.rejectRally).mockImplementation(async () => {
+      state.rows = state.rows.map(r => ({ ...r, state: 'rejected' as const, resolution_kind: 'rejected' as const }))
+      return 2
+    })
+    await pass.load()
+    pass.start()
+    await pass.rejectCurrent()
+    expect(pass.canUndoReject.value).toBe(true)
+    vi.mocked(io.resolve).mockClear()
+    await pass.undoReject()
+    expect(io.resolve).toHaveBeenCalledWith([
+      expect.objectContaining({ target_id: 'r1', field: 'end_reason', kind: 'void' }), expect.objectContaining({ target_id: 's1', field: 'shot_type', kind: 'void' })
+    ]) // 元から却下だった s1.hit は戻さない
   })
 
   it('フレーム送りは時刻の項目だけ。確定で corrected を書く', async () => {

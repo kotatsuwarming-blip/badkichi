@@ -336,6 +336,26 @@ export function useAnnotationSession(matchId: string) {
     return true
   }
 
+  /**
+   * 論理削除したショットを元の打順に戻す (ADL-25 #439、確認モードの却下の取り消し)。
+   * その番号以降の生きている行を後ろから +1 して場所を空け、deleted_at = NULL と打順を書く
+   */
+  async function restoreShotAt(shotId: string, rallyId: string, shotNumber: number): Promise<boolean> {
+    const rows = [...shotsOf(rallyId)].sort((a, b) => a.shotNumber - b.shotNumber)
+    if (rows.some(s => s.id === shotId)) return true
+    const later = rows.filter(s => s.shotNumber >= shotNumber)
+    for (let i = later.length - 1; i >= 0; i--) {
+      const target = later[i]!
+      const r = await save.updateShotNumber(target.id, target.shotNumber + 1)
+      if (r.error) return false
+    }
+    const res = await save.restoreShotRow(shotId, shotNumber)
+    if (res.error) return false
+    lastUndo.value = null
+    await load()
+    return true
+  }
+
   /** 直前1段の取り消し (REQ-108): 旧値を逆適用し、カーソルを入力時点へ戻す */
   async function undoLast(): Promise<boolean> {
     const entry = lastUndo.value
@@ -374,6 +394,7 @@ export function useAnnotationSession(matchId: string) {
     insertShotAt,
     insertShotAfter,
     deleteShotAt,
+    restoreShotAt,
     undoLast
   }
 }
