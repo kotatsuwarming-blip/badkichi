@@ -266,6 +266,52 @@ export function serverFixups(draft: RallyDraft | null): ResolutionInput[] {
   return out
 }
 
+/** 「このショットは無い」の計画 (ADL-23 #434): 候補には却下の判断、行には論理削除 (+ 元の候補の却下) */
+export interface RejectShotPlan {
+  items: ResolutionInput[]
+  /** 論理削除する shot 行 (打順の大きい順。削除のたびに以降が −1 されるため) */
+  shotIds: string[]
+}
+
+/**
+ * 焦点のショット (行になった shot も、行の無い候補も) を「無い」とする計画 (ADL-23 #434、作者の報告 2026-12-31)。
+ * 段 1 の Enter (ADL-21a) や「ここにショットを足す」(ADL-22) で候補は行になるので、候補だけを対象にした rejectCandidateItems では − が効かなくなる。
+ * - 候補: 従来どおり全項目に rejected
+ * - 行: 論理削除。元の候補 (anchor.shotId で辿る) があればその全項目に rejected (学習用の負例 no_shot を保つ、REQ-027)。手で足した行は削除だけ
+ * - through = true は同じラリーの以降 (打順が大きい) の行と候補も
+ */
+export function rejectShotPlan(
+  draft: RallyDraft | null, rows: FieldStateRow[], anchors: CandidateAnchor[], target: FocusTarget | null,
+  opts: { through: boolean, leadTimeMs: number }
+): RejectShotPlan {
+  const none: RejectShotPlan = { items: [], shotIds: [] }
+  if (!draft || !target || target.shotNumber === null || (target.targetType !== 'shot' && target.targetType !== 'shot_candidate')) return none
+  const from = target.shotNumber
+  const groups = draft.shots.filter(g => g.targetId === target.targetId || (opts.through && g.shotNumber > from))
+  const items: ResolutionInput[] = []
+  const shotIds: string[] = []
+  const pushCandidate = (candidateId: string, fields: Array<{ field: string, state: DraftFieldState, predictionId: string | null }>): void => {
+    for (const f of fields) {
+      if (f.state === 'rejected') continue
+      items.push({ prediction_id: f.predictionId, target_type: 'shot_candidate', target_id: candidateId, field: f.field, kind: 'rejected', value: null, lead_time_ms: items.length === 0 ? opts.leadTimeMs : 0 })
+    }
+  }
+  for (const g of groups) { // 判断は打順の昇順 (焦点のものが先頭 = lead_time を持つ)
+    if (g.kind === 'candidate') {
+      pushCandidate(g.targetId, g.fields)
+      continue
+    }
+    shotIds.push(g.targetId)
+    const source = anchors.find(a => a.shotId === g.targetId)
+    if (!source) continue
+    const candRows = rows.filter(r => r.target_type === 'shot_candidate' && r.target_id === source.candidateId && !(AUX_SHOT_FIELDS as readonly string[]).includes(r.field))
+    pushCandidate(source.candidateId, candRows.map(r => ({ field: r.field, state: r.state, predictionId: r.prediction_id })))
+  }
+  const numberOf = new Map(groups.map(g => [g.targetId, g.shotNumber]))
+  shotIds.sort((a, b) => (numberOf.get(b) ?? 0) - (numberOf.get(a) ?? 0)) // 削除は打順の大きい順
+  return { items, shotIds }
+}
+
 /**
  * 現在のフレームに足すショットの挿入位置 (0 始まり。ADL-22 #432、REQ-037 の手動追加)。
  * 行は打順で並んでいる前提。時刻が ms 以上の最初の行の前に入れる (同じ時刻なら前)。時刻の無い行は比べない (飛ばす)

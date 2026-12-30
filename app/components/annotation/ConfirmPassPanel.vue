@@ -378,7 +378,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         </template>
       </div>
 
-      <!-- 焦点がショット候補 (行なし) のとき: 候補単位の却下 (ADL-7 #296、REQ-005 追補) -->
+      <!-- 焦点がショット (行も候補も) のとき: ショット単位の却下 (ADL-7 #296、REQ-005 追補。行は論理削除 + 元候補の却下、ADL-23 #434) -->
       <div
         v-if="confirm.canRejectCandidate.value"
         class="flex flex-wrap items-center gap-2 rounded border border-dashed border-warning-300 p-2 text-sm dark:border-warning-700"

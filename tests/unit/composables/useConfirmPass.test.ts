@@ -42,6 +42,7 @@ function setup(rowsRef: { rows: FieldStateRow[], anchors?: CandidateAnchor[] }) 
     goTo: c => (cursor.value = c),
     reload: vi.fn(async () => {}),
     insertShot: vi.fn(async () => true),
+    deleteShot: vi.fn(async () => true),
     io,
     now: () => clock
   }
@@ -282,6 +283,34 @@ describe('useConfirmPass', () => {
     ])
     expect(pass.currentRally.value?.id).toBe('r1')
     expect(pass.focusIndex.value).toBe(c3)
+  })
+
+  it('− (rejectCandidate) は行になったショットにも効く: 行を論理削除し、元の候補に rejected を書く。焦点はその場 (ADL-23 #434)', async () => {
+    // r1: s1 (候補 c1 の写し、確定済み) / s2 (候補 c2 の写し、未確認)
+    const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
+      rows: [
+        row('shot_candidate', 'c1', 'timestamp_ms'), row('shot', 's1', 'timestamp_ms', { state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot_candidate', 'c2', 'timestamp_ms'), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 })
+      ],
+      anchors: [{ candidateId: 'c1', rallyId: 'r1', shotNumber: 1, shotId: 's1' }, { candidateId: 'c2', rallyId: 'r1', shotNumber: 2, shotId: 's2' }]
+    }
+    const { pass, io, deps, shots } = setup(state)
+    vi.mocked(deps.deleteShot).mockImplementation(async (id) => {
+      shots.set('r1', shots.get('r1')!.filter(s => s.id !== id))
+      state.rows = state.rows.filter(r => r.target_id !== id)
+      deps.rallies.value = [...deps.rallies.value]
+      return true
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's2'))
+    expect(pass.canRejectCandidate.value).toBe(true) // 行でも使える
+    await pass.rejectCandidate(false)
+    expect(io.resolve).toHaveBeenCalledWith([expect.objectContaining({ target_type: 'shot_candidate', target_id: 'c2', field: 'timestamp_ms', kind: 'rejected' })])
+    expect(deps.deleteShot).toHaveBeenCalledWith('s2')
+    expect(pass.error.value).toBeNull()
+    expect(pass.currentDraft.value?.shots.map(g => g.targetId)).toEqual(['s1']) // 行が消え、候補 c2 は写し済みなので出ない
   })
 
   it('フレーム送りは時刻の項目だけ。確定で corrected を書く', async () => {

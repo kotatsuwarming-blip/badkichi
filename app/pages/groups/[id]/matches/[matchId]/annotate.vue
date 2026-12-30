@@ -52,6 +52,7 @@ const confirmPass = useConfirmPass({
   goTo: session.goTo,
   reload: session.load,
   insertShot: (rallyId, position, ms) => session.insertShotAt(rallyId, position, ms),
+  deleteShot: shotId => session.deleteShotAt(shotId),
   io: createConfirmIo(useSupabaseClient(), matchId)
 })
 /** モードバーの進捗: 3 パス + 確認 (下書きのあるラリーのうち確認済み) */
@@ -480,7 +481,7 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
       if (!confirmPass.canAddShot.value) return false
       void addShotAtCurrentFrame()
       return true
-    case 'Minus': // ADL-7 #296: 焦点のショット候補を「無い」に (Shift で以降の候補も)。候補以外では何もしない
+    case 'Minus': // ADL-7 #296: 焦点のショット (行も候補も、ADL-23 #434) を「無い」に (Shift で以降も)。ショット以外では何もしない
       if (!confirmPass.canRejectCandidate.value) return false
       void confirmPass.rejectCandidate(event.shiftKey)
       return true
