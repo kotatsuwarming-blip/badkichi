@@ -1416,7 +1416,11 @@ export type Database = {
         }
       }
       confirm_rally_drafts: {
-        Args: { p_fields?: string[]; p_lead_time_ms?: number; p_rally_id: string }
+        Args: {
+          p_fields?: string[]
+          p_lead_time_ms?: number
+          p_rally_id: string
+        }
         Returns: number
       }
       create_group_with_owner: { Args: { group_name: string }; Returns: string }
