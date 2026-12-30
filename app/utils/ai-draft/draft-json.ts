@@ -102,6 +102,7 @@ export function validateValue(targetType: TargetType, field: Field, value: unkno
         return typeof top === 'string' && (SHOT_TYPES as readonly string[]).includes(top) ? null : 'shot_type must be a known type (string or {top, candidates})'
       }
       case 'hit': return isCoord(value) ? null : 'value must be {x, y}'
+      case 'hint_ms': return ms() // 軌跡のヒント (ML-16 #435)。時刻と同じ検査
       case 'hit_slot': {
         // 打者と見たスロット (server_slot と同じ形。文字列か {top, candidates})。補助項目
         const top = isRanked(value) ? value.top : value

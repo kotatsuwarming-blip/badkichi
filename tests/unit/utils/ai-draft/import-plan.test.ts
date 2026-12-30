@@ -27,6 +27,20 @@ function ctx(over: Partial<ImportContext> = {}): ImportContext {
 }
 
 describe('parseDraftJson', () => {
+  it('ML-16 #435: 軌跡のヒント (shot の hint_ms、anchor shot_number 100+) は時刻と同じ検査を通り、shot_candidate として置かれる', () => {
+    const json = base([
+      { target_type: 'shot', target_id: null, anchor: { rally_id: RALLY, shot_number: 101 }, field: 'hint_ms', value: 1500, score: 0.2 },
+      { target_type: 'shot', target_id: null, anchor: { rally_id: RALLY, shot_number: 102 }, field: 'hint_ms', value: 'x', score: 0.2 }
+    ])
+    const bad = parseDraftJson(json)
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.errors).toEqual([expect.stringContaining('predictions[1].value must be')])
+    const ok = parseDraftJson(base([json.predictions[0]!]))
+    expect(ok.ok).toBe(true)
+    const plan = planImport(base([json.predictions[0]!]), ctx())
+    expect(plan.predictions).toEqual([expect.objectContaining({ target_type: 'shot_candidate', target_id: shotCandidateId(RALLY, 101), field: 'hint_ms', value: 1500, anchor: { rally_id: RALLY, shot_number: 101 } })])
+  })
+
   it('TC-A3-01: 正しい JSON は ok、誤りはまとめて返る', () => {
     const ok = parseDraftJson(base([{ target_type: 'rally', target_id: RALLY, field: 'start_ms', value: 1000, score: 0.9 }]))
     expect(ok.ok).toBe(true)
