@@ -532,14 +532,11 @@ async function onRefine(setId: string): Promise<void> {
     toast.add({ title: t('annotation.confirm.refineStarted'), color: 'success' })
     await analysis.refresh()
   } catch (e) {
-    const err = e as { data?: { data?: { code?: string }, code?: string, message?: string }, statusMessage?: string }
-    const code = err.data?.data?.code ?? err.data?.code ?? err.statusMessage ?? 'unknown'
-    let remaining: number | null = null
-    try {
-      remaining = (JSON.parse(err.data?.message ?? '') as { remaining?: number }).remaining ?? null
-    } catch { /* 本文が JSON でなければ件数なし */ }
+    // 本番の Nitro はエラー応答の data / message を落とし statusMessage だけ残す (HTTP/2 では FetchError.statusMessage も空) → 本文の statusMessage を読む
+    const err = e as { data?: { data?: { code?: string }, statusMessage?: string } }
+    const code = err.data?.data?.code ?? err.data?.statusMessage ?? 'unknown'
     toast.add({
-      title: code === 'analysis.timestamps_unconfirmed' ? t('annotation.confirm.refineUnconfirmed', { n: remaining ?? '?' }) : t('annotation.confirm.refineFailed', { code }),
+      title: code === 'analysis.timestamps_unconfirmed' ? t('annotation.confirm.refineUnconfirmed') : t('annotation.confirm.refineFailed', { code }),
       color: 'warning'
     })
   } finally {

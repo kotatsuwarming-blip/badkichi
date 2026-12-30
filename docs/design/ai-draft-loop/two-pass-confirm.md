@@ -134,7 +134,7 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 
 ## 実装での差分 (ADL-21b #426、2026-12-30) 🔵
 
-- **stage `shots_refine`** (migration `20261230170000`: `analysis_jobs.stage` の CHECK に追加のみ)。`POST /api/analysis/jobs` に `stage: 'shots_refine'` + `set_id`。`server/utils/analysis/start.ts` の `startRefineStage`: セットの全ラリーで時刻の項目 (rally `end_ms`、shot / shot_candidate `timestamp_ms`) に draft が残れば 409 `analysis.timestamps_unconfirmed` (本文に残りの件数)。1 段目の done の特徴量が無ければ 409 `analysis.features_missing`。
+- **stage `shots_refine`** (migration `20261230170000`: `analysis_jobs.stage` の CHECK に追加のみ)。`POST /api/analysis/jobs` に `stage: 'shots_refine'` + `set_id`。`server/utils/analysis/start.ts` の `startRefineStage`: セットの全ラリーで時刻の項目 (rally `end_ms`、shot / shot_candidate `timestamp_ms`) に draft が残れば 409 `analysis.timestamps_unconfirmed` (残りの件数は detail に入れるが、本番の Nitro はエラー応答の data / message を落とすので画面には出さない。段の見出しの「この段の未確認」で足りる)。1 段目の done の特徴量が無ければ 409 `analysis.features_missing`。
 - `segments[]` は 2 段目と同じ (`buildShotsSegments`) に **`shots: [{ shot_id, shot_number, timestamp_ms }]`** を付ける (`attachRefineShots`、純関数。時刻の無い shot と shot の無いラリーは除く)。`requested_outputs = ['draft']`、`features_from` は 1 段目。video の署名 URL は 2 段目と同じ形で渡すがワーカーは取得しない (入力の形を変えないため、設計 §5-1 の「渡さない」から変更)。
 - 取り込みは既存の draft v1 のまま: ワーカーは `shot` + `anchor` で `hit_player_id` / `hit_slot` / `shot_type` を書き、`import-plan.ts` が anchor を**既存の shot 行**に解決する (行があれば `shot`、無ければ `shot_candidate`)。`timestamp_ms` は書かない。`meta.source = 'refine'`。
 - **打った位置 `hit` は出さない** (決めたこと、覆せる): 足元のコート座標 (cx, cy) を `hit_x` / `hit_y` の正規化座標 (shot-annotation の `toNormalized`、カメラの向きとチームの側で変わる) に写す規則が未整理。位置は球種の特徴量 (深さ) としてだけ使う。統計の軸にするなら別の単位で。
