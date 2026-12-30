@@ -5,7 +5,8 @@
 import type { DraftState } from '~/utils/ai-draft/derive'
 
 export type DraftTargetType = 'shot' | 'rally' | 'rally_candidate' | 'shot_candidate'
-export type ResolutionKind = 'confirmed' | 'corrected' | 'rejected'
+/** void = 取り消し (ADL-5 #177)。最新が void なら draft と同じ。確認モードの却下の取り消しに使う (ADL-25 #439) */
+export type ResolutionKind = 'confirmed' | 'corrected' | 'rejected' | 'void'
 
 /** `ai_draft_field_states(p_match_id)` の 1 行 */
 export interface FieldStateRow {

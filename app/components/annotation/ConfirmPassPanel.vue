@@ -22,6 +22,7 @@ const emit = defineEmits<{
   goQuick: [rallyId: string]
   /** 動画の現在のフレームにショットを足す (段 2 / 全部。REQ-037 の手動追加、ADL-22 #432) */
   addShot: []
+  undoReject: []
 }>()
 
 const { t, te } = useI18n()
@@ -362,6 +363,25 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
       </div>
 
       <!-- 焦点がショット (行も候補も) のとき: ショット単位の却下 (ADL-7 #296、REQ-005 追補。行は論理削除 + 元候補の却下、ADL-23 #434) -->
+      <!-- 却下の取り消し (ADL-25 #439): 焦点が却下済みならその候補、そうでなければ直前の − / X を戻す -->
+      <div
+        v-if="confirm.canUndoReject.value"
+        class="flex flex-wrap items-center gap-2 rounded border border-dashed border-neutral-300 p-2 text-sm dark:border-neutral-700"
+        data-testid="undo-reject-box"
+      >
+        <span class="text-xs opacity-80">{{ confirm.focusedField.value?.state === 'rejected' ? t('annotation.confirm.undoRejectFocusedHint') : t('annotation.confirm.undoRejectLastHint') }}</span>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="soft"
+          icon="i-lucide-undo-2"
+          data-testid="undo-reject"
+          :disabled="confirm.pending.value"
+          @click="emit('undoReject')"
+        >
+          {{ t('annotation.confirm.undoReject') }} (Backspace)
+        </UButton>
+      </div>
       <div
         v-if="confirm.canRejectCandidate.value"
         class="flex flex-wrap items-center gap-2 rounded border border-dashed border-warning-300 p-2 text-sm dark:border-warning-700"
