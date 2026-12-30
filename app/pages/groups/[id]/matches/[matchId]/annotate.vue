@@ -21,6 +21,7 @@ import { QUICK_REASON_KEYS, useQuickPass } from '~/composables/useQuickPass'
 import { useTypePass } from '~/composables/useTypePass'
 import { usePositionPass } from '~/composables/usePositionPass'
 import { useConfirmPass } from '~/composables/useConfirmPass'
+import { useAnalysisJobs } from '~/composables/useAnalysisJobs'
 import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
 import { focusSeekMs, isConfirmPass, isTimeField } from '~/utils/ai-draft/confirm'
 import { extendWindow } from '~/utils/annotation/offset'
@@ -514,6 +515,41 @@ function initialMode(): AnnotationMode {
   return q === 'type' || q === 'position' || q === 'quick' || q === 'confirm' ? q : 'quick'
 }
 
+/**
+ * 作り直し (shots_refine、ADL-21b #426、REQ-039): 段 2 の出口で人が押す。サーバーが時刻の未確認を数えて 409 なら残りを出す。
+ * 終わった (active が無くなった) ら下書きを読み直して段 3 の候補を入れ替える
+ */
+const analysis = useAnalysisJobs(matchId)
+const refinePending = ref(false)
+const refineState = computed(() => ({
+  status: (analysis.data.value?.latest.shots_refine?.status ?? 'none') as 'none' | 'queued' | 'running' | 'done' | 'failed',
+  pending: refinePending.value
+}))
+async function onRefine(setId: string): Promise<void> {
+  refinePending.value = true
+  try {
+    await $fetch('/api/analysis/jobs', { method: 'POST', body: { match_id: matchId, stage: 'shots_refine', set_id: setId } })
+    toast.add({ title: t('annotation.confirm.refineStarted'), color: 'success' })
+    await analysis.refresh()
+  } catch (e) {
+    const err = e as { data?: { data?: { code?: string }, code?: string, message?: string }, statusMessage?: string }
+    const code = err.data?.data?.code ?? err.data?.code ?? err.statusMessage ?? 'unknown'
+    let remaining: number | null = null
+    try {
+      remaining = (JSON.parse(err.data?.message ?? '') as { remaining?: number }).remaining ?? null
+    } catch { /* 本文が JSON でなければ件数なし */ }
+    toast.add({
+      title: code === 'analysis.timestamps_unconfirmed' ? t('annotation.confirm.refineUnconfirmed', { n: remaining ?? '?' }) : t('annotation.confirm.refineFailed', { code }),
+      color: 'warning'
+    })
+  } finally {
+    refinePending.value = false
+  }
+}
+watch(analysis.active, (now, before) => {
+  if (before && !now && session.mode.value === 'confirm') void confirmPass.load()
+})
+
 /** 段を URL に残す (?pass=) — 再読み込みや共有で同じ段から続けられる (ADL-21a) */
 watch(confirmPass.pass, (p) => {
   if (route.query.pass === p) return
@@ -527,6 +563,7 @@ function onVisibilityChange(): void {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
+  void analysis.refresh() // 作り直しの状態 (ADL-21b)
   document.addEventListener('visibilitychange', onVisibilityChange)
   loopTimer = setInterval(tickLoop, 100)
   await session.load()
@@ -685,7 +722,9 @@ onBeforeUnmount(() => {
             v-else-if="session.mode.value === 'confirm'"
             :confirm="confirmPass"
             :roster="session.roster.value"
+            :refine="refineState"
             @go-quick="goQuickFromConfirm"
+            @refine="onRefine"
           />
           <AnnotationPositionPassPanel
             v-else

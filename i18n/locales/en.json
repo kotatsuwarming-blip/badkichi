@@ -612,6 +612,13 @@
       "passDone": "This pass is done",
       "confirmTimes": "Confirm times only, next",
       "confirmRallyFields": "Confirm rally fields, next",
+      "refine": "Recompute hitter & shot type",
+      "refineRunning": "Recomputing…",
+      "refineHint": "Once every time in this set is confirmed, recompute hitter and shot type candidates from the confirmed times (from stage-1 pose; no audio detection)",
+      "refineStarted": "Recompute started. Candidates are replaced when it finishes (about a minute)",
+      "refineUnconfirmed": "Some times are still unconfirmed ({n} left). Finish pass 2 first",
+      "refineFailed": "Could not start the recompute ({code})",
+      "refineBefore": "Candidates predate the recompute (based on stage-2 audio times)",
       "keyList": {
         "pass": "[ ]: switch pass (1 rally / 2 times / 3 shot type / all). Enter in pass 2 confirms times only; hitter and type stay unconfirmed",
         "enter": "Enter: confirm the rally and move on",
