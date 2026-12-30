@@ -162,3 +162,12 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - 消した行の元候補は ADL-22 の写しの規則で済み扱い (候補一覧に戻らず、一括確認でも作り直さない)。
 - **決めたこと (覆せる)**: 確定済みの時刻を持つ行も − で消せる (人の判断を上書きする操作なので、取り消しは SQL で `deleted_at` を戻す)。
 - **ADL-24 の補足 (2026-12-31、ラリー 26)**: 打順には穴があり得る (一括確認は候補を anchor の番号で行にするので、却下した候補の番号が空く。例 1, 2, 6, 7, 8, 9, 10)。A の挿入位置は打順の番号ではなく**並びの添字** (焦点の行の次) で、`session.insertShotAfter` が新しい番号 = 直前の行 + 1 を使い、次の行がその番号以下のときだけ以降をまとめて後ろから +delta する (UNIQUE (rally_id, shot_number) に当たらない)。足した行の id を返し、焦点は id で探す。
+
+## 実装での差分 (ML-16 #435、2026-12-31) — 軌跡のヒント 🔵
+
+2 段目の候補に、音と重ならない軌跡の事象を「ヒント」として足した (worker 側は `docs/design/video-analysis-job/shot-timestamp-draft.md`)。
+
+- ヒント = `shot_candidate` の `hint_ms` (anchor.shot_number = 100 + k、score 0.2)。`buildRallyDrafts` は `hint: true` の候補の群として末尾に出し (見出し「軌跡のヒント {t} 秒」)、未確認・低確信度の数に入れない。段 2 / 全部の焦点に入り、焦点でその時刻に動画が飛ぶ。
+- A (`addShotAt`): 焦点がヒントなら時刻順の位置に行を足し、同じ resolve でヒントに corrected (値 = 足した時刻) を書く → ヒントは消える。← → で合わせた F も同じ (`commitFrame` がヒントなら `addShotAt`)。− は従来どおり候補の却下 (rejected)。
+- 一括確認 (`confirm_rally_drafts`) は timestamp_ms を持つ候補だけ行にする。`stats_draft_unconfirmed` の shot_candidates にヒントは数えない (migration 20261231120000)。
+- テスト: unit (`confirm.test.ts` ヒントの群・数・焦点、`useConfirmPass.test.ts` F でヒントを行に)、integration TC-ADL2-18。

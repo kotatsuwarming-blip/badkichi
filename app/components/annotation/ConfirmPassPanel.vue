@@ -34,6 +34,14 @@ const refineBusy = computed(() => (props.refine?.pending ?? false) || refineStat
 const { t, te } = useI18n()
 const showKeys = ref(false)
 /** 項目名。訳が無い項目 (将来の field) はそのまま出す */
+/** ショット列の見出し。軌跡のヒント (ML-16 #435) は時刻で示す (打順は持たない) */
+function groupLabel(g: { kind: 'shot' | 'candidate', shotNumber: number, hint?: boolean, fields: Array<{ predicted: unknown }> }): string {
+  if (g.hint) {
+    const v = scalarOf(g.fields[0]?.predicted)
+    return t('annotation.confirm.hintGroup', { t: typeof v === 'number' ? (v / 1000).toFixed(2) : '?' })
+  }
+  return g.kind === 'shot' ? t('annotation.confirm.shot', { n: g.shotNumber }) : t('annotation.confirm.candidate', { n: g.shotNumber })
+}
 const fieldLabel = (field: string): string => (te(`annotation.confirm.field.${field}`) ? t(`annotation.confirm.field.${field}`) : field)
 
 const nameOf = computed(() => new Map(props.roster.map(p => [p.playerId, p.name])))
@@ -317,7 +325,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         class="space-y-2 text-sm"
       >
         <template
-          v-for="group in [{ key: 'rally', label: t('annotation.confirm.rallyFields'), fields: confirm.currentDraft.value.rallyFields, shotNumber: null as number | null }, ...confirm.currentDraft.value.shots.map(g => ({ key: g.targetId, label: g.kind === 'shot' ? t('annotation.confirm.shot', { n: g.shotNumber }) : t('annotation.confirm.candidate', { n: g.shotNumber }), fields: g.fields, shotNumber: g.shotNumber as number | null }))]"
+          v-for="group in [{ key: 'rally', label: t('annotation.confirm.rallyFields'), fields: confirm.currentDraft.value.rallyFields, shotNumber: null as number | null }, ...confirm.currentDraft.value.shots.map(g => ({ key: g.targetId, label: groupLabel(g), fields: g.fields, shotNumber: g.shotNumber as number | null }))]"
           :key="group.key"
         >
           <div

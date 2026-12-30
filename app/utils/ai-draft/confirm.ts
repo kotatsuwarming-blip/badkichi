@@ -6,7 +6,7 @@
  * 項目の巡回順とキーからの訂正値 (REQ-013) を導く。composable (useConfirmPass) はこれらを組み合わせるだけ。
  */
 import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
-import { AUX_SHOT_FIELDS } from './draft-json'
+import { AUX_SHOT_FIELDS, HINT_FIELD } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
 import { keyToShotType, SERVE_KEY_BINDINGS, TYPE_KEY_BINDINGS } from '~/utils/annotation/taxonomy'
@@ -20,7 +20,7 @@ export const FRAME_MS = 1000 / 30
 /** 画面に出す順 (ラリー属性 → ショット列)。ここに無い項目は末尾 */
 export const RALLY_FIELD_ORDER = ['start_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land', 'end_ms'] as const
 /** 時刻の項目 (フレーム送りで直し、焦点で動画を止めて見せる)。end_ms の現在の値は rallies.video_end_timestamp_ms (ADL-12 #323 → ADL-19 #371 で列を追加) */
-export const TIME_FIELDS = ['timestamp_ms', 'start_ms', 'end_ms'] as const
+export const TIME_FIELDS = ['timestamp_ms', 'start_ms', 'end_ms', HINT_FIELD] as const
 export function isTimeField(field: string | null | undefined): boolean {
   return field !== null && field !== undefined && (TIME_FIELDS as readonly string[]).includes(field)
 }
@@ -39,7 +39,7 @@ export function isConfirmPass(v: unknown): v is ConfirmPass {
 /** 項目が属する段。どの段にも属さない項目 (打者・打点) は null */
 export function passOfField(targetType: DraftField['targetType'], field: string): Exclude<ConfirmPass, 'all'> | null {
   if (targetType === 'rally') return field === 'end_ms' ? 'time' : 'rally'
-  if (field === 'timestamp_ms') return 'time'
+  if (field === 'timestamp_ms' || field === HINT_FIELD) return 'time' // 軌跡のヒントも段 2 で見る (ML-16 #435)
   if (field === 'shot_type') return 'type'
   return null
 }
@@ -50,7 +50,7 @@ export function inPass(pass: ConfirmPass, targetType: DraftField['targetType'], 
 export function passUnconfirmed(draft: RallyDraft, pass: ConfirmPass): number {
   if (pass === 'all') return draft.unconfirmed
   const all = [...draft.rallyFields, ...draft.shots.flatMap(g => g.fields)]
-  return all.filter(f => f.state === 'draft' && inPass(pass, f.targetType, f.field)).length
+  return all.filter(f => f.state === 'draft' && f.field !== HINT_FIELD && inPass(pass, f.targetType, f.field)).length
 }
 /** 既定の段: 未確認が残る最初の段 (rally → time → type)。どの段にも無ければ all (REQ-036) */
 export function defaultPass(drafts: Map<string, RallyDraft>): ConfirmPass {
@@ -108,6 +108,8 @@ export interface DraftShotGroup {
   targetId: string
   shotNumber: number
   fields: DraftField[]
+  /** 軌跡のヒント (ML-16 #435): 行にならない候補。field は hint_ms だけ。未確認・低確信度の数に入れないが、焦点は Tab で飛べる (low) */
+  hint?: boolean
 }
 
 export interface RallyDraft {
@@ -198,6 +200,13 @@ export function buildRallyDrafts(
     } else if (row.target_type === 'shot_candidate') {
       const a = anchorOf.get(row.target_id)
       if (!a || a.shotId || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
+      if (row.field === HINT_FIELD) {
+        if (row.state !== 'draft') continue // 行にした (corrected) / 無いとした (rejected) ヒントは消える
+        const g = groupOf(ensure(a.rallyId), 'candidate', a.candidateId, a.shotNumber)
+        g.hint = true
+        g.fields.push({ ...toField(row, threshold), low: true })
+        continue
+      }
       groupOf(ensure(a.rallyId), 'candidate', a.candidateId, a.shotNumber).fields.push(toField(row, threshold))
     }
   }
@@ -222,8 +231,8 @@ export function buildRallyDrafts(
     applyServerToFirstShot(d, serverOf(d.rallyId))
     for (const g of d.shots) g.fields.sort((x, y) => orderOf(SHOT_FIELD_ORDER, x.field) - orderOf(SHOT_FIELD_ORDER, y.field))
     const all = [...d.rallyFields, ...d.shots.flatMap(g => g.fields)]
-    d.unconfirmed = all.filter(f => f.state === 'draft').length
-    d.low = all.filter(f => f.low).length
+    d.unconfirmed = all.filter(f => f.state === 'draft' && f.field !== HINT_FIELD).length // ヒントは未確認に数えない (ML-16)
+    d.low = all.filter(f => f.field !== HINT_FIELD).filter(f => f.low).length
   }
   return out
 }

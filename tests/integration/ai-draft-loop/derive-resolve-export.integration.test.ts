@@ -347,6 +347,29 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(after.data?.every(r => r.shot_type === 'smash' && r.hit_player_id === p2)).toBe(true)
   })
 
+  it('TC-ADL2-18: 軌跡のヒント (hint_ms だけの shot_candidate) は一括確認で行にならず、stats の shot_candidates にも数えない。却下は書ける (ML-16 #435、migration 20261231120000)', async () => {
+    const rally25 = await createNthRally(25)
+    const c1 = '0e1bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
+    const h1 = '0e1bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2'
+    await insertPrediction(matchId, 'shot_candidate', c1, 'timestamp_ms', 1000, 0.8, 'batch-13', { rally_id: rally25, shot_number: 1 })
+    const hp = await insertPrediction(matchId, 'shot_candidate', h1, 'hint_ms', 1800, 0.2, 'batch-13', { rally_id: rally25, shot_number: 101 })
+    const statsBefore = await userA.rpc('stats_draft_unconfirmed', { p_match_id: matchId })
+    expect(statsBefore.error).toBeNull()
+    const mat = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally25, p_lead_time_ms: 0, p_fields: [] })
+    expect(mat.error).toBeNull()
+    const rows = await service.from('shots').select('id, shot_number').eq('rally_id', rally25).is('deleted_at', null)
+    expect(rows.data!.map(r => r.shot_number)).toEqual([1]) // ヒントの 101 番は作られない
+    const states = await userA.rpc('ai_draft_field_states', { p_match_id: matchId })
+    const hintState = (states.data as Array<{ target_id: string, field: string, state: string }>).find(r => r.target_id === h1)
+    expect(hintState).toMatchObject({ field: 'hint_ms', state: 'draft' })
+    const statsAfter = await userA.rpc('stats_draft_unconfirmed', { p_match_id: matchId })
+    const before = (statsBefore.data as Array<{ shot_candidates: number }>)[0]!.shot_candidates
+    const after = (statsAfter.data as Array<{ shot_candidates: number }>)[0]!.shot_candidates
+    expect(before - after).toBe(1) // 行になった c1 のぶんだけ減り、ヒントは最初から数えていない
+    const rej = await userA.rpc('resolve_ai_drafts', { p_match_id: matchId, p_items: [{ prediction_id: hp, target_type: 'shot_candidate', target_id: h1, field: 'hint_ms', kind: 'rejected', value: null, lead_time_ms: 0 }] })
+    expect(rej.error).toBeNull()
+  })
+
   it('TC-ADL2-17: 候補の宛先は写しで辿る。打順を振り直して手でショットを足した後の一括確認は、写し済みの候補を別の行に写し直さず行も増やさない。写し先が論理削除なら行を作り直さない (ADL-22 #432、REQ-037、migration 20261230200000)', async () => {
     const rally24 = await createNthRally(24)
     const c1 = '0e1aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1'
