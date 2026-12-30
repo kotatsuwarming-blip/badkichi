@@ -51,7 +51,7 @@ const confirmPass = useConfirmPass({
   shotsOf: session.shotsOf,
   goTo: session.goTo,
   reload: session.load,
-  insertShot: (rallyId, position, ms) => session.insertShotAt(rallyId, position, ms),
+  insertShot: (rallyId, position, ms) => session.insertShotAfter(rallyId, position, ms),
   deleteShot: shotId => session.deleteShotAt(shotId),
   io: createConfirmIo(useSupabaseClient(), matchId)
 })

@@ -35,8 +35,8 @@ export interface ConfirmPassDeps {
   goTo: (cursor: AnnotationCursor) => void
   /** 確定の後に rallies / shots を読み直す (一括確認で shot 行が増える) */
   reload: () => Promise<void>
-  /** 打順 position (0 始まり) にショット行を 1 本足し、以降の打順を +1 する (session.insertShotAt)。打球時刻は timestampMs。読み直しまで行う */
-  insertShot: (rallyId: string, position: number, timestampMs: number) => Promise<boolean>
+  /** 並びの position 番目 (0 始まり) にショット行を 1 本足し、足した行の id を返す (session.insertShotAfter)。打球時刻は timestampMs。読み直しまで行う */
+  insertShot: (rallyId: string, position: number, timestampMs: number) => Promise<string | null>
   /** shot 行を論理削除し、以降の打順を −1 する (session.deleteShotAt)。読み直しまで行う (ADL-23 #434) */
   deleteShot: (shotId: string) => Promise<boolean>
   io: ConfirmPassIo
@@ -358,8 +358,8 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     noteActivity()
     // ADL-24 #437 (作者の報告 2026-12-31): 焦点がショットなら、その次の打順に足す (4 打目で押せば 5 打目)。時刻順だと同じ時刻の前後が決まらず末尾に足せない
     const f = focused.value
-    const afterShot = f && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? f.shotNumber : null
-    let position = -1
+    const after = f && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? { id: f.targetId, shotNumber: f.shotNumber } : null
+    let addedId: string | null = null
     await run(async () => {
       if (currentDraft.value?.shots.some(g => g.kind === 'candidate')) {
         await deps.io.confirmRally(rally.id, 0, [])
@@ -367,15 +367,15 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
       }
       const d = drafts.value.get(rally.id)
       const rows = [...deps.shotsOf(rally.id)].sort((x, y) => x.shotNumber - y.shotNumber)
-      position = afterShot ?? shotInsertPosition(rows.map(s => ({ timeMs: shotTimeMs(s, d) })), ms)
-      const ok = await deps.insertShot(rally.id, position, ms)
-      if (!ok) throw new Error('insert_shot_failed')
-      const added = deps.shotsOf(rally.id).find(s => s.shotNumber === position + 1)
-      if (!added) throw new Error('inserted_shot_not_found')
-      await deps.io.resolve([{ prediction_id: null, target_type: 'shot', target_id: added.id, field: 'timestamp_ms', kind: 'corrected', value: ms, lead_time_ms: 0 }])
+      // 位置は並びの添字 (打順の番号ではない。打順には穴があり得る、ラリー 26)。焦点の行 (候補は行になった後の同じ番号の行) の次
+      const idx = after ? rows.findIndex(s => s.id === after.id || s.shotNumber === after.shotNumber) : -1
+      const position = idx >= 0 ? idx + 1 : shotInsertPosition(rows.map(s => ({ timeMs: shotTimeMs(s, d) })), ms)
+      addedId = await deps.insertShot(rally.id, position, ms)
+      if (!addedId) throw new Error('insert_shot_failed')
+      await deps.io.resolve([{ prediction_id: null, target_type: 'shot', target_id: addedId, field: 'timestamp_ms', kind: 'corrected', value: ms, lead_time_ms: 0 }])
     })
-    if (error.value) return
-    const i = targets.value.findIndex(t => t.targetType === 'shot' && t.field === 'timestamp_ms' && t.shotNumber === position + 1)
+    if (error.value || !addedId) return
+    const i = targets.value.findIndex(t => t.targetType === 'shot' && t.field === 'timestamp_ms' && t.targetId === addedId)
     if (i >= 0) focusAt(i)
   }
 

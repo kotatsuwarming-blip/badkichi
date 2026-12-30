@@ -41,7 +41,7 @@ function setup(rowsRef: { rows: FieldStateRow[], anchors?: CandidateAnchor[] }) 
     shotsOf: id => shots.get(id) ?? [],
     goTo: c => (cursor.value = c),
     reload: vi.fn(async () => {}),
-    insertShot: vi.fn(async () => true),
+    insertShot: vi.fn(async () => 'new'),
     deleteShot: vi.fn(async () => true),
     io,
     now: () => clock
@@ -179,7 +179,7 @@ describe('useConfirmPass', () => {
       const next = cur.map(s => (s.shotNumber > position ? { ...s, shotNumber: s.shotNumber + 1 } : s))
       shots.set(rallyId, [...next, shot('new', rallyId, position + 1, ms)])
       deps.rallies.value = [...deps.rallies.value]
-      return true
+      return 'new'
     })
     await pass.load()
     pass.setPass('time')
@@ -208,6 +208,25 @@ describe('useConfirmPass', () => {
     vi.mocked(deps.insertShot).mockClear()
     await pass.addShotAt(700)
     expect(deps.insertShot).not.toHaveBeenCalled()
+  })
+
+  it('A: 打順に穴があっても位置は並びの添字 (ラリー 26: 1, 2, 6 で 6 打目に焦点 → 3 番目の次 = position 3) (ADL-24 #437)', async () => {
+    const state = { rows: [row('shot', 's1', 'timestamp_ms', { predicted_value: 1000 }), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 }), row('shot', 's6', 'timestamp_ms', { predicted_value: 6000 })] }
+    const { pass, deps, shots } = setup(state)
+    shots.set('r1', [shot('s1', 'r1', 1, 1000), shot('s2', 'r1', 2, 2000), shot('s6', 'r1', 6, 6000)])
+    vi.mocked(deps.insertShot).mockImplementation(async (rallyId, _position, ms) => {
+      shots.set(rallyId, [...shots.get(rallyId)!, shot('new', rallyId, 7, ms)])
+      deps.rallies.value = [...deps.rallies.value]
+      return 'new'
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's6'))
+    await pass.addShotAt(6500)
+    expect(deps.insertShot).toHaveBeenCalledWith('r1', 3, 6500)
+    expect(pass.error.value).toBeNull()
+    expect(pass.focused.value?.targetId).toBe('new')
   })
 
   it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
