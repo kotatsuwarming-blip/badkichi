@@ -318,6 +318,34 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(noShot.every(r => r.kind === 'rejected' && r.label === 'no_shot')).toBe(true)
   })
 
+  it('TC-ADL2-15: 却下した候補に新しい版が新しい項目 (shot_type) を足しても、候補の全項目が rejected のままで、一括確認は行を作らない (ADL-20 #421、migration 20261230120000)', async () => {
+    const rally22 = await createNthRally(22)
+    const keep = '0c1aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac1'
+    const gone = '0c2aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac2'
+    await insertPrediction(matchId, 'shot_candidate', keep, 'timestamp_ms', 1000, 0.8, 'batch-9', { rally_id: rally22, shot_number: 1 })
+    const t2 = await insertPrediction(matchId, 'shot_candidate', gone, 'timestamp_ms', 2000, 0.8, 'batch-9', { rally_id: rally22, shot_number: 2 })
+    const h2 = await insertPrediction(matchId, 'shot_candidate', gone, 'hit_player_id', p2, 0.7, 'batch-9', { rally_id: rally22, shot_number: 2 })
+    // 画面の rejectCandidateItems: そのとき存在した 2 項目に rejected
+    const rej = await userA.rpc('resolve_ai_drafts', { p_match_id: matchId, p_items: [
+      { prediction_id: t2, target_type: 'shot_candidate', target_id: gone, field: 'timestamp_ms', kind: 'rejected', value: null, lead_time_ms: 500 },
+      { prediction_id: h2, target_type: 'shot_candidate', target_id: gone, field: 'hit_player_id', kind: 'rejected', value: null, lead_time_ms: 0 }
+    ] })
+    expect(rej.error).toBeNull()
+    // 新しい版: 同じ候補に timestamp_ms (同じ項目) と shot_type (新しい項目) が積まれる
+    await insertPrediction(matchId, 'shot_candidate', gone, 'timestamp_ms', 2050, 0.9, 'batch-10', { rally_id: rally22, shot_number: 2 })
+    await insertPrediction(matchId, 'shot_candidate', gone, 'shot_type', { top: 'drive', candidates: [{ value: 'drive', score: 0.7 }] }, 0.7, 'batch-10', { rally_id: rally22, shot_number: 2 })
+
+    const st = await service.rpc('ai_draft_field_states', { p_match_id: matchId })
+    const goneRows = ((st.data ?? []) as Array<{ target_id: string, field: string, state: string, resolution_kind: string | null }>).filter(r => r.target_id === gone)
+    expect(goneRows.map(r => [r.field, r.state, r.resolution_kind]).sort()).toEqual([['hit_player_id', 'rejected', 'rejected'], ['shot_type', 'rejected', 'rejected'], ['timestamp_ms', 'rejected', 'rejected']])
+
+    const n = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally22, p_lead_time_ms: 1000 })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(1) // keep の timestamp_ms だけ
+    const shots = await service.from('shots').select('shot_number').eq('rally_id', rally22).is('deleted_at', null).order('shot_number')
+    expect(shots.data?.map(r => r.shot_number)).toEqual([1])
+  })
+
   it('TC-ADL2-14: 確定後に論理削除された shot の判断は、学習用・評価用の書き出しに出ない (ADL-7 #296、REQ-020 追補、AC-041、migration 20261228170000)', async () => {
     const rally21 = await createNthRally(21)
     const c1 = '0b1bbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
