@@ -318,6 +318,35 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(noShot.every(r => r.kind === 'rejected' && r.label === 'no_shot')).toBe(true)
   })
 
+  it('TC-ADL2-16: 一括確認に p_fields を渡すと、候補から shot 行は作られ全項目が写されるが、確定は p_fields の項目だけ。残りは draft で残り、p_fields 無しの 2 回目で確定する (ADL-21a #425、REQ-038、AC-043、migration 20261230150000)', async () => {
+    const rally23 = await createNthRally(23)
+    const c1 = '0d1aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaad1'
+    const c2 = '0d2aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaad2'
+    for (const [c, n] of [[c1, 1], [c2, 2]] as const) {
+      await insertPrediction(matchId, 'shot_candidate', c, 'timestamp_ms', n * 1000, 0.8, 'batch-11', { rally_id: rally23, shot_number: n })
+      await insertPrediction(matchId, 'shot_candidate', c, 'shot_type', 'smash', 0.6, 'batch-11', { rally_id: rally23, shot_number: n })
+      await insertPrediction(matchId, 'shot_candidate', c, 'hit_player_id', p2, 0.7, 'batch-11', { rally_id: rally23, shot_number: n })
+    }
+    await insertPrediction(matchId, 'rally', rally23, 'end_ms', 3000, 0.5, 'batch-11')
+
+    const first = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally23, p_lead_time_ms: 4000, p_fields: ['timestamp_ms', 'end_ms'] })
+    expect(first.error).toBeNull()
+    expect(first.data).toBe(3) // timestamp_ms × 2 + end_ms
+    const shots = await service.from('shots').select('id, shot_number, annotated_timestamp_ms, shot_type, hit_player_id').eq('rally_id', rally23).is('deleted_at', null).order('shot_number')
+    expect(shots.data?.map(r => [r.shot_number, r.annotated_timestamp_ms, r.shot_type, r.hit_player_id])).toEqual([[1, 1000, null, null], [2, 2000, null, null]])
+    const ids = (shots.data ?? []).map(r => r.id)
+    const st = await service.rpc('ai_draft_field_states', { p_match_id: matchId })
+    const onShots = ((st.data ?? []) as Array<{ target_type: string, target_id: string, field: string, state: string }>).filter(r => r.target_type === 'shot' && ids.includes(r.target_id))
+    expect(onShots.filter(r => r.field === 'timestamp_ms').every(r => r.state === 'confirmed')).toBe(true)
+    expect(onShots.filter(r => r.field !== 'timestamp_ms').map(r => r.state)).toEqual(['draft', 'draft', 'draft', 'draft']) // shot_type / hit_player_id × 2 は写されて未確認
+
+    const second = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally23, p_lead_time_ms: 100 })
+    expect(second.error).toBeNull()
+    expect(second.data).toBe(4) // 残りの shot_type / hit_player_id × 2 (時刻は二重に書かない)
+    const after = await service.from('shots').select('shot_number, shot_type, hit_player_id').eq('rally_id', rally23).is('deleted_at', null).order('shot_number')
+    expect(after.data?.every(r => r.shot_type === 'smash' && r.hit_player_id === p2)).toBe(true)
+  })
+
   it('TC-ADL2-15: 却下した候補に新しい版が新しい項目 (shot_type) を足しても、候補の全項目が rejected のままで、一括確認は行を作らない (ADL-20 #421、migration 20261230120000)', async () => {
     const rally22 = await createNthRally(22)
     const keep = '0c1aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac1'

@@ -11,7 +11,7 @@
  *     Backspace = 直前1段 undo (REQ-108)。
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { UseVideoPlayerReturn, VideoSource } from '~/types/video-playback'
 import type { AnnotationMode, AnnotationProgress, AnnotationRally } from '~/types/shot-annotation'
 import { useVideoPlayer } from '~/composables/useVideoPlayer'
@@ -22,11 +22,12 @@ import { useTypePass } from '~/composables/useTypePass'
 import { usePositionPass } from '~/composables/usePositionPass'
 import { useConfirmPass } from '~/composables/useConfirmPass'
 import { createConfirmIo } from '~/utils/ai-draft/confirm-io'
-import { focusSeekMs, isTimeField } from '~/utils/ai-draft/confirm'
+import { focusSeekMs, isConfirmPass, isTimeField } from '~/utils/ai-draft/confirm'
 import { extendWindow } from '~/utils/annotation/offset'
 import { isTextEntryTarget } from '~/utils/keyboard-target'
 
 const route = useRoute()
+const router = useRouter()
 const matchId = route.params.matchId as string
 const groupId = route.params.id as string
 
@@ -80,6 +81,7 @@ function startMode(mode: AnnotationMode): void {
   else if (mode === 'type') typePass.start()
   else if (mode === 'confirm') {
     void confirmPass.load().then(() => {
+      if (isConfirmPass(route.query.pass)) confirmPass.setPass(route.query.pass) // ?pass= で段を指定 (ADL-21a)。無ければ start が既定の段を選ぶ
       if (session.mode.value === 'confirm') confirmPass.start() // 読み込み中に別モードへ移ったらカーソルを動かさない
     })
   } else positionPass.start()
@@ -446,6 +448,12 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
       confirmPass.prevRally()
       replayWindow()
       return true
+    case 'BracketLeft': // ADL-21a: 段の切り替え (1 ラリー / 2 時刻 / 3 球種 / 全部)
+      confirmPass.prevPass()
+      return true
+    case 'BracketRight':
+      confirmPass.nextPass()
+      return true
     case 'ArrowLeft':
     case 'ArrowRight': {
       const f = confirmPass.focused.value
@@ -505,6 +513,12 @@ function initialMode(): AnnotationMode {
   const q = route.query.mode
   return q === 'type' || q === 'position' || q === 'quick' || q === 'confirm' ? q : 'quick'
 }
+
+/** 段を URL に残す (?pass=) — 再読み込みや共有で同じ段から続けられる (ADL-21a) */
+watch(confirmPass.pass, (p) => {
+  if (route.query.pass === p) return
+  void router.replace({ query: { ...route.query, pass: p } })
+})
 
 /** タブの表示切り替えは無操作として lead_time から除く (EDGE-002) */
 function onVisibilityChange(): void {

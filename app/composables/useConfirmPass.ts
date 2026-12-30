@@ -11,9 +11,9 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmProgress, findField, focusTargets, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
+  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
 } from '~/utils/ai-draft/confirm'
-import type { DraftField, FocusTarget, RallyDraft } from '~/utils/ai-draft/confirm'
+import type { DraftField, FocusTarget, RallyDraft, ConfirmPass } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
 import type { LeadTimeEvent } from '~/utils/ai-draft/lead-time'
 
@@ -21,7 +21,8 @@ import type { LeadTimeEvent } from '~/utils/ai-draft/lead-time'
 export interface ConfirmPassIo {
   fetchStates: () => Promise<FieldStateRow[]>
   fetchAnchors: () => Promise<CandidateAnchor[]>
-  confirmRally: (rallyId: string, leadTimeMs: number) => Promise<number>
+  /** fields = null で全項目 (従来)。段 2 は時刻の項目だけを渡す (confirm_rally_drafts の p_fields、ADL-21a #425、REQ-038) */
+  confirmRally: (rallyId: string, leadTimeMs: number, fields: string[] | null) => Promise<number>
   rejectRally: (rallyId: string, leadTimeMs: number) => Promise<number>
   resolve: (items: ResolutionInput[]) => Promise<void>
 }
@@ -47,6 +48,14 @@ export interface UseConfirmPassReturn {
   drafts: ComputedRef<Map<string, RallyDraft>>
   currentRally: ComputedRef<AnnotationRally | null>
   currentDraft: ComputedRef<RallyDraft | null>
+  /** 段 (ADL-21a #425、REQ-036): rally / time / type / all。焦点の巡回・進捗・次の未確認はこの段の項目で数える */
+  pass: Ref<ConfirmPass>
+  /** 段を変える (焦点は先頭へ)。start の前に呼べば既定の段 (未完了の最初の段) を上書きする */
+  setPass: (pass: ConfirmPass) => void
+  nextPass: () => void
+  prevPass: () => void
+  /** 現在のラリーの、この段の未確認の項目数 */
+  passUnconfirmed: ComputedRef<number>
   targets: ComputedRef<FocusTarget[]>
   focusIndex: Ref<number>
   focused: ComputedRef<FocusTarget | null>
@@ -110,6 +119,8 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
   }
   const index = ref(-1)
   const focusIndex = ref(0)
+  const pass = ref<ConfirmPass>('all')
+  let passChosen = false // 人 (か URL) が段を選んだら start で既定に戻さない
   const pendingMs = ref<number | null>(null)
   const justRejected = ref(false)
   const tick = ref(0) // elapsedMs の再計算用
@@ -169,10 +180,11 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
   const order = computed(() => deps.rallies.value.map(r => r.id))
   const currentRally = computed(() => deps.rallies.value[index.value] ?? null)
   const currentDraft = computed(() => (currentRally.value ? drafts.value.get(currentRally.value.id) ?? null : null))
-  const targets = computed(() => focusTargets(currentDraft.value))
+  const targets = computed(() => focusTargets(currentDraft.value, pass.value))
+  const passUnconfirmedCount = computed(() => (currentDraft.value ? passUnconfirmed(currentDraft.value, pass.value) : 0))
   const focused = computed(() => targets.value[focusIndex.value] ?? null)
   const focusedField = computed(() => findField(currentDraft.value, focused.value))
-  const progress = computed(() => confirmProgress(order.value, drafts.value))
+  const progress = computed(() => confirmProgress(order.value, drafts.value, pass.value))
 
   const loopWindow = computed<LoopWindow | null>(() => {
     const rally = currentRally.value
@@ -224,9 +236,25 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     resetClock()
     syncCursor()
   }
-  /** 最初の未確認ラリーから (無ければ先頭) */
+  function setPass(p: ConfirmPass): void {
+    passChosen = true
+    if (p === pass.value) return
+    pass.value = p
+    focusIndex.value = 0
+    pendingMs.value = null
+    fieldFocusAt = now()
+    syncCursor()
+  }
+  function nextPass(): void {
+    setPass(CONFIRM_PASSES[(CONFIRM_PASSES.indexOf(pass.value) + 1) % CONFIRM_PASSES.length]!)
+  }
+  function prevPass(): void {
+    setPass(CONFIRM_PASSES[(CONFIRM_PASSES.indexOf(pass.value) + CONFIRM_PASSES.length - 1) % CONFIRM_PASSES.length]!)
+  }
+  /** 最初の未確認ラリーから (無ければ先頭)。段が選ばれていなければ既定の段 (未完了の最初の段、REQ-036) にする */
   function start(): void {
-    const next = nextUnconfirmedRallyId(order.value, drafts.value, -1)
+    if (!passChosen) pass.value = defaultPass(drafts.value)
+    const next = nextUnconfirmedRallyId(order.value, drafts.value, -1, pass.value)
     const i = next ? order.value.indexOf(next) : (order.value.length > 0 ? 0 : -1)
     setIndex(i)
   }
@@ -235,7 +263,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (i !== -1) setIndex(i)
   }
   function moveToNextUnconfirmed(): void {
-    const next = nextUnconfirmedRallyId(order.value, drafts.value, index.value)
+    const next = nextUnconfirmedRallyId(order.value, drafts.value, index.value, pass.value)
     if (next) goToRally(next)
     else nextRally()
   }
@@ -286,7 +314,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     const fixups = serverFixups(currentDraft.value) // 1 打目の打者はサーバー (ADL-17)。一括確認は予測の値で確定するので先に訂正を書く
     await run(async () => {
       if (fixups.length > 0) await deps.io.resolve(fixups)
-      await deps.io.confirmRally(rally.id, lead)
+      await deps.io.confirmRally(rally.id, lead, confirmFieldsFor(pass.value, currentDraft.value)) // 段 2 は時刻だけ (REQ-038)
     })
     if (!error.value) moveToNextUnconfirmed()
   }
@@ -414,7 +442,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
   }
 
   return {
-    pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, targets, focusIndex, focused, focusedField,
+    pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, pass, setPass, nextPass, prevPass, passUnconfirmed: passUnconfirmedCount, targets, focusIndex, focused, focusedField,
     pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
     load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
     confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
