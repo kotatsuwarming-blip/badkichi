@@ -280,25 +280,40 @@ export function useAnnotationSession(matchId: string) {
    * 完了後に再読込で整合させる。構造操作は直前1段 undo の対象外 (削除で戻せる)。
    */
   async function insertShotAt(rallyId: string, position: number, timestampMs?: number): Promise<boolean> {
-    const shots = shotsOf(rallyId)
-    if (position < 0 || position > shots.length) return false
-    for (let i = shots.length - 1; i >= position; i--) {
-      const target = shots[i]
-      if (target) await save.updateShotNumber(target.id, target.shotNumber + 1)
-    }
+    return (await insertShotAfter(rallyId, position, timestampMs)) !== null
+  }
+
+  /**
+   * 並び (打順の昇順) の position 番目 (0 始まり) にショット行を足し、足した行の id を返す (失敗は null)。
+   * 打順に穴があっても壊れない (ADL-24 #437、作者の報告 2026-12-31 ラリー 26: 1, 2, 6, 7… の並び。却下した候補の番号が空く):
+   * 新しい番号は直前の行 + 1。次の行がその番号以下なら、以降の行をまとめて必要なぶんだけ後ろから +delta する (UNIQUE (rally_id, shot_number) に当たらない順)
+   */
+  async function insertShotAfter(rallyId: string, position: number, timestampMs?: number): Promise<string | null> {
+    const shots = [...shotsOf(rallyId)].sort((a, b) => a.shotNumber - b.shotNumber)
+    if (position < 0 || position > shots.length) return null
     const prev = shots[position - 1]
     const next = shots[position]
+    const newNumber = position === 0 ? 1 : (prev?.shotNumber ?? 0) + 1
+    if (next && next.shotNumber <= newNumber) {
+      const delta = newNumber + 1 - next.shotNumber
+      for (let i = shots.length - 1; i >= position; i--) {
+        const target = shots[i]
+        if (!target) continue
+        const r = await save.updateShotNumber(target.id, target.shotNumber + delta)
+        if (r.error) return null
+      }
+    }
     // 時刻を渡されればそれ (確認モードの「現在のフレームに足す」、ADL-22 #432)。無ければ先頭はラリー開始、途中は前後の中点
     const timestamp = timestampMs ?? (position === 0
       ? findRally(rallyId)?.videoStartTimestampMs ?? null
       : (prev?.videoTimestampMs != null && next?.videoTimestampMs != null
           ? Math.round((prev.videoTimestampMs + next.videoTimestampMs) / 2)
           : null))
-    const res = await save.insertShotRow(rallyId, position + 1, timestamp)
-    if (res.error) return false
+    const res = await save.insertShotRow(rallyId, newNumber, timestamp)
+    if (res.error) return null
     lastUndo.value = null
     await load()
-    return true
+    return res.data ?? shotsOf(rallyId).find(x => x.shotNumber === newNumber)?.id ?? null
   }
 
   /**
@@ -357,6 +372,7 @@ export function useAnnotationSession(matchId: string) {
     patchShot,
     patchRally,
     insertShotAt,
+    insertShotAfter,
     deleteShotAt,
     undoLast
   }
