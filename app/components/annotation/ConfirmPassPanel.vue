@@ -20,6 +20,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 却下後に既存の決まり方パスへ (REQ-012) */
   goQuick: [rallyId: string]
+  /** 動画の現在のフレームにショットを足す (段 2 / 全部。REQ-037 の手動追加、ADL-22 #432) */
+  addShot: []
 }>()
 
 const { t, te } = useI18n()
@@ -163,6 +165,18 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           {{ t(`annotation.confirm.pass.${p}`) }}
         </UButton>
         <span class="opacity-60">([ ])</span>
+        <UButton
+          v-if="confirm.canAddShot.value"
+          size="xs"
+          variant="outline"
+          icon="i-lucide-plus"
+          :disabled="confirm.pending.value"
+          :title="t('annotation.confirm.addShotHint')"
+          data-testid="add-shot"
+          @click="emit('addShot')"
+        >
+          {{ t('annotation.confirm.addShot') }} (A)
+        </UButton>
       </div>
 
       <!-- ラリーの見出し -->
@@ -488,7 +502,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         data-testid="key-list"
       >
         <li
-          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
+          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'add', 'type', 'video', 'undo']"
           :key="k"
         >
           {{ t(`annotation.confirm.keyList.${k}`) }}

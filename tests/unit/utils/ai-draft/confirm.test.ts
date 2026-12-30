@@ -6,7 +6,7 @@ import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
   buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, focusTargets, hitterChoices, isLowConfidence, keyToCorrection, passUnconfirmed,
-  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotTypeChoices, stepFrames
+  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotInsertPosition, shotTypeChoices, stepFrames
 } from '~/utils/ai-draft/confirm'
 
 function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
@@ -57,11 +57,32 @@ describe('buildRallyDrafts', () => {
     expect(drafts.has('rc')).toBe(false)
   })
 
-  it('宛先に shot 行ができた候補は出さない (一括確認の後、候補の行は draft のまま残るため)', () => {
+  it('宛先に shot 行ができた候補は出さない (一括確認の後、候補の行は draft のまま残るため)。予測の無い行は手入力の時刻の行で出る (ADL-22 #432)', () => {
     const after = buildRallyDrafts(rows, anchors, [...shots, { id: 's3', rallyId: 'r1', shotNumber: 3 }])
     const d = after.get('r1')!
-    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2'])
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2', 'shot:3'])
+    expect(d.shots[2]!.fields.map(f => `${f.field}:${f.state}`)).toEqual(['timestamp_ms:manual']) // 手で足したショット: 時刻だけ、未確認には数えない
     expect(d.unconfirmed).toBe(3)
+  })
+
+  it('写しのある候補 (anchor.shotId) は宛先の番号に行が無くても出さない: 打順を振り直しても二重に出ない (ADL-22 #432)', () => {
+    // c3 は 3 番に写されたあと、2 番に手でショットを足して 4 番に振り直された
+    const moved = [...shots, { id: 'm2', rallyId: 'r1', shotNumber: 3 }, { id: 's3', rallyId: 'r1', shotNumber: 4 }]
+    const d = buildRallyDrafts(rows, [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: 's3' }], moved).get('r1')!
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}:${g.targetId}`)).toEqual(['shot:1:s1', 'shot:2:s2', 'shot:3:m2', 'shot:4:s3'])
+    expect(d.unconfirmed).toBe(3) // c3 の 2 項目は数えない (写し先の状態は shot の行で来る)
+    // 写しが無い候補は従来どおり番号で見る
+    const legacy = buildRallyDrafts(rows, [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: null }], moved).get('r1')!
+    expect(legacy.shots.map(g => g.kind)).toEqual(['shot', 'shot', 'shot', 'shot']) // 3 番に行 (m2) があるので隠れる
+  })
+
+  it('shotInsertPosition: 時刻が ms 以上の最初の行の前。時刻の無い行は比べない。末尾なら行数 (ADL-22 #432)', () => {
+    const list = [{ timeMs: 1000 }, { timeMs: null }, { timeMs: 3000 }]
+    expect(shotInsertPosition(list, 500)).toBe(0)
+    expect(shotInsertPosition(list, 1000)).toBe(0) // 同じ時刻は前
+    expect(shotInsertPosition(list, 2000)).toBe(2)
+    expect(shotInsertPosition(list, 3500)).toBe(3)
+    expect(shotInsertPosition([], 10)).toBe(0)
   })
 
   it('巡回順と低確信度への移動 (末尾から先頭へ回る)', () => {

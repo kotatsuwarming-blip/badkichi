@@ -347,6 +347,51 @@ describe.skipIf(skip)('ai-draft 導出・確定・書き出し (SQL 関数): ADL
     expect(after.data?.every(r => r.shot_type === 'smash' && r.hit_player_id === p2)).toBe(true)
   })
 
+  it('TC-ADL2-17: 候補の宛先は写しで辿る。打順を振り直して手でショットを足した後の一括確認は、写し済みの候補を別の行に写し直さず行も増やさない。写し先が論理削除なら行を作り直さない (ADL-22 #432、REQ-037、migration 20261230200000)', async () => {
+    const rally24 = await createNthRally(24)
+    const c1 = '0e1aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1'
+    const c2 = '0e2aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae2'
+    for (const [c, n] of [[c1, 1], [c2, 2]] as const) {
+      await insertPrediction(matchId, 'shot_candidate', c, 'timestamp_ms', n * 1000, 0.8, 'batch-12', { rally_id: rally24, shot_number: n })
+      await insertPrediction(matchId, 'shot_candidate', c, 'shot_type', 'smash', 0.6, 'batch-12', { rally_id: rally24, shot_number: n })
+    }
+    // 段 2 の「足す」の前段: p_fields = [] で候補を行にするだけ (写しは付くが何も確定しない)
+    const mat = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally24, p_lead_time_ms: 0, p_fields: [] })
+    expect(mat.error).toBeNull()
+    expect(mat.data).toBe(0)
+    const rows = await service.from('shots').select('id, shot_number, annotated_timestamp_ms').eq('rally_id', rally24).is('deleted_at', null).order('shot_number')
+    expect(rows.data?.map(r => [r.shot_number, r.annotated_timestamp_ms])).toEqual([[1, null], [2, null]])
+    const [shot1, shot2] = rows.data!.map(r => r.id as string)
+
+    // 1 打目と 2 打目の間に手でショットを足す: 2 打目を 3 番に振り直し、2 番に手動の行 (prediction_id = null の corrected)
+    const mv = await service.from('shots').update({ shot_number: 3 }).eq('id', shot2!)
+    expect(mv.error).toBeNull()
+    const manual = await service.from('shots').insert({ rally_id: rally24, shot_number: 2, video_timestamp_ms: 1500 }).select('id').single()
+    expect(manual.error).toBeNull()
+    const manualId = manual.data!.id as string
+    const res = await userA.rpc('resolve_ai_drafts', { p_match_id: matchId, p_items: [{ prediction_id: null, target_type: 'shot', target_id: manualId, field: 'timestamp_ms', kind: 'corrected', value: 1500, lead_time_ms: 0 }] })
+    expect(res.error).toBeNull()
+
+    // 一括確認: 候補 c2 (anchor 2) は 2 番の手動の行ではなく、写し先 (いまは 3 番) に確定する。行は増えない
+    const n = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally24, p_lead_time_ms: 100 })
+    expect(n.error).toBeNull()
+    expect(n.data).toBe(4) // c1 / c2 の timestamp_ms + shot_type
+    const after = await service.from('shots').select('id, shot_number, annotated_timestamp_ms, shot_type').eq('rally_id', rally24).is('deleted_at', null).order('shot_number')
+    expect(after.data?.map(r => [r.shot_number, r.annotated_timestamp_ms, r.shot_type])).toEqual([[1, 1000, 'smash'], [2, 1500, null], [3, 2000, 'smash']])
+    expect(after.data![2]!.id).toBe(shot2)
+    const manualPreds = await service.from('ai_predictions').select('id', { count: 'exact', head: true }).eq('target_type', 'shot').eq('target_id', manualId)
+    expect(manualPreds.count).toBe(0) // 手動の行には何も写されない
+
+    // 写し先を論理削除しても、候補は行を作り直さない (人が消したショット)
+    const del = await service.from('shots').update({ deleted_at: new Date().toISOString() }).eq('id', shot1!)
+    expect(del.error).toBeNull()
+    const again = await userA.rpc('confirm_rally_drafts', { p_rally_id: rally24, p_lead_time_ms: 100 })
+    expect(again.error).toBeNull()
+    expect(again.data).toBe(0)
+    const live = await service.from('shots').select('shot_number').eq('rally_id', rally24).is('deleted_at', null).order('shot_number')
+    expect(live.data?.map(r => r.shot_number)).toEqual([2, 3])
+  })
+
   it('TC-ADL2-15: 却下した候補に新しい版が新しい項目 (shot_type) を足しても、候補の全項目が rejected のままで、一括確認は行を作らない (ADL-20 #421、migration 20261230120000)', async () => {
     const rally22 = await createNthRally(22)
     const keep = '0c1aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaac1'

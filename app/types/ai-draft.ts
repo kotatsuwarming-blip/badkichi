@@ -28,6 +28,8 @@ export interface CandidateAnchor {
   candidateId: string
   rallyId: string
   shotNumber: number
+  /** 写し先の shot (ai_predictions.source_prediction_id で辿る)。あれば候補は行になっている (打順が振り直されていても、ADL-22 #432) */
+  shotId?: string | null
 }
 
 /** `resolve_ai_drafts(p_match_id, p_items)` の 1 項目 */

@@ -279,7 +279,7 @@ export function useAnnotationSession(matchId: string) {
    * 実務、2026-08-03)、中間挿入は前後ショットの中点 (どちらか欠けたら null)。
    * 完了後に再読込で整合させる。構造操作は直前1段 undo の対象外 (削除で戻せる)。
    */
-  async function insertShotAt(rallyId: string, position: number): Promise<boolean> {
+  async function insertShotAt(rallyId: string, position: number, timestampMs?: number): Promise<boolean> {
     const shots = shotsOf(rallyId)
     if (position < 0 || position > shots.length) return false
     for (let i = shots.length - 1; i >= position; i--) {
@@ -288,11 +288,12 @@ export function useAnnotationSession(matchId: string) {
     }
     const prev = shots[position - 1]
     const next = shots[position]
-    const timestamp = position === 0
+    // 時刻を渡されればそれ (確認モードの「現在のフレームに足す」、ADL-22 #432)。無ければ先頭はラリー開始、途中は前後の中点
+    const timestamp = timestampMs ?? (position === 0
       ? findRally(rallyId)?.videoStartTimestampMs ?? null
       : (prev?.videoTimestampMs != null && next?.videoTimestampMs != null
           ? Math.round((prev.videoTimestampMs + next.videoTimestampMs) / 2)
-          : null)
+          : null))
     const res = await save.insertShotRow(rallyId, position + 1, timestamp)
     if (res.error) return false
     lastUndo.value = null

@@ -50,6 +50,7 @@ const confirmPass = useConfirmPass({
   shotsOf: session.shotsOf,
   goTo: session.goTo,
   reload: session.load,
+  insertShot: (rallyId, position, ms) => session.insertShotAt(rallyId, position, ms),
   io: createConfirmIo(useSupabaseClient(), matchId)
 })
 /** モードバーの進捗: 3 パス + 確認 (下書きのあるラリーのうち確認済み) */
@@ -303,6 +304,13 @@ function seekTypeAnchor(): void {
   playVideo(p)
 }
 
+/** 確認モード: 動画の現在のフレームにショットを足す (A キー / パネルのボタン。REQ-037 の手動追加、ADL-22 #432)。フレーム送り中ならその時刻 */
+function addShotAtCurrentFrame(): Promise<void> {
+  const ms = confirmPass.pendingMs.value ?? player.value?.state.value.currentTimeMs ?? null
+  if (ms === null) return Promise.resolve()
+  return confirmPass.addShotAt(Math.round(ms))
+}
+
 // ---- ショット行の補正 (押し損ね/押しすぎ、ドッグフーディング 2026-07-29) ----
 async function onInsertShot(): Promise<void> {
   const rally = typePass.currentRally.value
@@ -466,6 +474,10 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
     }
     case 'KeyF':
       void confirmPass.commitFrame()
+      return true
+    case 'KeyA': // ADL-22 #432: 現在のフレームにショットを足す (段 2 / 全部)。A は球種キーに無い
+      if (!confirmPass.canAddShot.value) return false
+      void addShotAtCurrentFrame()
       return true
     case 'Minus': // ADL-7 #296: 焦点のショット候補を「無い」に (Shift で以降の候補も)。候補以外では何もしない
       if (!confirmPass.canRejectCandidate.value) return false
@@ -686,6 +698,7 @@ onBeforeUnmount(() => {
             :confirm="confirmPass"
             :roster="session.roster.value"
             @go-quick="goQuickFromConfirm"
+            @add-shot="addShotAtCurrentFrame"
           />
           <AnnotationPositionPassPanel
             v-else
