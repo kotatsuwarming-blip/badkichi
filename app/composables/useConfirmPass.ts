@@ -11,7 +11,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotInsertPosition, stepFrames
+  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotInsertPosition, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft, ConfirmPass } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -37,6 +37,8 @@ export interface ConfirmPassDeps {
   reload: () => Promise<void>
   /** 打順 position (0 始まり) にショット行を 1 本足し、以降の打順を +1 する (session.insertShotAt)。打球時刻は timestampMs。読み直しまで行う */
   insertShot: (rallyId: string, position: number, timestampMs: number) => Promise<boolean>
+  /** shot 行を論理削除し、以降の打順を −1 する (session.deleteShotAt)。読み直しまで行う (ADL-23 #434) */
+  deleteShot: (shotId: string) => Promise<boolean>
   io: ConfirmPassIo
   /** 時計 (テスト用)。既定 Date.now */
   now?: () => number
@@ -85,9 +87,9 @@ export interface UseConfirmPassReturn {
   focusAt: (index: number) => void
   confirmCurrent: () => Promise<void>
   rejectCurrent: () => Promise<void>
-  /** 焦点がショット候補 (行なし) のとき true: 「このショットは無い」が使える (ADL-7 #296) */
+  /** 焦点がショット (行) かショット候補のとき true: 「このショットは無い」が使える (ADL-7 #296、行は ADL-23 #434) */
   canRejectCandidate: ComputedRef<boolean>
-  /** 焦点のショット候補を「無い」とする (through = true で同じラリーの以降の候補も)。候補の全項目に rejected を書く */
+  /** 焦点のショットを「無い」とする (through = true で同じラリーの以降も)。候補は全項目に rejected、行は論理削除 + 元の候補の却下 (rejectShotPlan) */
   rejectCandidate: (through: boolean) => Promise<void>
   /** 段 2 (時刻) か「全部」で、いまのラリーにショットを足せるか (ADL-22 #432) */
   canAddShot: ComputedRef<boolean>
@@ -374,15 +376,22 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     if (i >= 0) focusAt(i)
   }
 
-  const canRejectCandidate = computed(() => focused.value?.targetType === 'shot_candidate')
-  /** 候補単位の却下 (ADL-7 #296、REQ-005 追補)。その場に留まり、焦点は同じ位置 (末尾を超えたら最後) */
+  const canRejectCandidate = computed(() => {
+    const t = focused.value
+    return !!t && t.shotNumber !== null && (t.targetType === 'shot_candidate' || t.targetType === 'shot')
+  })
+  /** ショット単位の却下 (ADL-7 #296、行は ADL-23 #434)。その場に留まり、焦点は同じ位置 (末尾を超えたら最後) */
   async function rejectCandidate(through: boolean): Promise<void> {
-    const items = rejectCandidateItems(currentDraft.value, focused.value, { through, leadTimeMs: leadSince(fieldFocusAt) })
-    if (items.length === 0) return
+    const plan = rejectShotPlan(currentDraft.value, rows.value, anchors.value, focused.value, { through, leadTimeMs: leadSince(fieldFocusAt) })
+    if (plan.items.length === 0 && plan.shotIds.length === 0) return
     const keep = focusIndex.value
     noteActivity()
     await run(async () => {
-      await deps.io.resolve(items)
+      if (plan.items.length > 0) await deps.io.resolve(plan.items)
+      for (const id of plan.shotIds) {
+        const ok = await deps.deleteShot(id)
+        if (!ok) throw new Error('delete_shot_failed')
+      }
     })
     if (!error.value) focusAt(Math.min(keep, Math.max(0, targets.value.length - 1)))
   }

@@ -142,3 +142,12 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - **手で足したショット (予測の無い shot 行) は時刻の行を manual で出す** (ADL-14 の手で足したラリーと同じ): 焦点でそのフレームに飛び、フレーム送りで直せる。未確認には数えない。下書きの無いラリーには出さない。
 - テスト: unit (`confirm.test.ts`: 写しで隠す・manual の時刻・`shotInsertPosition`、`useConfirmPass.test.ts`: A の流れ)、integration TC-ADL2-17 (写しで宛先・論理削除で作り直さない)。
 - **決めたこと (覆せる)**: 段 3 では足せない (球種を見る段で打順が動くと焦点が狂う。必要なら段 2 に戻る)。足した時刻の `lead_time_ms` は 0 (1 打の判断時間としては数えない。段 2 の作業時間は Enter のラリー単位で測る)。手で足した行には打者・球種の候補が無いので、作り直し (21b) が走ればそこで埋まる。
+
+## 実装での差分 (ADL-23 #434、2026-12-31) — 行になったショットも − で消せる 🔵
+
+作者の報告「マイナスキーによる削除ができなくなってます」(ラリー 23)。段 1 の Enter (`confirm_rally_drafts(p_fields = ラリー属性)`) と「ここにショットを足す」(ADL-22) は候補を shot 行にする (写しは全項目)。従来の −（`rejectCandidateItems`) は行の無い候補だけが対象だったので、行になった後は効かなかった。
+
+- `rejectShotPlan(draft, rows, anchors, target, opts)` (純粋関数): 焦点が候補なら従来どおり全項目に rejected。焦点が行なら**論理削除** (`session.deleteShotAt`、以降の打順を −1) し、元の候補 (`anchor.shotId` で辿る) があればその全項目に rejected (学習用の負例 no_shot を保つ、REQ-027)。手で足した行は削除だけ。「ここから後は無い」は以降の行と候補の両方。判断は打順の昇順 (先頭に lead_time)、削除は打順の大きい順。
+- `useConfirmPass.canRejectCandidate` は shot / shot_candidate のどちらでも true。`rejectCandidate(through)` が計画を実行し、焦点はその場。
+- 消した行の元候補は ADL-22 の写しの規則で済み扱い (候補一覧に戻らず、一括確認でも作り直さない)。
+- **決めたこと (覆せる)**: 確定済みの時刻を持つ行も − で消せる (人の判断を上書きする操作なので、取り消しは SQL で `deleted_at` を戻す)。
