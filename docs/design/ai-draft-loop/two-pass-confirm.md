@@ -141,6 +141,35 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - ワーカー (badkichi-ai `run_job.run_shots_refine`、`WORKER_VERSION = badkichi-ai@2026-12-30a+2026-12-28-st1`): 動画の取得・音の検出をせず、`trim_segments_by_pose` で姿勢を落とし (人の最終打より早く切り詰めていれば最終打 + 0.5 秒まで戻す)、人の時刻を `timestamp_ms` の列にして `hitter_for_segments` → `shot_type_drafts` を通す。姿勢が無ければ失敗 (`internal`)。
 - 画面: 段 2 / 段 3 の段の行に「打者・球種を作り直す」ボタン (`data-testid="refine"`)。押すと `shots_refine` を起こし、トースト。最新の `shots_refine` ジョブの status を `useAnalysisJobs` で見て、実行中はボタンを「作り直し中…」、段 3 で done が無ければ「候補は作り直し前」(EDGE-011)。ジョブが終わる (active が消える) と確認モードの下書きを読み直す。
 - テスト: unit `attachRefineShots`、integration (shots-stage): 未確認が残れば `timestamps_unconfirmed` → 時刻を確定すると `segments[].shots` 付きで起動 → フェイクの draft の anchor が既存 shot 行に付き、人の時刻の確定は変わらない (AC-044)。
+## 実装での差分 (ADL-22 #432、2026-12-30) — 段 2 でショットを足す 🔵
+
+作者の報告「2 のところでショットを追加することができない」。§3 の A キーが 21a の実装から漏れていた (確認モードには元々ショットを足す操作が無く、種別・打点パスの「挿入」だけだった)。
+
+- **A キー / パネルの「ここにショットを足す」** (段 2 と「全部」だけ、`useConfirmPass.canAddShot`): 動画の現在のフレーム (フレーム送り中なら `pendingMs`) を打球時刻にして行を 1 本足す (`useConfirmPass.addShotAt(ms)`)。挿入位置は**焦点のショットの次の打順** (4 打目に焦点があれば 5 打目。ADL-24 #437、作者の報告 2026-12-31「時刻順だと末尾に足せない」)。焦点がショットでないときだけ `shotInsertPosition` (時刻が ms 以上の最初の行の前。時刻の無い行は比べない)。以降の打順は +1 (`session.insertShotAt(rallyId, position, timestampMs)` に時刻の引数を足した)。時刻は `resolve_ai_drafts` に `prediction_id = null` の corrected (REQ-037)。足した行の時刻に焦点が移る。
+- **候補が残っていれば先に行にする**: 候補 (行の無いショット) は anchor の打順で並ぶだけなので、途中に行を足すと番号がずれる。A の前に `confirm_rally_drafts(p_fields = [])` を呼び、候補を行にして写しだけ付ける (何も確定しない。n = 0)。候補と行が 1 つの列に揃ってから足す。
+- **候補と行の対応は写しで辿る** (migration `20261230200000`): `confirm_rally_drafts` は候補の宛先を、候補の予測を `source_prediction_id` に持つ shot の写しで探し、無いときだけ従来どおり anchor の番号で探す。写し先が論理削除なら候補は済み (人が消したショット) として行を作り直さない。画面側 (`buildRallyDrafts`) も `CandidateAnchor.shotId` (写し先。`fetchAnchors` が `ai_predictions` の `target_type = 'shot'` かつ `source_prediction_id IS NOT NULL` から引く) があれば候補を出さず、番号は写しの無い古い行だけに使う。これで打順を振り直しても候補が二重に出ず、別の行に写し直さない。
+- **手で足したショット (予測の無い shot 行) は時刻の行を manual で出す** (ADL-14 の手で足したラリーと同じ): 焦点でそのフレームに飛び、フレーム送りで直せる。未確認には数えない。下書きの無いラリーには出さない。
+- テスト: unit (`confirm.test.ts`: 写しで隠す・manual の時刻・`shotInsertPosition`、`useConfirmPass.test.ts`: A の流れ)、integration TC-ADL2-17 (写しで宛先・論理削除で作り直さない)。
+- **決めたこと (覆せる)**: 段 3 では足せない (球種を見る段で打順が動くと焦点が狂う。必要なら段 2 に戻る)。足した時刻の `lead_time_ms` は 0 (1 打の判断時間としては数えない。段 2 の作業時間は Enter のラリー単位で測る)。手で足した行には打者・球種の候補が無いので、作り直し (21b) が走ればそこで埋まる。
+
+## 実装での差分 (ADL-23 #434、2026-12-31) — 行になったショットも − で消せる 🔵
+
+作者の報告「マイナスキーによる削除ができなくなってます」(ラリー 23)。段 1 の Enter (`confirm_rally_drafts(p_fields = ラリー属性)`) と「ここにショットを足す」(ADL-22) は候補を shot 行にする (写しは全項目)。従来の −（`rejectCandidateItems`) は行の無い候補だけが対象だったので、行になった後は効かなかった。
+
+- `rejectShotPlan(draft, rows, anchors, target, opts)` (純粋関数): 焦点が候補なら従来どおり全項目に rejected。焦点が行なら**論理削除** (`session.deleteShotAt`、以降の打順を −1) し、元の候補 (`anchor.shotId` で辿る) があればその全項目に rejected (学習用の負例 no_shot を保つ、REQ-027)。手で足した行は削除だけ。「ここから後は無い」は以降の行と候補の両方。判断は打順の昇順 (先頭に lead_time)、削除は打順の大きい順。
+- `useConfirmPass.canRejectCandidate` は shot / shot_candidate のどちらでも true。`rejectCandidate(through)` が計画を実行し、焦点はその場。
+- 消した行の元候補は ADL-22 の写しの規則で済み扱い (候補一覧に戻らず、一括確認でも作り直さない)。
+- **決めたこと (覆せる)**: 確定済みの時刻を持つ行も − で消せる (人の判断を上書きする操作なので、取り消しは SQL で `deleted_at` を戻す)。
+- **ADL-24 の補足 (2026-12-31、ラリー 26)**: 打順には穴があり得る (一括確認は候補を anchor の番号で行にするので、却下した候補の番号が空く。例 1, 2, 6, 7, 8, 9, 10)。A の挿入位置は打順の番号ではなく**並びの添字** (焦点の行の次) で、`session.insertShotAfter` が新しい番号 = 直前の行 + 1 を使い、次の行がその番号以下のときだけ以降をまとめて後ろから +delta する (UNIQUE (rally_id, shot_number) に当たらない)。足した行の id を返し、焦点は id で探す。
+
+## 実装での差分 (ADL-25 #439、2026-12-31) — 却下の取り消し (Backspace) 🔵
+
+作者の報告「間違えた却下操作を取り消したい。ができない」。追記のみの原則 (ADR-020 §2) は保ち、ADL-5 の `void` (最新が void なら draft と同じ) を使う。
+
+- `useConfirmPass.undoReject()` (Backspace、パネルの「却下を取り消す」): **1.** この画面で行った直前の却下操作 (− / Shift+− / X) があればそれを戻す: 却下した項目に void を追記し、− で消した行は `session.restoreShotAt` (以降の行を後ろから +1 して場所を空け、`deleted_at = NULL` と元の打順) で復元。操作の記録は画面の中だけ (再読込で消える)。**2.** 無ければ焦点が却下済みの項目を戻す: 候補ならその全項目、行の項目ならその項目だけ void。
+- X (一括却下) の記録は、却下の前後で rejected になった項目の差分 (元から却下だった項目は戻さない)。
+- 確定 (confirmed / corrected) の取り消しは引き続き無い (keyList.undo の文言)。
+- テスト: `useConfirmPass.test.ts` (− → Backspace で void + 復元、焦点の却下済み候補、X → Backspace の差分)。
 
 ## 実装での差分 (ADL-21c #427、2026-12-30) 🔵 — 段別の作業時間
 

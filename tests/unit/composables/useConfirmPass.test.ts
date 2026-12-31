@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useConfirmPass } from '~/composables/useConfirmPass'
 import type { ConfirmPassDeps, ConfirmPassIo } from '~/composables/useConfirmPass'
-import type { FieldStateRow } from '~/types/ai-draft'
+import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationShot } from '~/types/shot-annotation'
 
 function rally(id: string, rallyNumber: number): AnnotationRally {
@@ -15,18 +15,18 @@ function rally(id: string, rallyNumber: number): AnnotationRally {
     pointWinner: 'A', isPointConfirmed: true, videoStartTimestampMs: rallyNumber * 10_000, endReason: null, landX: null, landY: null, outDirection: null
   }
 }
-function shot(id: string, rallyId: string, shotNumber: number): AnnotationShot {
-  return { id, rallyId, shotNumber, videoTimestampMs: 1000, annotatedTimestampMs: null, annotatedTimestampPrecision: null, shotType: null, hand: null, hitPlayerId: null, hitX: null, hitY: null }
+function shot(id: string, rallyId: string, shotNumber: number, videoTimestampMs: number | null = 1000): AnnotationShot {
+  return { id, rallyId, shotNumber, videoTimestampMs, annotatedTimestampMs: null, annotatedTimestampPrecision: null, shotType: null, hand: null, hitPlayerId: null, hitX: null, hitY: null }
 }
 function row(target_type: FieldStateRow['target_type'], target_id: string, field: string, over: Partial<FieldStateRow> = {}): FieldStateRow {
   return { target_type, target_id, field, state: 'draft', prediction_id: `p-${target_id}-${field}`, predicted_value: 'smash', score: 0.9, ai_model_version: 'v1', resolution_id: null, resolution_kind: null, resolved_value: null, lead_time_ms: null, ...over }
 }
 
-function setup(rowsRef: { rows: FieldStateRow[] }) {
+function setup(rowsRef: { rows: FieldStateRow[], anchors?: CandidateAnchor[] }) {
   let clock = 1_000_000
   const io: ConfirmPassIo = {
     fetchStates: vi.fn(async () => rowsRef.rows),
-    fetchAnchors: vi.fn(async () => []),
+    fetchAnchors: vi.fn(async () => rowsRef.anchors ?? []),
     confirmRally: vi.fn(async () => 1),
     rejectRally: vi.fn(async () => 1),
     resolve: vi.fn(async () => {})
@@ -41,11 +41,14 @@ function setup(rowsRef: { rows: FieldStateRow[] }) {
     shotsOf: id => shots.get(id) ?? [],
     goTo: c => (cursor.value = c),
     reload: vi.fn(async () => {}),
+    insertShot: vi.fn(async () => 'new'),
+    deleteShot: vi.fn(async () => true),
+    restoreShot: vi.fn(async () => true),
     io,
     now: () => clock
   }
   const pass = useConfirmPass(deps)
-  return { pass, io, deps, cursor, tick: (ms: number) => (clock += ms) }
+  return { pass, io, deps, cursor, shots, tick: (ms: number) => (clock += ms) }
 }
 
 describe('useConfirmPass', () => {
@@ -145,7 +148,86 @@ describe('useConfirmPass', () => {
     pass.setPass('time')
     pass.start()
     expect(pass.pass.value).toBe('time')
-    expect(pass.targets.value).toEqual([])
+    // s1 の球種は段 2 に入らない。予測の無い s2 は手入力の時刻の行 (manual) として段 2 に出る (ADL-22 #432)
+    expect(pass.targets.value).toEqual([{ targetType: 'shot', targetId: 's2', field: 'timestamp_ms', shotNumber: 2 }])
+  })
+
+  it('A (addShotAt): 候補が残っていれば先に p_fields = [] で行にし、焦点のショットの次の打順に行を足して prediction_id = null の corrected を書き、足した行の時刻に焦点を置く (ADL-22 #432、ADL-24 #437、REQ-037)', async () => {
+    // r1: s1 (1000 ms) / s2 (2000 ms) の行と、3 打目の候補 c3 (3000 ms、行なし)。ラリー属性 end_ms も段 2 の焦点になる
+    const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
+      rows: [
+        row('rally', 'r1', 'end_ms', { predicted_value: 5000 }),
+        row('shot', 's1', 'timestamp_ms', { predicted_value: 1000, state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 }),
+        row('shot_candidate', 'c3', 'timestamp_ms', { predicted_value: 3000 })
+      ],
+      anchors: [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: null }]
+    }
+    const { pass, io, deps, shots } = setup(state)
+    shots.set('r1', [shot('s1', 'r1', 1, 1000), shot('s2', 'r1', 2, 2000)])
+    // 候補を行にする (confirm_rally_drafts の p_fields = []): s3 が 3 番にでき、写しが付く。何も確定しない
+    vi.mocked(io.confirmRally).mockImplementation(async (_rally, _lead, fields) => {
+      expect(fields).toEqual([])
+      shots.set('r1', [...shots.get('r1')!, shot('s3', 'r1', 3, null)])
+      state.rows = [...state.rows.filter(r => r.target_id !== 'c3'), row('shot', 's3', 'timestamp_ms', { predicted_value: 3000 })]
+      state.anchors = [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: 's3' }]
+      deps.rallies.value = [...deps.rallies.value] // テストの shots は Map で反応しないので rallies を触って導出を更新 (実物は session の ref)
+      return 0
+    })
+    // 行を足す (session.insertShotAt): position から後ろを +1 して new を position + 1 番に
+    vi.mocked(deps.insertShot).mockImplementation(async (rallyId, position, ms) => {
+      const cur = [...shots.get(rallyId)!].sort((x, y) => x.shotNumber - y.shotNumber)
+      const next = cur.map(s => (s.shotNumber > position ? { ...s, shotNumber: s.shotNumber + 1 } : s))
+      shots.set(rallyId, [...next, shot('new', rallyId, position + 1, ms)])
+      deps.rallies.value = [...deps.rallies.value]
+      return 'new'
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    expect(pass.canAddShot.value).toBe(true)
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's2')) // 焦点は 2 打目 (段 2 は終了時刻も含むので先頭はラリー属性)
+    await pass.addShotAt(2500) // 焦点 (2 打目) の次 = 3 打目に
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 0, [])
+    expect(deps.insertShot).toHaveBeenCalledWith('r1', 2, 2500)
+    expect(io.resolve).toHaveBeenCalledWith([{ prediction_id: null, target_type: 'shot', target_id: 'new', field: 'timestamp_ms', kind: 'corrected', value: 2500, lead_time_ms: 0 }])
+    expect(pass.error.value).toBeNull()
+    expect(pass.focused.value).toEqual({ targetType: 'shot', targetId: 'new', field: 'timestamp_ms', shotNumber: 3 })
+    expect(pass.currentDraft.value?.shots.map(g => `${g.kind}:${g.shotNumber}:${g.targetId}`)).toEqual(['shot:1:s1', 'shot:2:s2', 'shot:3:new', 'shot:4:s3'])
+
+    // 候補が無ければ行にする呼び出しは無い。時刻が前でも焦点 (3 打目 new) の次 = 4 打目に入る (ADL-24: 末尾にも足せる)
+    vi.mocked(io.confirmRally).mockClear()
+    await pass.addShotAt(500)
+    expect(io.confirmRally).not.toHaveBeenCalled()
+    expect(deps.insertShot).toHaveBeenLastCalledWith('r1', 3, 500)
+    // 焦点がショットでない (ラリー属性) ときだけ時刻順の位置
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetType === 'rally'))
+    await pass.addShotAt(500)
+    expect(deps.insertShot).toHaveBeenLastCalledWith('r1', 0, 500)
+    pass.setPass('type')
+    expect(pass.canAddShot.value).toBe(false)
+    vi.mocked(deps.insertShot).mockClear()
+    await pass.addShotAt(700)
+    expect(deps.insertShot).not.toHaveBeenCalled()
+  })
+
+  it('A: 打順に穴があっても位置は並びの添字 (ラリー 26: 1, 2, 6 で 6 打目に焦点 → 3 番目の次 = position 3) (ADL-24 #437)', async () => {
+    const state = { rows: [row('shot', 's1', 'timestamp_ms', { predicted_value: 1000 }), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 }), row('shot', 's6', 'timestamp_ms', { predicted_value: 6000 })] }
+    const { pass, deps, shots } = setup(state)
+    shots.set('r1', [shot('s1', 'r1', 1, 1000), shot('s2', 'r1', 2, 2000), shot('s6', 'r1', 6, 6000)])
+    vi.mocked(deps.insertShot).mockImplementation(async (rallyId, _position, ms) => {
+      shots.set(rallyId, [...shots.get(rallyId)!, shot('new', rallyId, 7, ms)])
+      deps.rallies.value = [...deps.rallies.value]
+      return 'new'
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's6'))
+    await pass.addShotAt(6500)
+    expect(deps.insertShot).toHaveBeenCalledWith('r1', 3, 6500)
+    expect(pass.error.value).toBeNull()
+    expect(pass.focused.value?.targetId).toBe('new')
   })
 
   it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
@@ -227,6 +309,102 @@ describe('useConfirmPass', () => {
     ])
     expect(pass.currentRally.value?.id).toBe('r1')
     expect(pass.focusIndex.value).toBe(c3)
+  })
+
+  it('− (rejectCandidate) は行になったショットにも効く: 行を論理削除し、元の候補に rejected を書く。焦点はその場 (ADL-23 #434)', async () => {
+    // r1: s1 (候補 c1 の写し、確定済み) / s2 (候補 c2 の写し、未確認)
+    const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
+      rows: [
+        row('shot_candidate', 'c1', 'timestamp_ms'), row('shot', 's1', 'timestamp_ms', { state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot_candidate', 'c2', 'timestamp_ms'), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 })
+      ],
+      anchors: [{ candidateId: 'c1', rallyId: 'r1', shotNumber: 1, shotId: 's1' }, { candidateId: 'c2', rallyId: 'r1', shotNumber: 2, shotId: 's2' }]
+    }
+    const { pass, io, deps, shots } = setup(state)
+    vi.mocked(deps.deleteShot).mockImplementation(async (id) => {
+      shots.set('r1', shots.get('r1')!.filter(s => s.id !== id))
+      state.rows = state.rows.filter(r => r.target_id !== id)
+      deps.rallies.value = [...deps.rallies.value]
+      return true
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's2'))
+    expect(pass.canRejectCandidate.value).toBe(true) // 行でも使える
+    await pass.rejectCandidate(false)
+    expect(io.resolve).toHaveBeenCalledWith([expect.objectContaining({ target_type: 'shot_candidate', target_id: 'c2', field: 'timestamp_ms', kind: 'rejected' })])
+    expect(deps.deleteShot).toHaveBeenCalledWith('s2')
+    expect(pass.error.value).toBeNull()
+    expect(pass.currentDraft.value?.shots.map(g => g.targetId)).toEqual(['s1']) // 行が消え、候補 c2 は写し済みなので出ない
+  })
+
+  it('Backspace (undoReject): 直前の − を戻す = 元候補の却下を void にし、消した行を元の打順に復元する。焦点が却下済みの候補なら、その候補の全項目を void (ADL-25 #439)', async () => {
+    const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
+      rows: [
+        row('shot_candidate', 'c1', 'timestamp_ms'), row('shot', 's1', 'timestamp_ms', { state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot_candidate', 'c2', 'timestamp_ms'), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 }),
+        row('shot_candidate', 'c3', 'timestamp_ms', { state: 'rejected', resolution_kind: 'rejected' }), row('shot_candidate', 'c3', 'shot_type', { state: 'rejected', resolution_kind: 'rejected' })
+      ],
+      anchors: [{ candidateId: 'c1', rallyId: 'r1', shotNumber: 1, shotId: 's1' }, { candidateId: 'c2', rallyId: 'r1', shotNumber: 2, shotId: 's2' }, { candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: null }]
+    }
+    const { pass, io, deps, shots } = setup(state)
+    expect(pass.canUndoReject.value).toBe(false)
+    vi.mocked(deps.deleteShot).mockImplementation(async (id) => {
+      shots.set('r1', shots.get('r1')!.filter(s => s.id !== id))
+      state.rows = state.rows.map(r => (r.target_id === 'c2' ? { ...r, state: 'rejected' as const, resolution_kind: 'rejected' as const } : r)).filter(r => r.target_id !== id)
+      deps.rallies.value = [...deps.rallies.value]
+      return true
+    })
+    vi.mocked(deps.restoreShot).mockImplementation(async (id, rallyId, n) => {
+      shots.set(rallyId, [...shots.get(rallyId)!, shot(id, rallyId, n, 2000)])
+      state.rows = [...state.rows.map(r => (r.target_id === 'c2' ? { ...r, state: 'draft' as const, resolution_kind: null } : r)), row('shot', 's2', 'timestamp_ms', { predicted_value: 2000 })]
+      deps.rallies.value = [...deps.rallies.value]
+      return true
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 's2'))
+    await pass.rejectCandidate(false) // 行 s2 を消す (元候補 c2 を却下)
+    expect(deps.deleteShot).toHaveBeenCalledWith('s2')
+    expect(pass.canUndoReject.value).toBe(true)
+    vi.mocked(io.resolve).mockClear()
+    await pass.undoReject()
+    expect(io.resolve).toHaveBeenCalledWith([{ prediction_id: 'p-c2-timestamp_ms', target_type: 'shot_candidate', target_id: 'c2', field: 'timestamp_ms', kind: 'void', value: null, lead_time_ms: 0 }])
+    expect(deps.restoreShot).toHaveBeenCalledWith('s2', 'r1', 2)
+    expect(pass.error.value).toBeNull()
+    expect(pass.currentDraft.value?.shots.map(g => g.targetId)).toEqual(['s1', 's2', 'c3'])
+    expect(pass.canUndoReject.value).toBe(false) // 積んだ分は使い切った
+
+    // 焦点が却下済みの候補 (c3): その全項目を void。消す行は無い
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 'c3'))
+    expect(pass.canUndoReject.value).toBe(true)
+    vi.mocked(io.resolve).mockClear()
+    vi.mocked(deps.restoreShot).mockClear()
+    await pass.undoReject()
+    expect(io.resolve).toHaveBeenCalledWith([
+      expect.objectContaining({ target_id: 'c3', field: 'timestamp_ms', kind: 'void' }), expect.objectContaining({ target_id: 'c3', field: 'shot_type', kind: 'void' })
+    ])
+    expect(deps.restoreShot).not.toHaveBeenCalled()
+  })
+
+  it('X (rejectCurrent) のあとの Backspace は、一括却下で rejected になった項目だけを void で戻す (ADL-25 #439)', async () => {
+    const state: { rows: FieldStateRow[] } = { rows: [row('rally', 'r1', 'end_reason'), row('shot', 's1', 'shot_type'), row('shot', 's1', 'hit', { state: 'rejected', resolution_kind: 'rejected' })] }
+    const { pass, io } = setup(state)
+    vi.mocked(io.rejectRally).mockImplementation(async () => {
+      state.rows = state.rows.map(r => ({ ...r, state: 'rejected' as const, resolution_kind: 'rejected' as const }))
+      return 2
+    })
+    await pass.load()
+    pass.start()
+    await pass.rejectCurrent()
+    expect(pass.canUndoReject.value).toBe(true)
+    vi.mocked(io.resolve).mockClear()
+    await pass.undoReject()
+    expect(io.resolve).toHaveBeenCalledWith([
+      expect.objectContaining({ target_id: 'r1', field: 'end_reason', kind: 'void' }), expect.objectContaining({ target_id: 's1', field: 'shot_type', kind: 'void' })
+    ]) // 元から却下だった s1.hit は戻さない
   })
 
   it('フレーム送りは時刻の項目だけ。確定で corrected を書く', async () => {

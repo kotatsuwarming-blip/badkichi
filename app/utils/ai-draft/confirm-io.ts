@@ -30,17 +30,36 @@ export function createConfirmIo(client: AnyClient, matchId: string): ConfirmPass
       return readAll<FieldStateRow>((from, to) => client.rpc('ai_draft_field_states', { p_match_id: matchId }).order('target_id').order('field').range(from, to))
     },
     async fetchAnchors() {
-      const data = await readAll<{ target_id: string, anchor: { rally_id?: string, shot_number?: number } | null }>((from, to) => client
-        .from('ai_predictions')
-        .select('target_id, anchor')
-        .eq('match_id', matchId)
-        .eq('target_type', 'shot_candidate')
-        .order('id')
-        .range(from, to))
+      // 候補の宛先 (anchor) と、候補の予測の写し先 (shot 行)。写しがあれば候補は行になっている (番号ではなく写しで辿る、ADL-22 #432)
+      const [data, copies] = await Promise.all([
+        readAll<{ id: string, target_id: string, anchor: { rally_id?: string, shot_number?: number } | null }>((from, to) => client
+          .from('ai_predictions')
+          .select('id, target_id, anchor')
+          .eq('match_id', matchId)
+          .eq('target_type', 'shot_candidate')
+          .order('id')
+          .range(from, to)),
+        readAll<{ target_id: string, source_prediction_id: string | null }>((from, to) => client
+          .from('ai_predictions')
+          .select('target_id, source_prediction_id')
+          .eq('match_id', matchId)
+          .eq('target_type', 'shot')
+          .not('source_prediction_id', 'is', null)
+          .order('id')
+          .range(from, to))
+      ])
+      const copiedTo = new Map<string, string>() // 候補の予測 id → 写し先の shot id
+      for (const c of copies) if (c.source_prediction_id) copiedTo.set(c.source_prediction_id, c.target_id)
       const seen = new Map<string, CandidateAnchor>()
       for (const row of data) {
-        if (seen.has(row.target_id) || !row.anchor?.rally_id || typeof row.anchor.shot_number !== 'number') continue
-        seen.set(row.target_id, { candidateId: row.target_id, rallyId: row.anchor.rally_id, shotNumber: row.anchor.shot_number })
+        if (!row.anchor?.rally_id || typeof row.anchor.shot_number !== 'number') continue
+        let a = seen.get(row.target_id)
+        if (!a) {
+          a = { candidateId: row.target_id, rallyId: row.anchor.rally_id, shotNumber: row.anchor.shot_number, shotId: null }
+          seen.set(row.target_id, a)
+        }
+        const shotId = copiedTo.get(row.id)
+        if (shotId) a.shotId = shotId
       }
       return [...seen.values()]
     },

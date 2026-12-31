@@ -167,7 +167,8 @@ export function buildRallyDrafts(
   const anchorOf = new Map(anchors.map(a => [a.candidateId, a]))
   const shotOf = new Map(shots.map(s => [s.id, s]))
   // 一括確認で shot 行が作られても、候補 (shot_candidate) の行は draft のまま残る (確定は写し先に書く、REQ-026)。
-  // 宛先に行があれば候補は済んだものとして出さない (出すと未確認が 0 にならず、同じラリーに留まる)
+  // 写しがある候補 (anchor.shotId) は済んだものとして出さない (出すと未確認が 0 にならず、同じラリーに留まる)。
+  // 写しの無い古い行は宛先の番号で見る (ADL-22 #432: 打順を振り直しても写し済みの候補が二重に出ないよう、番号より写しを先に見る)
   const shotAt = new Set(shots.map(s => `${s.rallyId}:${s.shotNumber}`))
   const out = new Map<string, RallyDraft>()
   const ensure = (rallyId: string): RallyDraft => {
@@ -196,9 +197,18 @@ export function buildRallyDrafts(
       groupOf(ensure(shot.rallyId), 'shot', shot.id, shot.shotNumber).fields.push(toField(row, threshold))
     } else if (row.target_type === 'shot_candidate') {
       const a = anchorOf.get(row.target_id)
-      if (!a || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
+      if (!a || a.shotId || shotAt.has(`${a.rallyId}:${a.shotNumber}`)) continue
       groupOf(ensure(a.rallyId), 'candidate', a.candidateId, a.shotNumber).fields.push(toField(row, threshold))
     }
+  }
+  // 手で足したショット (予測が 1 つも無い shot 行、REQ-037 の手動追加) は時刻の行を manual で出す (ADL-22 #432)。
+  // 焦点でそのフレームに飛び、フレーム送りで直せる。予測の無いラリー (下書きが無い) には出さない
+  for (const s of shots) {
+    const d = out.get(s.rallyId)
+    if (!d || d.shots.some(g => g.targetId === s.id)) continue
+    d.shots.push({ kind: 'shot', targetId: s.id, shotNumber: s.shotNumber, fields: [
+      { targetType: 'shot', targetId: s.id, field: 'timestamp_ms', state: 'manual', predictionId: null, predicted: null, resolved: null, score: null, low: false }
+    ] })
   }
   for (const d of out.values()) {
     // 手で足したラリーの補い (ADL-14): 予測の無いラリー属性を manual の行で出す (記録の列に人の値が出る)
@@ -254,6 +264,61 @@ export function serverFixups(draft: RallyDraft | null): ResolutionInput[] {
     }
   }
   return out
+}
+
+/** 「このショットは無い」の計画 (ADL-23 #434): 候補には却下の判断、行には論理削除 (+ 元の候補の却下) */
+export interface RejectShotPlan {
+  items: ResolutionInput[]
+  /** 論理削除する shot 行 (打順の大きい順。削除のたびに以降が −1 されるため) */
+  shotIds: string[]
+}
+
+/**
+ * 焦点のショット (行になった shot も、行の無い候補も) を「無い」とする計画 (ADL-23 #434、作者の報告 2026-12-31)。
+ * 段 1 の Enter (ADL-21a) や「ここにショットを足す」(ADL-22) で候補は行になるので、候補だけを対象にした rejectCandidateItems では − が効かなくなる。
+ * - 候補: 従来どおり全項目に rejected
+ * - 行: 論理削除。元の候補 (anchor.shotId で辿る) があればその全項目に rejected (学習用の負例 no_shot を保つ、REQ-027)。手で足した行は削除だけ
+ * - through = true は同じラリーの以降 (打順が大きい) の行と候補も
+ */
+export function rejectShotPlan(
+  draft: RallyDraft | null, rows: FieldStateRow[], anchors: CandidateAnchor[], target: FocusTarget | null,
+  opts: { through: boolean, leadTimeMs: number }
+): RejectShotPlan {
+  const none: RejectShotPlan = { items: [], shotIds: [] }
+  if (!draft || !target || target.shotNumber === null || (target.targetType !== 'shot' && target.targetType !== 'shot_candidate')) return none
+  const from = target.shotNumber
+  const groups = draft.shots.filter(g => g.targetId === target.targetId || (opts.through && g.shotNumber > from))
+  const items: ResolutionInput[] = []
+  const shotIds: string[] = []
+  const pushCandidate = (candidateId: string, fields: Array<{ field: string, state: DraftFieldState, predictionId: string | null }>): void => {
+    for (const f of fields) {
+      if (f.state === 'rejected') continue
+      items.push({ prediction_id: f.predictionId, target_type: 'shot_candidate', target_id: candidateId, field: f.field, kind: 'rejected', value: null, lead_time_ms: items.length === 0 ? opts.leadTimeMs : 0 })
+    }
+  }
+  for (const g of groups) { // 判断は打順の昇順 (焦点のものが先頭 = lead_time を持つ)
+    if (g.kind === 'candidate') {
+      pushCandidate(g.targetId, g.fields)
+      continue
+    }
+    shotIds.push(g.targetId)
+    const source = anchors.find(a => a.shotId === g.targetId)
+    if (!source) continue
+    const candRows = rows.filter(r => r.target_type === 'shot_candidate' && r.target_id === source.candidateId && !(AUX_SHOT_FIELDS as readonly string[]).includes(r.field))
+    pushCandidate(source.candidateId, candRows.map(r => ({ field: r.field, state: r.state, predictionId: r.prediction_id })))
+  }
+  const numberOf = new Map(groups.map(g => [g.targetId, g.shotNumber]))
+  shotIds.sort((a, b) => (numberOf.get(b) ?? 0) - (numberOf.get(a) ?? 0)) // 削除は打順の大きい順
+  return { items, shotIds }
+}
+
+/**
+ * 現在のフレームに足すショットの挿入位置 (0 始まり。ADL-22 #432、REQ-037 の手動追加)。
+ * 行は打順で並んでいる前提。時刻が ms 以上の最初の行の前に入れる (同じ時刻なら前)。時刻の無い行は比べない (飛ばす)
+ */
+export function shotInsertPosition(shots: Array<{ timeMs: number | null }>, ms: number): number {
+  const i = shots.findIndex(s => s.timeMs !== null && s.timeMs >= ms)
+  return i === -1 ? shots.length : i
 }
 
 /** 巡回順: ラリー属性 → ショット (打順) の項目。サーバーで埋めた項目 (state = server) は飛ばす。段 (ADL-21a) を渡すとその段の項目だけ */

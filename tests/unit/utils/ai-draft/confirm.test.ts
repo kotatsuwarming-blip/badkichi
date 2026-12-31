@@ -6,7 +6,7 @@ import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
   buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, focusTargets, hitterChoices, isLowConfidence, keyToCorrection, passUnconfirmed,
-  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotTypeChoices, stepFrames
+  focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, rejectShotPlan, scalarOf, serverFixups, shotInsertPosition, shotTypeChoices, stepFrames
 } from '~/utils/ai-draft/confirm'
 
 function row(over: Partial<FieldStateRow> & Pick<FieldStateRow, 'target_type' | 'target_id' | 'field'>): FieldStateRow {
@@ -57,11 +57,32 @@ describe('buildRallyDrafts', () => {
     expect(drafts.has('rc')).toBe(false)
   })
 
-  it('宛先に shot 行ができた候補は出さない (一括確認の後、候補の行は draft のまま残るため)', () => {
+  it('宛先に shot 行ができた候補は出さない (一括確認の後、候補の行は draft のまま残るため)。予測の無い行は手入力の時刻の行で出る (ADL-22 #432)', () => {
     const after = buildRallyDrafts(rows, anchors, [...shots, { id: 's3', rallyId: 'r1', shotNumber: 3 }])
     const d = after.get('r1')!
-    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2'])
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2', 'shot:3'])
+    expect(d.shots[2]!.fields.map(f => `${f.field}:${f.state}`)).toEqual(['timestamp_ms:manual']) // 手で足したショット: 時刻だけ、未確認には数えない
     expect(d.unconfirmed).toBe(3)
+  })
+
+  it('写しのある候補 (anchor.shotId) は宛先の番号に行が無くても出さない: 打順を振り直しても二重に出ない (ADL-22 #432)', () => {
+    // c3 は 3 番に写されたあと、2 番に手でショットを足して 4 番に振り直された
+    const moved = [...shots, { id: 'm2', rallyId: 'r1', shotNumber: 3 }, { id: 's3', rallyId: 'r1', shotNumber: 4 }]
+    const d = buildRallyDrafts(rows, [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: 's3' }], moved).get('r1')!
+    expect(d.shots.map(g => `${g.kind}:${g.shotNumber}:${g.targetId}`)).toEqual(['shot:1:s1', 'shot:2:s2', 'shot:3:m2', 'shot:4:s3'])
+    expect(d.unconfirmed).toBe(3) // c3 の 2 項目は数えない (写し先の状態は shot の行で来る)
+    // 写しが無い候補は従来どおり番号で見る
+    const legacy = buildRallyDrafts(rows, [{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: null }], moved).get('r1')!
+    expect(legacy.shots.map(g => g.kind)).toEqual(['shot', 'shot', 'shot', 'shot']) // 3 番に行 (m2) があるので隠れる
+  })
+
+  it('shotInsertPosition: 時刻が ms 以上の最初の行の前。時刻の無い行は比べない。末尾なら行数 (ADL-22 #432)', () => {
+    const list = [{ timeMs: 1000 }, { timeMs: null }, { timeMs: 3000 }]
+    expect(shotInsertPosition(list, 500)).toBe(0)
+    expect(shotInsertPosition(list, 1000)).toBe(0) // 同じ時刻は前
+    expect(shotInsertPosition(list, 2000)).toBe(2)
+    expect(shotInsertPosition(list, 3500)).toBe(3)
+    expect(shotInsertPosition([], 10)).toBe(0)
   })
 
   it('巡回順と低確信度への移動 (末尾から先頭へ回る)', () => {
@@ -183,6 +204,47 @@ describe('rejectCandidateItems: ショット候補を「無い」とする却下
     expect(items.map(i => `${i.target_id}.${i.field}`)).toEqual(['c4.shot_type', 'c5.timestamp_ms'])
     expect(rejectCandidateItems(draft, { targetType: 'shot', targetId: 's1', field: 'shot_type', shotNumber: 1 }, { through: true, leadTimeMs: 0 })).toEqual([])
     expect(rejectCandidateItems(null, at('c3', 3), { through: false, leadTimeMs: 0 })).toEqual([])
+  })
+})
+
+describe('rejectShotPlan: 行になったショットも「無い」にできる (ADL-23 #434)', () => {
+  // 1 打目は行 s1 (候補 c1 から写し)、2 打目は手で足した行 m2 (候補なし)、3 打目は行 s3 (候補 c3 から写し)、4 打目は候補 c4 (行なし)
+  const anchorsP: CandidateAnchor[] = [
+    { candidateId: 'c1', rallyId: 'r1', shotNumber: 1, shotId: 's1' }, { candidateId: 'c3', rallyId: 'r1', shotNumber: 3, shotId: 's3' },
+    { candidateId: 'c4', rallyId: 'r1', shotNumber: 4, shotId: null }
+  ]
+  const rowsP: FieldStateRow[] = [
+    row({ target_type: 'shot_candidate', target_id: 'c1', field: 'timestamp_ms' }), row({ target_type: 'shot_candidate', target_id: 'c1', field: 'hit_slot' }),
+    row({ target_type: 'shot', target_id: 's1', field: 'timestamp_ms', state: 'confirmed', resolution_kind: 'confirmed' }),
+    row({ target_type: 'shot_candidate', target_id: 'c3', field: 'timestamp_ms' }),
+    row({ target_type: 'shot_candidate', target_id: 'c3', field: 'shot_type', state: 'rejected', resolution_kind: 'rejected' }),
+    row({ target_type: 'shot', target_id: 's3', field: 'timestamp_ms' }), row({ target_type: 'shot', target_id: 's3', field: 'shot_type' }),
+    row({ target_type: 'shot_candidate', target_id: 'c4', field: 'timestamp_ms' })
+  ]
+  const shotsP = [{ id: 's1', rallyId: 'r1', shotNumber: 1 }, { id: 'm2', rallyId: 'r1', shotNumber: 2 }, { id: 's3', rallyId: 'r1', shotNumber: 3 }]
+  const draft = buildRallyDrafts(rowsP, anchorsP, shotsP).get('r1')!
+  const atShot = (id: string, n: number) => ({ targetType: 'shot' as const, targetId: id, field: 'timestamp_ms', shotNumber: n })
+
+  it('行を「無い」: 論理削除 + 元の候補の全項目 (却下済みと補助項目は除く) に rejected', () => {
+    expect(draft.shots.map(g => `${g.kind}:${g.shotNumber}`)).toEqual(['shot:1', 'shot:2', 'shot:3', 'candidate:4'])
+    const plan = rejectShotPlan(draft, rowsP, anchorsP, atShot('s3', 3), { through: false, leadTimeMs: 900 })
+    expect(plan.shotIds).toEqual(['s3'])
+    expect(plan.items.map(i => [i.target_id, i.field, i.kind, i.lead_time_ms])).toEqual([['c3', 'timestamp_ms', 'rejected', 900]])
+  })
+
+  it('手で足した行 (候補なし) は削除だけ。「ここから後は無い」は以降の行と候補の両方', () => {
+    const only = rejectShotPlan(draft, rowsP, anchorsP, atShot('m2', 2), { through: false, leadTimeMs: 100 })
+    expect(only).toEqual({ items: [], shotIds: ['m2'] })
+    const through = rejectShotPlan(draft, rowsP, anchorsP, atShot('m2', 2), { through: true, leadTimeMs: 100 })
+    expect(through.shotIds).toEqual(['s3', 'm2']) // 打順の大きい順 (削除のたびに以降が −1 されるため)
+    expect(through.items.map(i => [i.target_id, i.field, i.lead_time_ms])).toEqual([['c3', 'timestamp_ms', 100], ['c4', 'timestamp_ms', 0]]) // 判断は打順の昇順
+  })
+
+  it('候補は従来どおり却下だけ。ラリー属性や焦点なしは空', () => {
+    const cand = rejectShotPlan(draft, rowsP, anchorsP, { targetType: 'shot_candidate', targetId: 'c4', field: 'timestamp_ms', shotNumber: 4 }, { through: false, leadTimeMs: 50 })
+    expect(cand).toEqual({ items: [{ prediction_id: 'p-c4-timestamp_ms', target_type: 'shot_candidate', target_id: 'c4', field: 'timestamp_ms', kind: 'rejected', value: null, lead_time_ms: 50 }], shotIds: [] })
+    expect(rejectShotPlan(draft, rowsP, anchorsP, { targetType: 'rally', targetId: 'r1', field: 'end_ms', shotNumber: null }, { through: true, leadTimeMs: 0 })).toEqual({ items: [], shotIds: [] })
+    expect(rejectShotPlan(null, rowsP, anchorsP, atShot('s1', 1), { through: true, leadTimeMs: 0 })).toEqual({ items: [], shotIds: [] })
   })
 })
 

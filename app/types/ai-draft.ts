@@ -5,7 +5,8 @@
 import type { DraftState } from '~/utils/ai-draft/derive'
 
 export type DraftTargetType = 'shot' | 'rally' | 'rally_candidate' | 'shot_candidate'
-export type ResolutionKind = 'confirmed' | 'corrected' | 'rejected'
+/** void = 取り消し (ADL-5 #177)。最新が void なら draft と同じ。確認モードの却下の取り消しに使う (ADL-25 #439) */
+export type ResolutionKind = 'confirmed' | 'corrected' | 'rejected' | 'void'
 
 /** `ai_draft_field_states(p_match_id)` の 1 行 */
 export interface FieldStateRow {
@@ -28,6 +29,8 @@ export interface CandidateAnchor {
   candidateId: string
   rallyId: string
   shotNumber: number
+  /** 写し先の shot (ai_predictions.source_prediction_id で辿る)。あれば候補は行になっている (打順が振り直されていても、ADL-22 #432) */
+  shotId?: string | null
 }
 
 /** `resolve_ai_drafts(p_match_id, p_items)` の 1 項目 */

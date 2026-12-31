@@ -223,6 +223,20 @@ describe('useAnnotationSession', () => {
     expect(m.insertShotRowMock).toHaveBeenCalledWith('r1', 1, 1000)
   })
 
+  it('insertShotAfter: 打順に穴があれば空き番号に入れて以降は動かさない。足した行の id を返す (ADL-24 #437、ラリー 26)', async () => {
+    const session = useAnnotationSession('m1')
+    await session.load()
+    m.updateShotNumberMock.mockClear()
+    m.insertShotRowMock.mockResolvedValue({ data: 'new2', error: null })
+    // sh1 (1) / sh2 (2) の sh2 を 6 番に見立てる: 1 と 6 の間 (position 1) に足す → 2 番に入り、6 は動かさない
+    const r1 = session.shotsOf('r1')
+    const s2 = r1.find(s => s.id === 'sh2')!
+    ;(s2 as { shotNumber: number }).shotNumber = 6
+    expect(await session.insertShotAfter('r1', 1, 1500)).toBe('new2')
+    expect(m.updateShotNumberMock).not.toHaveBeenCalled()
+    expect(m.insertShotRowMock).toHaveBeenCalledWith('r1', 2, 1500)
+  })
+
   it('存在しない行へのパッチは false (保存も送らない)', async () => {
     const session = useAnnotationSession('m1')
     await session.load()

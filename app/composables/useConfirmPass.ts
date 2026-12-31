@@ -8,10 +8,10 @@
  */
 import { computed, ref, shallowRef } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
-import type { CandidateAnchor, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
+import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, stepFrames
+  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotInsertPosition, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft, ConfirmPass } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -35,6 +35,12 @@ export interface ConfirmPassDeps {
   goTo: (cursor: AnnotationCursor) => void
   /** 確定の後に rallies / shots を読み直す (一括確認で shot 行が増える) */
   reload: () => Promise<void>
+  /** 並びの position 番目 (0 始まり) にショット行を 1 本足し、足した行の id を返す (session.insertShotAfter)。打球時刻は timestampMs。読み直しまで行う */
+  insertShot: (rallyId: string, position: number, timestampMs: number) => Promise<string | null>
+  /** shot 行を論理削除し、以降の打順を −1 する (session.deleteShotAt)。読み直しまで行う (ADL-23 #434) */
+  deleteShot: (shotId: string) => Promise<boolean>
+  /** 論理削除した shot 行を元の打順に戻す (session.restoreShotAt)。却下の取り消し (ADL-25 #439) */
+  restoreShot: (shotId: string, rallyId: string, shotNumber: number) => Promise<boolean>
   io: ConfirmPassIo
   /** 時計 (テスト用)。既定 Date.now */
   now?: () => number
@@ -83,10 +89,18 @@ export interface UseConfirmPassReturn {
   focusAt: (index: number) => void
   confirmCurrent: () => Promise<void>
   rejectCurrent: () => Promise<void>
-  /** 焦点がショット候補 (行なし) のとき true: 「このショットは無い」が使える (ADL-7 #296) */
+  /** 焦点がショット (行) かショット候補のとき true: 「このショットは無い」が使える (ADL-7 #296、行は ADL-23 #434) */
   canRejectCandidate: ComputedRef<boolean>
-  /** 焦点のショット候補を「無い」とする (through = true で同じラリーの以降の候補も)。候補の全項目に rejected を書く */
+  /** 焦点のショットを「無い」とする (through = true で同じラリーの以降も)。候補は全項目に rejected、行は論理削除 + 元の候補の却下 (rejectShotPlan) */
   rejectCandidate: (through: boolean) => Promise<void>
+  /** 却下の取り消しができるとき true: 焦点が却下済みの項目、または直前の却下 (− / Shift+− / X) がこの画面で行われた (ADL-25 #439) */
+  canUndoReject: ComputedRef<boolean>
+  /** 却下の取り消し (Backspace)。焦点が却下済みならその候補 (行の項目ならその項目) の却下を void で戻す。そうでなければ直前の却下操作を戻す (void + 消した行の復元) */
+  undoReject: () => Promise<void>
+  /** 段 2 (時刻) か「全部」で、いまのラリーにショットを足せるか (ADL-22 #432) */
+  canAddShot: ComputedRef<boolean>
+  /** 現在のフレーム (ms) にショットを足す (REQ-037 の手動追加)。候補が行になっていなければ先に行にする (何も確定しない)。足した行の時刻に焦点を置く */
+  addShotAt: (ms: number) => Promise<void>
   /** 焦点の項目へのキー入力。処理したら true */
   inputKey: (key: string) => Promise<boolean>
   /** そのキーが焦点の項目の訂正になるか (同期。preventDefault の判定用) */
@@ -324,23 +338,132 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     const rally = currentRally.value
     if (!rally || !currentDraft.value) return
     const lead = leadSince(rallyFocusAt)
+    const before = rallyRowKeys(rally.id, st => st !== 'rejected') // 一括却下で rejected になった項目を控える (取り消し用、ADL-25)
     await run(async () => {
       await deps.io.rejectRally(rally.id, lead)
     })
-    if (!error.value) justRejected.value = true
+    if (!error.value) {
+      justRejected.value = true
+      const became = rows.value.filter(r => r.state === 'rejected' && before.has(rowKey(r)))
+      undoStack.push({ fields: became.map(r => ({ targetType: r.target_type, targetId: r.target_id, field: r.field })), shots: [] })
+      undoDepth.value = undoStack.length
+    }
   }
 
-  const canRejectCandidate = computed(() => focused.value?.targetType === 'shot_candidate')
-  /** 候補単位の却下 (ADL-7 #296、REQ-005 追補)。その場に留まり、焦点は同じ位置 (末尾を超えたら最後) */
-  async function rejectCandidate(through: boolean): Promise<void> {
-    const items = rejectCandidateItems(currentDraft.value, focused.value, { through, leadTimeMs: leadSince(fieldFocusAt) })
-    if (items.length === 0) return
-    const keep = focusIndex.value
+  const canAddShot = computed(() => !!currentRally.value && !!currentDraft.value && (pass.value === 'time' || pass.value === 'all'))
+  /** ショットの時刻: 人の値 (session の行) → 無ければ下書きの予測。無ければ null (挿入位置の比較に使わない) */
+  function shotTimeMs(s: AnnotationShot, d: RallyDraft | undefined): number | null {
+    const cur = s.annotatedTimestampMs ?? s.videoTimestampMs
+    if (cur !== null) return cur
+    const f = d?.shots.find(g => g.targetId === s.id)?.fields.find(x => x.field === 'timestamp_ms')
+    const p = f ? scalarOf(f.resolved ?? f.predicted) : null
+    return typeof p === 'number' ? p : null
+  }
+  /**
+   * 現在のフレームにショットを足す (ADL-22 #432、REQ-037「無ければ現在のフレームに手で追加する」、two-pass-confirm.md §3 の A)。
+   * 候補 (行の無いショット) が残っていれば先に confirm_rally_drafts(p_fields = []) で行にする (写しだけ作り、何も確定しない)。
+   * 候補と行の打順が 1 つの列に揃ってから、時刻順の位置に行を 1 本足し、以降を +1 する。足した時刻は prediction_id = null の corrected で残す
+   */
+  async function addShotAt(ms: number): Promise<void> {
+    const rally = currentRally.value
+    if (!rally || !currentDraft.value || !canAddShot.value) return
     noteActivity()
+    // ADL-24 #437 (作者の報告 2026-12-31): 焦点がショットなら、その次の打順に足す (4 打目で押せば 5 打目)。時刻順だと同じ時刻の前後が決まらず末尾に足せない
+    const f = focused.value
+    const after = f && f.shotNumber !== null && (f.targetType === 'shot' || f.targetType === 'shot_candidate') ? { id: f.targetId, shotNumber: f.shotNumber } : null
+    let addedId: string | null = null
     await run(async () => {
-      await deps.io.resolve(items)
+      if (currentDraft.value?.shots.some(g => g.kind === 'candidate')) {
+        await deps.io.confirmRally(rally.id, 0, [])
+        await Promise.all([deps.reload(), load()])
+      }
+      const d = drafts.value.get(rally.id)
+      const rows = [...deps.shotsOf(rally.id)].sort((x, y) => x.shotNumber - y.shotNumber)
+      // 位置は並びの添字 (打順の番号ではない。打順には穴があり得る、ラリー 26)。焦点の行 (候補は行になった後の同じ番号の行) の次
+      const idx = after ? rows.findIndex(s => s.id === after.id || s.shotNumber === after.shotNumber) : -1
+      const position = idx >= 0 ? idx + 1 : shotInsertPosition(rows.map(s => ({ timeMs: shotTimeMs(s, d) })), ms)
+      addedId = await deps.insertShot(rally.id, position, ms)
+      if (!addedId) throw new Error('insert_shot_failed')
+      await deps.io.resolve([{ prediction_id: null, target_type: 'shot', target_id: addedId, field: 'timestamp_ms', kind: 'corrected', value: ms, lead_time_ms: 0 }])
+    })
+    if (error.value || !addedId) return
+    const i = targets.value.findIndex(t => t.targetType === 'shot' && t.field === 'timestamp_ms' && t.targetId === addedId)
+    if (i >= 0) focusAt(i)
+  }
+
+  /** 直前の却下操作 (ADL-25 #439): 却下した項目 (void で戻す) と消した行 (復元する)。この画面の中だけ (再読込で消える) */
+  interface RejectRecord { fields: Array<{ targetType: DraftTargetType, targetId: string, field: string }>, shots: Array<{ id: string, rallyId: string, shotNumber: number }> }
+  const undoStack: RejectRecord[] = []
+  const undoDepth = ref(0)
+  const rowKey = (r: { target_type: string, target_id: string, field: string }): string => `${r.target_type}:${r.target_id}:${r.field}`
+  /** そのラリーに属する行 (ラリー属性・行のあるショット・候補) の鍵 */
+  function rallyRowKeys(rallyId: string, state: (s: string) => boolean): Set<string> {
+    const shotIds = new Set(deps.shotsOf(rallyId).map(s => s.id))
+    const candIds = new Set(anchors.value.filter(a => a.rallyId === rallyId).map(a => a.candidateId))
+    return new Set(rows.value.filter(r => state(r.state) && ((r.target_type === 'rally' && r.target_id === rallyId) || (r.target_type === 'shot' && shotIds.has(r.target_id)) || (r.target_type === 'shot_candidate' && candIds.has(r.target_id)))).map(rowKey))
+  }
+  const canUndoReject = computed(() => undoDepth.value > 0 || focusedField.value?.state === 'rejected')
+  async function undoReject(): Promise<void> {
+    noteActivity()
+    const voidOf = (x: { predictionId: string | null, targetType: DraftTargetType, targetId: string, field: string }): ResolutionInput =>
+      ({ prediction_id: x.predictionId, target_type: x.targetType, target_id: x.targetId, field: x.field, kind: 'void', value: null, lead_time_ms: 0 })
+    const keep = focusIndex.value
+    // 1. 直前の却下操作 (− / Shift+− / X) があればそれを戻す。− のあと焦点が次の (却下済みの) 候補に乗っていても、戻すのは直前の操作
+    const last = undoStack.pop()
+    if (last) {
+      undoDepth.value = undoStack.length
+      await run(async () => {
+        const wanted = new Set(last.fields.map(x => `${x.targetType}:${x.targetId}:${x.field}`))
+        const items = rows.value.filter(r => r.state === 'rejected' && wanted.has(rowKey(r))).map(r => voidOf({ predictionId: r.prediction_id, targetType: r.target_type, targetId: r.target_id, field: r.field }))
+        if (items.length > 0) await deps.io.resolve(items)
+        for (const sh of [...last.shots].sort((a, b) => a.shotNumber - b.shotNumber)) {
+          const ok = await deps.restoreShot(sh.id, sh.rallyId, sh.shotNumber)
+          if (!ok) throw new Error('restore_shot_failed')
+        }
+      })
+      if (!error.value) focusAt(Math.min(keep, Math.max(0, targets.value.length - 1)))
+      return
+    }
+    // 2. 焦点が却下済み (前の画面や他の人の却下): 候補ならその全項目、行の項目ならその項目だけ戻す
+    const f = focusedField.value
+    const t = focused.value
+    if (!f || !t || f.state !== 'rejected') return
+    const group = currentDraft.value?.shots.find(g => g.targetId === t.targetId)
+    const fields = t.targetType === 'shot_candidate' && group ? group.fields.filter(x => x.state === 'rejected') : [f]
+    await run(async () => {
+      await deps.io.resolve(fields.map(voidOf))
     })
     if (!error.value) focusAt(Math.min(keep, Math.max(0, targets.value.length - 1)))
+  }
+
+  const canRejectCandidate = computed(() => {
+    const t = focused.value
+    return !!t && t.shotNumber !== null && (t.targetType === 'shot_candidate' || t.targetType === 'shot')
+  })
+  /** ショット単位の却下 (ADL-7 #296、行は ADL-23 #434)。その場に留まり、焦点は同じ位置 (末尾を超えたら最後) */
+  async function rejectCandidate(through: boolean): Promise<void> {
+    const plan = rejectShotPlan(currentDraft.value, rows.value, anchors.value, focused.value, { through, leadTimeMs: leadSince(fieldFocusAt) })
+    if (plan.items.length === 0 && plan.shotIds.length === 0) return
+    const keep = focusIndex.value
+    const rallyId = currentRally.value?.id ?? ''
+    const shotsBefore = deps.shotsOf(rallyId)
+    const record: RejectRecord = {
+      fields: plan.items.map(i => ({ targetType: i.target_type, targetId: i.target_id, field: i.field })),
+      shots: plan.shotIds.map(id => shotsBefore.find(s => s.id === id)).filter((s): s is AnnotationShot => !!s).map(s => ({ id: s.id, rallyId, shotNumber: s.shotNumber }))
+    }
+    noteActivity()
+    await run(async () => {
+      if (plan.items.length > 0) await deps.io.resolve(plan.items)
+      for (const id of plan.shotIds) {
+        const ok = await deps.deleteShot(id)
+        if (!ok) throw new Error('delete_shot_failed')
+      }
+    })
+    if (!error.value) {
+      undoStack.push(record)
+      undoDepth.value = undoStack.length
+      focusAt(Math.min(keep, Math.max(0, targets.value.length - 1)))
+    }
   }
 
   /** 焦点の項目に corrected を 1 件書く (REQ-013: 訂正の確定は 1 操作)。lead_time は項目が焦点になってから */
@@ -445,6 +568,6 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, pass, setPass, nextPass, prevPass, passUnconfirmed: passUnconfirmedCount, targets, focusIndex, focused, focusedField,
     pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
     load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
-    confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
+    confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, canUndoReject, undoReject, canAddShot, addShotAt, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
   }
 }

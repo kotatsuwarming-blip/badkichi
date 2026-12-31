@@ -22,6 +22,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 却下後に既存の決まり方パスへ (REQ-012) */
   goQuick: [rallyId: string]
+  /** 動画の現在のフレームにショットを足す (段 2 / 全部。REQ-037 の手動追加、ADL-22 #432) */
+  addShot: []
+  undoReject: []
   /** 作り直し (段 2 の出口、REQ-039): いまのラリーのセットで shots_refine を起こす */
   refine: [setId: string]
 }>()
@@ -170,6 +173,18 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           {{ t(`annotation.confirm.pass.${p}`) }}
         </UButton>
         <span class="opacity-60">([ ])</span>
+        <UButton
+          v-if="confirm.canAddShot.value"
+          size="xs"
+          variant="outline"
+          icon="i-lucide-plus"
+          :disabled="confirm.pending.value"
+          :title="t('annotation.confirm.addShotHint')"
+          data-testid="add-shot"
+          @click="emit('addShot')"
+        >
+          {{ t('annotation.confirm.addShot') }} (A)
+        </UButton>
         <UButton
           v-if="confirm.pass.value === 'time' || confirm.pass.value === 'type'"
           size="xs"
@@ -364,7 +379,26 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         </template>
       </div>
 
-      <!-- 焦点がショット候補 (行なし) のとき: 候補単位の却下 (ADL-7 #296、REQ-005 追補) -->
+      <!-- 焦点がショット (行も候補も) のとき: ショット単位の却下 (ADL-7 #296、REQ-005 追補。行は論理削除 + 元候補の却下、ADL-23 #434) -->
+      <!-- 却下の取り消し (ADL-25 #439): 焦点が却下済みならその候補、そうでなければ直前の − / X を戻す -->
+      <div
+        v-if="confirm.canUndoReject.value"
+        class="flex flex-wrap items-center gap-2 rounded border border-dashed border-neutral-300 p-2 text-sm dark:border-neutral-700"
+        data-testid="undo-reject-box"
+      >
+        <span class="text-xs opacity-80">{{ confirm.focusedField.value?.state === 'rejected' ? t('annotation.confirm.undoRejectFocusedHint') : t('annotation.confirm.undoRejectLastHint') }}</span>
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="soft"
+          icon="i-lucide-undo-2"
+          data-testid="undo-reject"
+          :disabled="confirm.pending.value"
+          @click="emit('undoReject')"
+        >
+          {{ t('annotation.confirm.undoReject') }} (Backspace)
+        </UButton>
+      </div>
       <div
         v-if="confirm.canRejectCandidate.value"
         class="flex flex-wrap items-center gap-2 rounded border border-dashed border-warning-300 p-2 text-sm dark:border-warning-700"
@@ -513,7 +547,7 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         data-testid="key-list"
       >
         <li
-          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'type', 'video', 'undo']"
+          v-for="k in ['pass', 'enter', 'x', 'minus', 'arrows', 'tab', 'nb', 'frame', 'add', 'type', 'video', 'undo']"
           :key="k"
         >
           {{ t(`annotation.confirm.keyList.${k}`) }}
