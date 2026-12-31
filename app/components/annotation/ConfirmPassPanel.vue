@@ -25,6 +25,8 @@ const emit = defineEmits<{
   /** 動画の現在のフレームにショットを足す (段 2 / 全部。REQ-037 の手動追加、ADL-22 #432) */
   addShot: []
   undoReject: []
+  /** 段 3: 焦点のショットの打球窓 (直前の打 〜 打球の後) をもう一度流す (ADL-27 #444) */
+  replay: []
   /** 作り直し (段 2 の出口、REQ-039): いまのラリーのセットで shots_refine を起こす */
   refine: [setId: string]
 }>()
@@ -448,6 +450,16 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
               @click="c.key && confirm.inputKey(c.key)"
             >
               {{ typeChoiceLabel(c) }}
+            </UButton>
+            <UButton
+              size="xs"
+              variant="ghost"
+              icon="i-lucide-rotate-ccw"
+              :title="t('annotation.confirm.replayShotHint')"
+              data-testid="replay-shot"
+              @click="emit('replay')"
+            >
+              {{ t('annotation.confirm.replayShot') }} (.)
             </UButton>
           </div>
         </template>

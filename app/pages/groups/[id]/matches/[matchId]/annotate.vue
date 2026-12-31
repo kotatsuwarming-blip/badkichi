@@ -145,7 +145,7 @@ const activeRallyId = computed(() => session.cursor.value?.rallyId ?? null)
 const baseLoopWindow = computed(() => {
   if (session.mode.value === 'quick') return quick.loopWindow.value
   if (session.mode.value === 'type') return typePass.loopWindow.value
-  if (session.mode.value === 'confirm') return confirmPass.loopWindow.value // ラリー全体 (REQ-010)
+  if (session.mode.value === 'confirm') return confirmPass.focusLoopWindow.value ?? confirmPass.loopWindow.value // ラリー全体 (REQ-010)。段 3 の球種の焦点は打球窓 (ADL-27 #444)
   if (session.mode.value === 'position' && session.isYoutube.value) return positionPass.loopWindow.value
   return null
 })
@@ -214,8 +214,11 @@ function replayWindow(): void {
 // 窓が変わったら窓頭から再生 (種別・打点の打球窓は 0.5x スロー、ui-design.md)。
 // 確認モードの窓はラリー全体 (REQ-010) で、行の更新 (打刻の確定で窓の終わりが伸びる、確定・訂正で行が作り直される) のたびに
 // 同じ値でも新しいオブジェクトになる。同じラリーの中では窓頭に戻さない: 打刻を入れた直後はそのフレームに留まる (作者の指摘 2026-12-28、ADL-15)。
-// ラリーが変わったとき (N / B / 一括確認後の移動) と、確認モードに入ったときだけ窓頭から再生する
+// ラリーが変わったとき (N / B / 一括確認後の移動) と、確認モードに入ったときだけ窓頭から再生する。
+// 例外は段 3 (球種) の打球窓 (ADL-27 #444): 焦点のショットが変わるたびに、直前の打からその打球までを 0.5 倍速で 1 回流す
+// (球種は静止画では判断できない。種別パスと同じ)。同じ窓の作り直し (行の更新) では流し直さない
 let loopWindowRallyId: string | null = null
+let shotWindowKey: string | null = null
 watch(activeLoopWindow, (window_) => {
   const p = player.value
   if (!window_ || !p) return
@@ -223,13 +226,23 @@ watch(activeLoopWindow, (window_) => {
     const rallyId = confirmPass.currentRally.value?.id ?? null
     const sameRally = rallyId === loopWindowRallyId
     loopWindowRallyId = rallyId
-    if (sameRally) return
-  } else {
-    loopWindowRallyId = null
+    const shotWindow = confirmPass.focusLoopWindow.value !== null
+    const key = shotWindow ? `${rallyId}:${window_.fromMs}:${window_.toMs}` : null
+    const sameShotWindow = key !== null && key === shotWindowKey
+    shotWindowKey = key
+    if (sameRally && (!shotWindow || sameShotWindow)) {
+      if (!shotWindow) p.controls.setPlaybackRate(1) // 段 3 から他の段 / 項目へ戻ったら等速に戻す
+      return
+    }
+    p.controls.seekToMs(window_.fromMs)
+    p.controls.setPlaybackRate(shotWindow ? 0.5 : 1)
+    playVideo(p)
+    return
   }
+  loopWindowRallyId = null
+  shotWindowKey = null
   p.controls.seekToMs(window_.fromMs)
-  if (session.mode.value === 'confirm') p.controls.setPlaybackRate(1)
-  else if (session.mode.value !== 'quick') p.controls.setPlaybackRate(0.5)
+  if (session.mode.value !== 'quick') p.controls.setPlaybackRate(0.5)
   playVideo(p)
 })
 
@@ -484,6 +497,10 @@ function onConfirmKeydown(event: KeyboardEvent): boolean {
     case 'KeyA': // ADL-22 #432: 現在のフレームにショットを足す (段 2 / 全部)。A は球種キーに無い
       if (!confirmPass.canAddShot.value) return false
       void addShotAtCurrentFrame()
+      return true
+    case 'Period': // ADL-27 #444: 段 3 の打球窓をもう一度流す (焦点が球種の項目のときだけ)
+      if (!confirmPass.focusLoopWindow.value) return false
+      replayWindow()
       return true
     case 'Minus': // ADL-7 #296: 焦点のショット (行も候補も、ADL-23 #434) を「無い」に (Shift で以降も)。ショット以外では何もしない
       if (!confirmPass.canRejectCandidate.value) return false
@@ -740,6 +757,7 @@ onBeforeUnmount(() => {
             @go-quick="goQuickFromConfirm"
             @add-shot="addShotAtCurrentFrame"
             @undo-reject="() => confirmPass.undoReject()"
+            @replay="replayWindow"
             @refine="onRefine"
           />
           <AnnotationPositionPassPanel
