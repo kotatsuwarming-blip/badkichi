@@ -8,13 +8,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../../app/types/supabase'
 import type { AnalysisJob, AnalysisOutputManifest, WorkerJobInput, FeatureFileName } from '../../../app/types/video-analysis-job'
 import { FEATURE_FILE_NAMES, WORKER_CONTRACT_VERSION } from '../../../app/types/video-analysis-job'
-import { attachRefineShots, buildShotsSegments, createServeJob, createShotsJob, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
+import { attachRefineShots, buildShotsSegments, createServeJob, createShotsJob, refineUnconfirmed, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
 import { teamPlayersOf } from '../../../app/utils/video-analysis-job/slot-players'
 import type { VideoStorage } from '../video-storage'
 import { issueVideoReadUrl } from '../video-ready'
 import { jobToken } from './token'
 import { providerConfigured, type AnalysisConfig } from './config'
 import type { AnalysisProviderClient } from './provider'
+
+type RefineGateAnchor = { rally_id?: string | null, shot_number?: number | null } | null
 
 type ServiceClient = SupabaseClient<Database>
 
@@ -160,18 +162,20 @@ export async function startRefineStage(deps: StartDeps, input: { matchId: string
   if (rallyIds.size === 0) return { ok: false, error: 'segment_missing', detail: { setId: input.setId } }
   const shots = await deps.service.from('shots').select('id, rally_id, shot_number, annotated_timestamp_ms').in('rally_id', [...rallyIds]).is('deleted_at', null)
   if (shots.error) return { ok: false, error: 'unknown', detail: shots.error }
-  const shotIds = new Set((shots.data ?? []).map(s => s.id))
-  // 時刻の項目に未確認が残っていないか (REQ-039 の起動条件)。候補 (shot_candidate) の timestamp_ms も含む (anchor でこのセットのラリーに絞る)
+  // 時刻の項目に未確認が残っていないか (REQ-039 の起動条件)。候補 (shot_candidate) の timestamp_ms は行になっていないものだけ数える
+  // (写し source_prediction_id か同じ番号の生きた行があれば済み。画面と同じ規則、ADL-26 #442)
   const states = await deps.service.rpc('ai_draft_field_states', { p_match_id: input.matchId })
   if (states.error) return { ok: false, error: 'unknown', detail: states.error }
-  const candAnchors = await deps.service.from('ai_predictions').select('target_id, anchor').eq('match_id', input.matchId).eq('target_type', 'shot_candidate').eq('field', 'timestamp_ms')
+  const candAnchors = await deps.service.from('ai_predictions').select('id, target_id, anchor').eq('match_id', input.matchId).eq('target_type', 'shot_candidate').eq('field', 'timestamp_ms')
   if (candAnchors.error) return { ok: false, error: 'unknown', detail: candAnchors.error }
-  const candInSet = new Set((candAnchors.data ?? []).filter(c => rallyIds.has(((c.anchor as { rally_id?: string } | null)?.rally_id) ?? '')).map(c => c.target_id))
-  const unconfirmed = (states.data ?? []).filter(f => f.state === 'draft' && (
-    (f.target_type === 'rally' && f.field === 'end_ms' && rallyIds.has(f.target_id))
-    || (f.target_type === 'shot' && f.field === 'timestamp_ms' && shotIds.has(f.target_id))
-    || (f.target_type === 'shot_candidate' && f.field === 'timestamp_ms' && candInSet.has(f.target_id))
-  ))
+  const copies = await deps.service.from('ai_predictions').select('source_prediction_id').eq('match_id', input.matchId).eq('target_type', 'shot').not('source_prediction_id', 'is', null)
+  if (copies.error) return { ok: false, error: 'unknown', detail: copies.error }
+  const unconfirmed = refineUnconfirmed(states.data ?? [], {
+    rallyIds,
+    shots: shots.data ?? [],
+    candidates: (candAnchors.data ?? []).map(c => ({ id: c.id, target_id: c.target_id, anchor: c.anchor as RefineGateAnchor })),
+    copiedSources: new Set((copies.data ?? []).map(c => c.source_prediction_id).filter((x): x is string => !!x))
+  })
   if (unconfirmed.length > 0) return { ok: false, error: 'timestamps_unconfirmed', detail: { remaining: unconfirmed.length, rallies: new Set(unconfirmed.map(f => f.target_id)).size } }
   const positions = await deps.service.from('set_player_positions').select('team, player_id').eq('set_id', input.setId).is('deleted_at', null)
   const teams = positions.error ? null : teamPlayersOf(positions.data ?? [])

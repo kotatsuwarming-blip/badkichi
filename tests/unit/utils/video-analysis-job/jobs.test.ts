@@ -2,7 +2,7 @@
  * 解析ジョブの入力の写し (buildServeInput) と例外の読み替え (jobErrorCode) — VAJ-2 (#137)、REQ-003 / 104。境界値と分岐だけ
  */
 import { describe, it, expect } from 'vitest'
-import { buildServeInput, jobErrorCode, SERVE_LEAD_MS } from '~/utils/video-analysis-job/jobs'
+import { buildServeInput, jobErrorCode, refineUnconfirmed, SERVE_LEAD_MS } from '~/utils/video-analysis-job/jobs'
 
 const corners = { frame_ms: 10_000, points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], out_of_frame: [false, false, false, false] }
 const base = { content_md5: 'a'.repeat(32), duration_ms: 600_000, fps: 30, width: 1280, height: 720, rotation: 0, first_serve_ms: 10_000, match_end_ms: null, court_corners: corners }
@@ -42,5 +42,37 @@ describe('jobErrorCode', () => {
     expect(jobErrorCode({ message: 'error_kind_required: failed needs payload.error_kind' })).toBe('invalid_transition')
     expect(jobErrorCode({ message: 'permission denied for function analysis_job_create' })).toBe('unknown')
     expect(jobErrorCode(null)).toBe('unknown')
+  })
+})
+
+describe('refineUnconfirmed (ADL-26 #442)', () => {
+  const R = 'r1'
+  const states = [
+    { target_type: 'rally', target_id: R, field: 'end_ms', state: 'confirmed' },
+    { target_type: 'rally', target_id: 'r-other', field: 'end_ms', state: 'draft' }, // 別セットのラリー
+    { target_type: 'shot', target_id: 's1', field: 'timestamp_ms', state: 'confirmed' },
+    { target_type: 'shot', target_id: 's-deleted', field: 'timestamp_ms', state: 'draft' }, // 論理削除済み (shots に無い)
+    { target_type: 'shot_candidate', target_id: 'c-copied', field: 'timestamp_ms', state: 'draft' }, // 行に写した (判断は行に付く)
+    { target_type: 'shot_candidate', target_id: 'c-samenum', field: 'timestamp_ms', state: 'draft' }, // 同じ番号に生きた行
+    { target_type: 'shot_candidate', target_id: 'c-open', field: 'timestamp_ms', state: 'draft' }, // 本当に未判断
+    { target_type: 'shot_candidate', target_id: 'c-open', field: 'shot_type', state: 'draft' } // 時刻でない項目は数えない
+  ]
+  const input = {
+    rallyIds: new Set([R]),
+    shots: [{ id: 's1', rally_id: R, shot_number: 2 }],
+    candidates: [
+      { id: 'p-copied', target_id: 'c-copied', anchor: { rally_id: R, shot_number: 5 } },
+      { id: 'p-same', target_id: 'c-samenum', anchor: { rally_id: R, shot_number: 2 } },
+      { id: 'p-open', target_id: 'c-open', anchor: { rally_id: R, shot_number: 7 } },
+      { id: 'p-other', target_id: 'c-other', anchor: { rally_id: 'r-other', shot_number: 1 } }
+    ],
+    copiedSources: new Set(['p-copied'])
+  }
+  it('写し済み・同じ番号に行がある候補、別セット、消えた行、時刻でない項目は数えず、本当に未判断の候補だけ残す', () => {
+    expect(refineUnconfirmed(states, input).map(f => f.target_id)).toEqual(['c-open'])
+  })
+  it('写しも行も無い候補は未確認 (従来どおり)。end_ms の draft も数える', () => {
+    const st = [{ target_type: 'rally', target_id: R, field: 'end_ms', state: 'draft' }, { target_type: 'shot_candidate', target_id: 'c-copied', field: 'timestamp_ms', state: 'draft' }]
+    expect(refineUnconfirmed(st, { ...input, copiedSources: new Set() }).map(f => f.target_id)).toEqual([R, 'c-copied'])
   })
 })
