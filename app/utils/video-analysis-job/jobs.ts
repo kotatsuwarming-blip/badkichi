@@ -204,6 +204,44 @@ export interface CreateShotsJobInput {
   stage?: 'shots' | 'shots_refine'
 }
 
+/** 作り直しの起動条件の入力 (ADL-26 #442)。候補の timestamp_ms の予測 (id、候補 id、anchor) と、行への写し (shot の予測の source_prediction_id) */
+export interface RefineGateInput {
+  rallyIds: Set<string>
+  /** 生きている shot 行 (論理削除は除く) */
+  shots: Array<{ id: string, rally_id: string, shot_number: number }>
+  /** shot_candidate の timestamp_ms の予測 (全版) */
+  candidates: Array<{ id: string, target_id: string, anchor: { rally_id?: string | null, shot_number?: number | null } | null }>
+  /** shot の予測が持つ source_prediction_id (候補の予測 → 行に写した印、ADL-22) */
+  copiedSources: Set<string>
+}
+
+export interface FieldStateLike { target_type: string, target_id: string, field: string, state: string }
+
+/**
+ * 作り直し (shots_refine) の起動条件 (ADL-21b REQ-039、ADL-26 #442): そのセットの時刻の項目で draft のものを返す (無ければ起動できる)。
+ * 数えるのは rally の end_ms、生きている shot の timestamp_ms、そして**行になっていない**候補 (shot_candidate) の timestamp_ms。
+ * 候補が行になっているかは画面 (`buildRallyDrafts`、ADL-22) と同じ規則で見る: 候補の予測を source_prediction_id に持つ shot の写しがある、
+ * または anchor と同じ (rally, shot_number) に生きた行がある。写し済みの候補は判断が行の側に付くので候補側は draft のまま残り、
+ * それを数えると「段 2 を全部終えたのに未確定」になる (作者の報告 2026-12-31、大嶋坂井 set1 で 10 件)
+ */
+export function refineUnconfirmed(states: FieldStateLike[], input: RefineGateInput): FieldStateLike[] {
+  const shotIds = new Set(input.shots.map(s => s.id))
+  const liveAt = new Set(input.shots.map(s => `${s.rally_id}:${s.shot_number}`))
+  const inSet = new Set<string>()
+  const done = new Set<string>()
+  for (const c of input.candidates) {
+    const rallyId = c.anchor?.rally_id ?? null
+    if (!rallyId || !input.rallyIds.has(rallyId)) continue
+    inSet.add(c.target_id)
+    if (input.copiedSources.has(c.id) || (typeof c.anchor?.shot_number === 'number' && liveAt.has(`${rallyId}:${c.anchor.shot_number}`))) done.add(c.target_id)
+  }
+  return states.filter(f => f.state === 'draft' && (
+    (f.target_type === 'rally' && f.field === 'end_ms' && input.rallyIds.has(f.target_id))
+    || (f.target_type === 'shot' && f.field === 'timestamp_ms' && shotIds.has(f.target_id))
+    || (f.target_type === 'shot_candidate' && f.field === 'timestamp_ms' && inSet.has(f.target_id) && !done.has(f.target_id))
+  ))
+}
+
 /**
  * 作り直し (shots_refine) の区間: 2 段目と同じ区間に、ラリーごとの確定した打球時刻 (`shots`) を付ける (純関数、ADL-21b #426)。
  * 打球時刻の無い (現在の値が空の) shot と、shot が 1 本も無いラリーは入れない (ワーカーに渡しても出せないため)
