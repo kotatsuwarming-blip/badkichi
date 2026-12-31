@@ -22,11 +22,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 却下後に既存の決まり方パスへ (REQ-012) */
   goQuick: [rallyId: string]
-  /** 作り直し (段 2 の出口、REQ-039): いまのラリーのセットで shots_refine を起こす */
-  refine: [setId: string]
   /** 動画の現在のフレームにショットを足す (段 2 / 全部。REQ-037 の手動追加、ADL-22 #432) */
   addShot: []
   undoReject: []
+  /** 段 3: 焦点のショットの打球窓 (直前の打 〜 打球の後) をもう一度流す (ADL-27 #444) */
+  replay: []
+  /** 作り直し (段 2 の出口、REQ-039): いまのラリーのセットで shots_refine を起こす */
+  refine: [setId: string]
 }>()
 
 const refineStatus = computed(() => props.refine?.status ?? 'none')
@@ -182,6 +184,18 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
         </UButton>
         <span class="opacity-60">([ ])</span>
         <UButton
+          v-if="confirm.canAddShot.value"
+          size="xs"
+          variant="outline"
+          icon="i-lucide-plus"
+          :disabled="confirm.pending.value"
+          :title="t('annotation.confirm.addShotHint')"
+          data-testid="add-shot"
+          @click="emit('addShot')"
+        >
+          {{ t('annotation.confirm.addShot') }} (A)
+        </UButton>
+        <UButton
           v-if="confirm.pass.value === 'time' || confirm.pass.value === 'type'"
           size="xs"
           variant="outline"
@@ -199,18 +213,6 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           class="text-warning-600 dark:text-warning-400"
           data-testid="refine-before"
         >{{ t('annotation.confirm.refineBefore') }}</span>
-        <UButton
-          v-if="confirm.canAddShot.value"
-          size="xs"
-          variant="outline"
-          icon="i-lucide-plus"
-          :disabled="confirm.pending.value"
-          :title="t('annotation.confirm.addShotHint')"
-          data-testid="add-shot"
-          @click="emit('addShot')"
-        >
-          {{ t('annotation.confirm.addShot') }} (A)
-        </UButton>
       </div>
 
       <!-- ラリーの見出し -->
@@ -456,6 +458,16 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
               @click="c.key && confirm.inputKey(c.key)"
             >
               {{ typeChoiceLabel(c) }}
+            </UButton>
+            <UButton
+              size="xs"
+              variant="ghost"
+              icon="i-lucide-rotate-ccw"
+              :title="t('annotation.confirm.replayShotHint')"
+              data-testid="replay-shot"
+              @click="emit('replay')"
+            >
+              {{ t('annotation.confirm.replayShot') }} (.)
             </UButton>
           </div>
         </template>

@@ -597,7 +597,9 @@
       "endMsHint": "The end time is the moment the shuttle stops (floor, net, body, interruption). The AI guess may be the last hit, so step to the stop and commit",
       "frameCommit": "Commit this frame",
       "courtHint": "Tap the court to correct",
-      "typeHint": "Shot-type keys to correct (serve: S/R/D)",
+      "typeHint": "Shot-type keys to correct (serve: S/R/D). Plays once at 0.5x from the previous shot to just after this hit",
+      "replayShot": "Replay around",
+      "replayShotHint": "Play the focused shot's window (previous shot to 0.9 s after the hit) again at 0.5x (. key)",
       "hitterHint": "Correct the hitter (key or tap)",
       "slotName": {
         "nearL": "near, left",
@@ -635,6 +637,7 @@
         "frame": "← → / F: step hit time by frame / commit",
         "type": "Shot-type keys, 1/2, 1–6: correct the focused field",
         "video": "Space / J / K / L: video (play, back 10 s, pause, forward 10 s)",
+        "replay": ".: play the focused shot's window again (shot-type pass)",
         "add": "A: add a shot right after the focused shot (pass 2 / all; time = current video frame; on a trajectory hint, at its time by time order)",
         "undo": "Backspace: undo a rejection (the focused rejected candidate, otherwise the last - / Shift+- / X; deleted rows come back). Confirmations cannot be undone (append-only)"
       },

@@ -264,6 +264,21 @@ describe('useConfirmPass', () => {
     expect(pass.error.value).toBeNull()
     expect(pass.currentDraft.value?.shots.some(g => g.hint)).toBe(false) // 行にしたヒントは消える
     expect(pass.focused.value?.targetId).toBe('new')
+  it('段 3 (球種) の焦点では打球窓 = 直前の打球時刻 (無ければ 0.9 秒前) 〜 打球の 0.9 秒後。時刻の項目や他の段では null (ADL-27 #444)', async () => {
+    const state = { rows: [row('shot', 's1', 'shot_type'), row('shot', 's2', 'shot_type'), row('shot', 's2', 'timestamp_ms', { predicted_value: 2500 })] }
+    const { pass, shots } = setup(state)
+    shots.set('r1', [shot('s1', 'r1', 1, 1000), shot('s2', 'r1', 2, 2500)])
+    await pass.load()
+    pass.start()
+    pass.setPass('type')
+    expect(pass.focused.value?.targetId).toBe('s1')
+    expect(pass.focusLoopWindow.value).toEqual({ fromMs: 100, toMs: 1900 })
+    pass.focusNext()
+    expect(pass.focused.value?.targetId).toBe('s2')
+    expect(pass.focusLoopWindow.value).toEqual({ fromMs: 1000, toMs: 3400 })
+    pass.setPass('time')
+    expect(pass.focused.value?.field).toBe('timestamp_ms')
+    expect(pass.focusLoopWindow.value).toBeNull()
   })
 
   it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
