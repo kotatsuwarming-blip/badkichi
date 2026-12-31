@@ -15,7 +15,7 @@ type ServiceClient = SupabaseClient<Database>
 export type PublicJob = Omit<AnalysisJob, 'error_detail' | 'cost_estimate' | 'gpu_sec' | 'outputs'> & { outputs: PublicOutputs }
 export interface JobsByMatchResponse {
   jobs: PublicJob[]
-  latest: { serve: JobsByMatchResponse['jobs'][number] | null, shots: JobsByMatchResponse['jobs'][number] | null }
+  latest: { serve: JobsByMatchResponse['jobs'][number] | null, shots: JobsByMatchResponse['jobs'][number] | null, shots_refine: JobsByMatchResponse['jobs'][number] | null }
   eta_sec: number | null
 }
 
@@ -40,11 +40,15 @@ export async function jobsByMatch(service: ServiceClient, matchId: string, opts:
   const r = await service.from('analysis_jobs').select('*').eq('match_id', matchId).order('created_at', { ascending: false }).limit(50)
   if (r.error) throw r.error
   const jobs = await failTimedOut(service, (r.data ?? []) as unknown as AnalysisJob[], opts.provider)
-  const latestOf = (stage: 'serve' | 'shots') => jobs.find(j => j.stage === stage) ?? null
+  const latestOf = (stage: 'serve' | 'shots' | 'shots_refine') => jobs.find(j => j.stage === stage) ?? null
   const active = jobs.find(j => j.status === 'queued' || j.status === 'running') ?? null
   return {
     jobs: jobs.map(stripOperatorFields),
-    latest: { serve: latestOf('serve') ? stripOperatorFields(latestOf('serve')!) : null, shots: latestOf('shots') ? stripOperatorFields(latestOf('shots')!) : null },
+    latest: {
+      serve: latestOf('serve') ? stripOperatorFields(latestOf('serve')!) : null,
+      shots: latestOf('shots') ? stripOperatorFields(latestOf('shots')!) : null,
+      shots_refine: latestOf('shots_refine') ? stripOperatorFields(latestOf('shots_refine')!) : null
+    },
     eta_sec: active ? etaSec(active, opts.etaFactor) : null
   }
 }

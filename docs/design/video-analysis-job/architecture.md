@@ -403,3 +403,9 @@ Preview 側の環境変数は Vercel が次のデプロイから反映する。�
 - **数字** (学習時、試合を 1 つ抜く交差検証 995 打): 位置あり 1 位 62.0% / 3 候補 89.0%、位置なし 36.1% / 66.2%。南区 602 打を外して測った held-out: 59.6% / 86.7% (位置あり)。
 - **dev での確認**: 戸塚区ミックス 古武あすかVS大嶋坂井 セット 1 (30 ラリー) で 2 段目を再実行 (ジョブ `618021b5`、33 秒)。224 打すべてに球種の下書き (サーブ 30 = 固定表、位置あり 80、位置なし 114)。確認モードの種別の行に「予測: serve_short 88% / drive 64% / push 97% / drop 53% (低確信度の色)」が出た。top の分布: smash 46、serve_short 30、push 24、drop 19。
 - **manifest**: `features/manifest.json` の extractors に `shot_type` を追加。
+
+## 実装での差分 (ADL-21b #426、2026-12-30) 🔵 — stage `shots_refine` (2 段目の後半: 人の時刻から打者・球種を作り直す)
+
+- 台帳 `analysis_jobs.stage` に `shots_refine` を追加 (CHECK のみ、migration `20261230170000`)。二重実行の防止は (video, stage) なので `shots` と並走できる。`analysis_job_create` は変更なし。
+- 契約 v1 への追加 (版は上げない): `segments[].shots: [{ shot_id, shot_number, timestamp_ms }]` (shots_refine だけ)。`requested_outputs = ['draft']`、`features_from` 必須。成果物は draft v1 (`shot` + anchor、`timestamp_ms` は無い)。完了処理 (`complete.ts`) は `shots` と同じ経路で取り込む。
+- 起動は人の操作 (確認モードの段 2 / 3 のボタン) だけ。起動条件・設計は [../ai-draft-loop/two-pass-confirm.md](../ai-draft-loop/two-pass-confirm.md) §5。

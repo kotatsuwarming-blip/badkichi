@@ -4,7 +4,8 @@
  */
 import type { CourtCorners, VideoMeta } from './video-upload'
 
-export type AnalysisStage = 'serve' | 'shots'
+/** serve = 1 段目 / shots = 2 段目 / shots_refine = 2 段目の後半: 人が確定した打球時刻から打者・球種を作り直す (ADL-21b #426、REQ-039) */
+export type AnalysisStage = 'serve' | 'shots' | 'shots_refine'
 export type AnalysisStatus = 'queued' | 'running' | 'done' | 'failed'
 export type RequestedOutput = 'candidates' | 'draft' | 'features'
 export type AnalysisErrorKind = 'video_unreadable' | 'calibration_missing' | 'internal' | 'timeout' | 'contract_mismatch' | 'provider'
@@ -24,6 +25,14 @@ export interface RallySegment {
   slot_players?: Partial<Record<'nearL' | 'nearR' | 'farL' | 'farR', string>>
   /** このラリーで手前側に映るチーム (rallies.camera_near_team)。ワーカーが打順の偶奇でスロットをチームに落とすのに使う (VAJ-4c #274) */
   camera_near_team?: 'A' | 'B' | null
+  /** shots_refine だけ: 人が確定した打球時刻 (shots の現在の値。論理削除と却下済み候補は含まない)。ワーカーは音の検出をせずこの時刻で打者・球種を出す (ADL-21b #426) */
+  shots?: RefineShot[]
+}
+
+export interface RefineShot {
+  shot_id: string
+  shot_number: number
+  timestamp_ms: number
 }
 
 /** 最初のサーブ時点の「枠 → 選手」(serve-start-assist REQ-304、任意) */
