@@ -264,6 +264,8 @@ describe('useConfirmPass', () => {
     expect(pass.error.value).toBeNull()
     expect(pass.currentDraft.value?.shots.some(g => g.hint)).toBe(false) // 行にしたヒントは消える
     expect(pass.focused.value?.targetId).toBe('new')
+  })
+
   it('段 3 (球種) の焦点では打球窓 = 直前の打球時刻 (無ければ 0.9 秒前) 〜 打球の 0.9 秒後。時刻の項目や他の段では null (ADL-27 #444)', async () => {
     const state = { rows: [row('shot', 's1', 'shot_type'), row('shot', 's2', 'shot_type'), row('shot', 's2', 'timestamp_ms', { predicted_value: 2500 })] }
     const { pass, shots } = setup(state)
