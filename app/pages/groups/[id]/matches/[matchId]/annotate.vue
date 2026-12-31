@@ -373,9 +373,8 @@ function codeToKey(code: string): string | null {
 
 function onKeydown(event: KeyboardEvent): void {
   if (isTextEntryTarget(event.target)) return
-  if (event.key === 'Backspace') {
-    // 確認モードの確定は追記のみで取り消せない。他モードの直前の patch を誤って戻さないよう、確認モードでは無効
-    if (session.mode.value === 'confirm') return
+  if (event.key === 'Backspace' && session.mode.value !== 'confirm') {
+    // 他モードの直前の patch を戻す。確認モードの Backspace は下の onConfirmKeydown (却下の取り消し、ADL-25 #439。確定は追記のみで取り消せない)
     event.preventDefault()
     undoAndReposition()
     return
