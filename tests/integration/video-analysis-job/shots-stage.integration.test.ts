@@ -9,7 +9,7 @@ import { describe, it, expect, beforeAll, afterAll, inject } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createGroupForUserB, createPlayer, createMatch, createSet, cleanupUserBData } from '../helpers/rls-fixtures'
 import { createVideoStorage, type VideoStorage } from '../../../server/utils/video-storage'
-import { startServeStage, startShotsStage, buildWorkerInput, type StartDeps } from '../../../server/utils/analysis/start'
+import { startRefineStage, startServeStage, startShotsStage, buildWorkerInput, type StartDeps } from '../../../server/utils/analysis/start'
 import { completeJob, sha256Hex } from '../../../server/utils/analysis/complete'
 import { fakeProvider } from '../../../server/utils/analysis/provider'
 import { transitionJob } from '../../../app/utils/video-analysis-job/jobs'
@@ -149,6 +149,59 @@ describe.skipIf(skip)('2 段目のジョブ: セットの区間で起動 → dra
     expect(prevBatches.data!.length).toBe(2)
     await transitionJob(service, r.job.id, 'failed', 'test', { error_kind: 'internal', error_detail: 'cleanup' })
   }, 60_000)
+
+  it('ADL-21b #426 (REQ-039 / AC-044): 作り直しは時刻の未確認が残れば timestamps_unconfirmed。時刻が確定すると segments[].shots を持つ shots_refine が起動し、draft の anchor は既存の shot 行に付く', async () => {
+    const users = inject('users')
+    // TC-107-01 の下書き (ラリー 1 の 1 打目の候補と end_ms) は draft のまま → 起こさない
+    const blocked = await startRefineStage(deps, { matchId, setId, by: 'user:test' })
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) expect(blocked.error).toBe('timestamps_unconfirmed')
+    // 人が時刻を確定したことにする: shot 行を作り、候補の timestamp_ms と rally の end_ms に confirmed を書く (段 2 の Enter と同じ結果)
+    const shot = await service.from('shots').insert({ rally_id: rallyIds[0]!, shot_number: 1, annotated_timestamp_ms: 10_500, input_source: 'ai', annotation_source: 'ai' }).select('id').single()
+    expect(shot.error).toBeNull()
+    const cands = await service.from('ai_predictions').select('id, target_type, target_id, field').eq('match_id', matchId).in('field', ['timestamp_ms', 'end_ms'])
+    const items = (cands.data ?? []).map(c => ({ prediction_id: c.id, match_id: matchId, target_type: c.target_type, target_id: c.target_id, field: c.field, value: c.field === 'end_ms' ? 29_000 : 10_500, kind: 'confirmed', lead_time_ms: 0, user_id: users.userA.id }))
+    expect(items.length).toBeGreaterThanOrEqual(2)
+    const ins = await service.from('human_resolutions').insert(items as never)
+    expect(ins.error).toBeNull()
+
+    const r = await startRefineStage(deps, { matchId, setId, by: 'user:test' })
+    expect(r.ok && r.started).toBe(true)
+    if (!r.ok) return
+    expect(r.job.stage).toBe('shots_refine')
+    expect(r.job.requested_outputs).toEqual(['draft'])
+    expect(r.job.input.features_from_job_id).not.toBeNull()
+    expect(r.job.input.segments).toHaveLength(1)
+    expect(r.job.input.segments?.[0]?.shots).toEqual([{ shot_id: shot.data!.id, shot_number: 1, timestamp_ms: 10_500 }])
+
+    // フェイクのワーカー: 打者の候補を anchor で返す → 既存の shot 行に付く (timestamp_ms は書かない)
+    const input = await buildWorkerInput(deps, r.job)
+    const draft: DraftJsonV1 = {
+      version: 1, batch_id: r.job.id, ai_model_version: 'refine-v1', match_id: matchId, input_hash: 'h-' + r.job.id,
+      predictions: [
+        { target_type: 'shot', target_id: null, anchor: { rally_id: rallyIds[0]!, shot_number: 1 }, field: 'hit_player_id', value: (await service.from('rallies').select('server_player_id').eq('id', rallyIds[0]!).single()).data!.server_player_id, score: 1 },
+        { target_type: 'shot', target_id: null, anchor: { rally_id: rallyIds[0]!, shot_number: 1 }, field: 'shot_type', value: { top: 'serve_long', candidates: [{ value: 'serve_long', score: 0.6 }, { value: 'serve_short', score: 0.4 }] }, score: 0.6 }
+      ]
+    }
+    const text = JSON.stringify(draft)
+    keys.add(`analysis/${r.job.id}/draft.json`)
+    keys.add(`analysis/${r.job.id}/log.txt`)
+    await putText(input.outputs.put_urls.draft!, text)
+    await putText(input.outputs.put_urls.log, 'ok')
+    const manifest: AnalysisOutputManifest = {
+      contract_version: 1, job_id: r.job.id, worker_version: 'badkichi-ai@refine-test', duration_sec: 3, gpu_sec: 0,
+      files: { candidates: null, draft: fileRef(`analysis/${r.job.id}/draft.json`, text, 1), features: null, log: fileRef(`analysis/${r.job.id}/log.txt`, 'ok') },
+      normalized: { width: 1280, height: 720, fps: 30 }, warnings: []
+    }
+    const done = await completeJob({ service, storage, gpuPricePerSec: 0.05 }, r.job, manifest)
+    expect(done.status).toBe('done')
+    const preds = await service.from('ai_predictions').select('target_type, target_id, field').eq('batch_id', r.job.id)
+    expect(preds.data?.map(p => [p.target_type, p.target_id, p.field]).sort()).toEqual([['shot', shot.data!.id, 'hit_player_id'], ['shot', shot.data!.id, 'shot_type']])
+    // 人の時刻の確定は変わらない (作り直しは timestamp_ms を書かない)
+    const st = await service.rpc('ai_draft_field_states', { p_match_id: matchId })
+    const ts = (st.data ?? []).find(f => f.target_type === 'shot_candidate' && f.field === 'timestamp_ms')
+    expect(ts?.state).toBe('confirmed')
+  }, 120_000)
 
   it('打刻の無いセットでは起こさない (segment_missing)', async () => {
     const emptySet = await createSet(service, matchId).catch(() => null) // set_number の一意制約で失敗する場合は飛ばす

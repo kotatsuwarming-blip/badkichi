@@ -9,7 +9,7 @@
  * - analysisUsage: 動画分析数 (done だけ、REQ-006)
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, PlayerBox, RallySegment, RequestedOutput } from '../../types/video-analysis-job'
+import type { AnalysisInputSnapshot, AnalysisJob, AnalysisProvider, AnalysisStage, AnalysisUsageRow, PlayerBox, RallySegment, RefineShot, RequestedOutput } from '../../types/video-analysis-job'
 import { slotPlayersOf, type SlotPlayersSource, type TeamPlayers } from './slot-players'
 import { teamSideToSlot } from '../serve-assist/slot'
 import type { CourtCorners } from '../../types/video-upload'
@@ -73,6 +73,8 @@ export function buildServeInput(v: ServeInputSource, leadMs = SERVE_LEAD_MS): Bu
 }
 
 export type JobError = 'active_job_exists' | 'video_not_ready' | 'video_missing' | 'calibration_missing' | 'segment_missing' | 'invalid_transition' | 'job_not_found' | 'unknown'
+  // ADL-21b #426 (作り直し): 時刻の項目に未確認が残る / 1 段目の特徴量 (姿勢) が無い
+  | 'timestamps_unconfirmed' | 'features_missing'
 export type JobResult<T> = { ok: true, data: T } | { ok: false, error: JobError, detail: unknown }
 
 /** SQL 関数の例外の文言 ('<code>: ...') から code を取り出す */
@@ -198,11 +200,72 @@ export interface CreateShotsJobInput {
   featuresFromJobId: string | null
   players?: PlayerBox[] | null
   provider?: AnalysisProvider
+  /** 既定 shots。shots_refine = 作り直し (ADL-21b #426): 特徴量は 1 段目のものを必ず使い、draft だけ要求する */
+  stage?: 'shots' | 'shots_refine'
+}
+
+/** 作り直しの起動条件の入力 (ADL-26 #442)。候補の timestamp_ms の予測 (id、候補 id、anchor) と、行への写し (shot の予測の source_prediction_id) */
+export interface RefineGateInput {
+  rallyIds: Set<string>
+  /** 生きている shot 行 (論理削除は除く) */
+  shots: Array<{ id: string, rally_id: string, shot_number: number }>
+  /** shot_candidate の timestamp_ms の予測 (全版) */
+  candidates: Array<{ id: string, target_id: string, anchor: { rally_id?: string | null, shot_number?: number | null } | null }>
+  /** shot の予測が持つ source_prediction_id (候補の予測 → 行に写した印、ADL-22) */
+  copiedSources: Set<string>
+}
+
+export interface FieldStateLike { target_type: string, target_id: string, field: string, state: string }
+
+/**
+ * 作り直し (shots_refine) の起動条件 (ADL-21b REQ-039、ADL-26 #442): そのセットの時刻の項目で draft のものを返す (無ければ起動できる)。
+ * 数えるのは rally の end_ms、生きている shot の timestamp_ms、そして**行になっていない**候補 (shot_candidate) の timestamp_ms。
+ * 候補が行になっているかは画面 (`buildRallyDrafts`、ADL-22) と同じ規則で見る: 候補の予測を source_prediction_id に持つ shot の写しがある、
+ * または anchor と同じ (rally, shot_number) に生きた行がある。写し済みの候補は判断が行の側に付くので候補側は draft のまま残り、
+ * それを数えると「段 2 を全部終えたのに未確定」になる (作者の報告 2026-12-31、大嶋坂井 set1 で 10 件)
+ */
+export function refineUnconfirmed(states: FieldStateLike[], input: RefineGateInput): FieldStateLike[] {
+  const shotIds = new Set(input.shots.map(s => s.id))
+  const liveAt = new Set(input.shots.map(s => `${s.rally_id}:${s.shot_number}`))
+  const inSet = new Set<string>()
+  const done = new Set<string>()
+  for (const c of input.candidates) {
+    const rallyId = c.anchor?.rally_id ?? null
+    if (!rallyId || !input.rallyIds.has(rallyId)) continue
+    inSet.add(c.target_id)
+    if (input.copiedSources.has(c.id) || (typeof c.anchor?.shot_number === 'number' && liveAt.has(`${rallyId}:${c.anchor.shot_number}`))) done.add(c.target_id)
+  }
+  return states.filter(f => f.state === 'draft' && (
+    (f.target_type === 'rally' && f.field === 'end_ms' && input.rallyIds.has(f.target_id))
+    || (f.target_type === 'shot' && f.field === 'timestamp_ms' && shotIds.has(f.target_id))
+    || (f.target_type === 'shot_candidate' && f.field === 'timestamp_ms' && inSet.has(f.target_id) && !done.has(f.target_id))
+  ))
+}
+
+/**
+ * 作り直し (shots_refine) の区間: 2 段目と同じ区間に、ラリーごとの確定した打球時刻 (`shots`) を付ける (純関数、ADL-21b #426)。
+ * 打球時刻の無い (現在の値が空の) shot と、shot が 1 本も無いラリーは入れない (ワーカーに渡しても出せないため)
+ */
+export function attachRefineShots(segments: RallySegment[], shots: Array<{ id: string, rally_id: string, shot_number: number, annotated_timestamp_ms: number | null }>): RallySegment[] {
+  const byRally = new Map<string, RefineShot[]>()
+  for (const s of shots) {
+    if (s.annotated_timestamp_ms === null || s.annotated_timestamp_ms < 0) continue
+    const list = byRally.get(s.rally_id) ?? []
+    list.push({ shot_id: s.id, shot_number: s.shot_number, timestamp_ms: s.annotated_timestamp_ms })
+    byRally.set(s.rally_id, list)
+  }
+  return segments.flatMap((seg) => {
+    const list = byRally.get(seg.rally_id)
+    if (!list || list.length === 0) return []
+    return [{ ...seg, shots: [...list].sort((a, b) => a.shot_number - b.shot_number) }]
+  })
 }
 
 /** 2 段目のジョブを queued で作る (REQ-107)。原本は ready でなくてよい (削除済みでも特徴量があれば動く。SQL 関数側は行の存在だけ見る) */
 export async function createShotsJob(client: SupabaseClient, input: CreateShotsJobInput): Promise<JobResult<AnalysisJob>> {
   if (input.segments.length === 0) return { ok: false, error: 'segment_missing', detail: null }
+  const stage = input.stage ?? 'shots'
+  if (stage === 'shots_refine' && !input.featuresFromJobId) return { ok: false, error: 'features_missing', detail: null }
   const { data: video, error } = await client.from('match_videos')
     .select('id, deleted_at, content_md5, duration_ms, fps, width, height, rotation, court_corners')
     .eq('id', input.matchVideoId).maybeSingle()
@@ -222,8 +285,8 @@ export async function createShotsJob(client: SupabaseClient, input: CreateShotsJ
   const totalMs = input.segments.reduce((a, s) => a + (s.to_ms - s.from_ms), 0)
   const res = await client.rpc('analysis_job_create', {
     p_match_video_id: input.matchVideoId,
-    p_stage: 'shots' satisfies AnalysisStage,
-    p_requested_outputs: input.featuresFromJobId ? SHOTS_OUTPUTS : [...SHOTS_OUTPUTS, 'features'],
+    p_stage: stage satisfies AnalysisStage,
+    p_requested_outputs: stage === 'shots_refine' ? ['draft'] : input.featuresFromJobId ? SHOTS_OUTPUTS : [...SHOTS_OUTPUTS, 'features'],
     p_input: snapshot,
     p_total_ms: totalMs,
     p_provider: input.provider ?? 'modal',

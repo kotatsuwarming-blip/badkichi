@@ -132,6 +132,16 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - 段 3 の「候補は作り直し前」の表示 (EDGE-011) は 21b (作り直しができてから)。
 - テスト: unit (`confirm.test.ts` 段の 3 件、`useConfirmPass.test.ts` 2 件。既存 3 件は `setPass('all')` を足して従来の巡回を保つ)、integration TC-ADL2-16 (AC-043)。
 
+## 実装での差分 (ADL-21b #426、2026-12-30) 🔵
+
+- **stage `shots_refine`** (migration `20261230170000`: `analysis_jobs.stage` の CHECK に追加のみ)。`POST /api/analysis/jobs` に `stage: 'shots_refine'` + `set_id`。`server/utils/analysis/start.ts` の `startRefineStage`: セットの全ラリーで時刻の項目 (rally `end_ms`、shot / shot_candidate `timestamp_ms`) に draft が残れば 409 `analysis.timestamps_unconfirmed` (残りの件数は detail に入れるが、本番の Nitro はエラー応答の data / message を落とすので画面には出さない。段の見出しの「この段の未確認」で足りる)。1 段目の done の特徴量が無ければ 409 `analysis.features_missing`。
+- `segments[]` は 2 段目と同じ (`buildShotsSegments`) に **`shots: [{ shot_id, shot_number, timestamp_ms }]`** を付ける (`attachRefineShots`、純関数。時刻の無い shot と shot の無いラリーは除く)。`requested_outputs = ['draft']`、`features_from` は 1 段目。video の署名 URL は 2 段目と同じ形で渡すがワーカーは取得しない (入力の形を変えないため、設計 §5-1 の「渡さない」から変更)。
+- 取り込みは既存の draft v1 のまま: ワーカーは `shot` + `anchor` で `hit_player_id` / `hit_slot` / `shot_type` を書き、`import-plan.ts` が anchor を**既存の shot 行**に解決する (行があれば `shot`、無ければ `shot_candidate`)。`timestamp_ms` は書かない。`meta.source = 'refine'`。
+- **打った位置 `hit` は出さない** (決めたこと、覆せる): 足元のコート座標 (cx, cy) を `hit_x` / `hit_y` の正規化座標 (shot-annotation の `toNormalized`、カメラの向きとチームの側で変わる) に写す規則が未整理。位置は球種の特徴量 (深さ) としてだけ使う。統計の軸にするなら別の単位で。
+- ワーカー (badkichi-ai `run_job.run_shots_refine`、`WORKER_VERSION = badkichi-ai@2026-12-30a+2026-12-28-st1`): 動画の取得・音の検出をせず、`trim_segments_by_pose` で姿勢を落とし (人の最終打より早く切り詰めていれば最終打 + 0.5 秒まで戻す)、人の時刻を `timestamp_ms` の列にして `hitter_for_segments` → `shot_type_drafts` を通す。姿勢が無ければ失敗 (`internal`)。
+- 画面: 段 2 / 段 3 の段の行に「打者・球種を作り直す」ボタン (`data-testid="refine"`)。押すと `shots_refine` を起こし、トースト。最新の `shots_refine` ジョブの status を `useAnalysisJobs` で見て、実行中はボタンを「作り直し中…」、段 3 で done が無ければ「候補は作り直し前」(EDGE-011)。ジョブが終わる (active が消える) と確認モードの下書きを読み直す。
+- テスト: unit `attachRefineShots`、integration (shots-stage): 未確認が残れば `timestamps_unconfirmed` → 時刻を確定すると `segments[].shots` 付きで起動 → フェイクの draft の anchor が既存 shot 行に付き、人の時刻の確定は変わらない (AC-044)。
+
 ## 実装での差分 (ADL-21c #427、2026-12-30) 🔵 — 段別の作業時間
 
 - 集計は badkichi-ai の `badkichi_worker/correction_rate.py` に「段別の作業時間」の表を足した (画面には足さない。判断の行に段の列も足さない)。段は §6 の規則で項目から導く (`pass_of`: rally の `end_ms` と shot の `timestamp_ms` → 段 2、rally のその他 → 段 1、`shot_type` と打者・位置 → 段 3)。`app/utils/ai-draft/confirm.ts` の `passOfField` と同じ規則で、打者・位置は段 3 の一括確認に含める。
@@ -157,3 +167,11 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 
 - B 案で 1 セット (大嶋坂井 set 1 の残り、または次の試合の 1 セット) を 段 1 → 段 2 → 作り直し → 段 3 で通し、同じ表の行を本節に追記する。比べる数字は 段 2 + 段 3 の秒/打 と、A 案 (上の表の set 1) の 段 2 + 段 3 の秒/打。
 - 判断の材料 (§9): 段 2 + 段 3 が A 案より短ければ B を既定にする。段 3 の候補 (作り直し後) の受け入れ率が低ければ C 案 (時刻だけ人、残りは AI 任せで確認なし) に寄せる。段 2 が A 案と変わらなければ A に戻す。
+
+## 実装での差分 (ADL-26 #442、2026-12-31) — 作り直しの起動条件は「行になっていない候補」だけ数える 🔵
+
+作者の報告「打者・球種を作り直すを押しても 2 番が未確定と出ます。30 ラリーは全て入力したはず」。大嶋坂井 set1 の未確認 10 件はすべて行に写し済みの候補 (ラリー 6 / 20 / 23 / 26) で、判断は行の timestamp_ms に付いている (候補側は draft のまま)。画面は ADL-22 の規則で写し済みの候補を隠すが、サーバーの起動条件は数えていた。
+
+- `refineUnconfirmed(states, input)` (純関数、`app/utils/video-analysis-job/jobs.ts`): 候補の timestamp_ms の draft は、候補の予測を `source_prediction_id` に持つ shot の写しがある、または anchor と同じ (rally, shot_number) に生きた行がある候補を除く (画面の `buildRallyDrafts` と同じ規則)。rally の end_ms、生きた shot の timestamp_ms は従来どおり。
+- `startRefineStage` はこれを使う (候補の予測 id と shot の写しを読む 1 クエリずつ追加)。
+- dev データでの素振り: いまの条件 10 件 → 新しい条件 0 件。テスト: unit `jobs.test.ts` (写し済み・同じ番号・別セット・消えた行・時刻でない項目)。

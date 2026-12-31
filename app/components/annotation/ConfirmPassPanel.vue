@@ -15,12 +15,19 @@ import { CONFIRM_PASSES, hitterChoices as hitterChoicesOf, scalarOf, shotTypeCho
 const props = defineProps<{
   confirm: UseConfirmPassReturn
   roster: AnnotationRosterEntry[]
+  /** 作り直し (shots_refine、ADL-21b #426) の状態: 最新のジョブの status (無ければ none) と起動中か */
+  refine?: { status: 'none' | 'queued' | 'running' | 'done' | 'failed', pending: boolean }
 }>()
 
 const emit = defineEmits<{
   /** 却下後に既存の決まり方パスへ (REQ-012) */
   goQuick: [rallyId: string]
+  /** 作り直し (段 2 の出口、REQ-039): いまのラリーのセットで shots_refine を起こす */
+  refine: [setId: string]
 }>()
+
+const refineStatus = computed(() => props.refine?.status ?? 'none')
+const refineBusy = computed(() => (props.refine?.pending ?? false) || refineStatus.value === 'queued' || refineStatus.value === 'running')
 
 const { t, te } = useI18n()
 const showKeys = ref(false)
@@ -163,6 +170,24 @@ const stateColor: Record<string, 'neutral' | 'success' | 'info' | 'warning'> = {
           {{ t(`annotation.confirm.pass.${p}`) }}
         </UButton>
         <span class="opacity-60">([ ])</span>
+        <UButton
+          v-if="confirm.pass.value === 'time' || confirm.pass.value === 'type'"
+          size="xs"
+          variant="outline"
+          icon="i-lucide-refresh-cw"
+          :loading="refineBusy"
+          :disabled="refineBusy || !confirm.currentRally.value"
+          :title="t('annotation.confirm.refineHint')"
+          data-testid="refine"
+          @click="emit('refine', confirm.currentRally.value!.setId)"
+        >
+          {{ refineStatus === 'queued' || refineStatus === 'running' ? t('annotation.confirm.refineRunning') : t('annotation.confirm.refine') }}
+        </UButton>
+        <span
+          v-if="confirm.pass.value === 'type' && refineStatus !== 'done'"
+          class="text-warning-600 dark:text-warning-400"
+          data-testid="refine-before"
+        >{{ t('annotation.confirm.refineBefore') }}</span>
       </div>
 
       <!-- ラリーの見出し -->

@@ -30,6 +30,6 @@ export const failureSchema = z.object({
 /** POST /api/analysis/jobs (利用者が呼ぶ: 2 段目の起動、再実行) */
 export const createJobSchema = z.object({
   match_id: z.string().uuid(),
-  stage: z.enum(['serve', 'shots']),
+  stage: z.enum(['serve', 'shots', 'shots_refine']),
   set_id: z.string().uuid().optional()
-}).refine(b => b.stage !== 'shots' || !!b.set_id, { message: 'shots needs set_id' })
+}).refine(b => b.stage === 'serve' || !!b.set_id, { message: 'shots / shots_refine need set_id' })

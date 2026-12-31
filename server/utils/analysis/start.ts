@@ -8,13 +8,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../../app/types/supabase'
 import type { AnalysisJob, AnalysisOutputManifest, WorkerJobInput, FeatureFileName } from '../../../app/types/video-analysis-job'
 import { FEATURE_FILE_NAMES, WORKER_CONTRACT_VERSION } from '../../../app/types/video-analysis-job'
-import { buildShotsSegments, createServeJob, createShotsJob, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
+import { attachRefineShots, buildShotsSegments, createServeJob, createShotsJob, refineUnconfirmed, transitionJob, type JobError } from '../../../app/utils/video-analysis-job/jobs'
 import { teamPlayersOf } from '../../../app/utils/video-analysis-job/slot-players'
 import type { VideoStorage } from '../video-storage'
 import { issueVideoReadUrl } from '../video-ready'
 import { jobToken } from './token'
 import { providerConfigured, type AnalysisConfig } from './config'
 import type { AnalysisProviderClient } from './provider'
+
+type RefineGateAnchor = { rally_id?: string | null, shot_number?: number | null } | null
 
 type ServiceClient = SupabaseClient<Database>
 
@@ -137,6 +139,53 @@ export async function startShotsStage(deps: StartDeps, input: { matchId: string,
   const serve = await deps.service.from('analysis_jobs').select('id, outputs').eq('match_video_id', video.data.id).eq('stage', 'serve').eq('status', 'done').order('finished_at', { ascending: false }).limit(1).maybeSingle()
   const featuresKey = (serve.data?.outputs as AnalysisOutputManifest | null)?.files?.features?.key ?? null
   const created = await createShotsJob(deps.service, { matchVideoId: video.data.id, segments, by: input.by, featuresFromJobId: featuresKey ? serve.data!.id : null, provider: deps.cfg.provider })
+  if (!created.ok) return { ok: false, error: created.error, detail: created.detail }
+  return launchJob(deps, created.data, input.by)
+}
+
+/**
+ * 2 段目の後半「作り直し」(shots_refine、ADL-21b #426、REQ-039、two-pass-confirm.md §5-1): 人が段 2 で確定した打球時刻を入力に、
+ * 1 段目の姿勢から打者・球種の候補を作り直す。セット単位、人の操作でだけ起動する (ループの動作確認では走らせない)。
+ * 起動条件: そのセットの全ラリーで時刻の項目 (rally の end_ms、shot / shot_candidate の timestamp_ms) に draft が無い → 無ければ 'timestamps_unconfirmed' と残りの数。
+ * 1 段目の done のジョブの特徴量が必須 ('features_missing')。音声は使わないがワーカーの入力の形は 2 段目と同じ (video の署名 URL は渡すが取得しない)。
+ */
+export async function startRefineStage(deps: StartDeps, input: { matchId: string, setId: string, by: string }): Promise<StartResult> {
+  const video = await deps.service.from('match_videos').select('id, status, duration_ms').eq('match_id', input.matchId).is('deleted_at', null).maybeSingle()
+  if (video.error) return { ok: false, error: 'unknown', detail: video.error }
+  if (!video.data) return { ok: false, error: 'video_missing', detail: null }
+  const set = await deps.service.from('sets').select('id').eq('id', input.setId).eq('match_id', input.matchId).is('deleted_at', null).maybeSingle()
+  if (set.error) return { ok: false, error: 'unknown', detail: set.error }
+  if (!set.data) return { ok: false, error: 'segment_missing', detail: { setId: input.setId, reason: 'set not in match' } }
+  const rallies = await deps.service.from('rallies').select('id, rally_number, video_start_timestamp_ms, serving_team, server_position, server_player_id, receiver_player_id, camera_near_team').eq('set_id', input.setId).is('deleted_at', null)
+  if (rallies.error) return { ok: false, error: 'unknown', detail: rallies.error }
+  const rallyIds = new Set((rallies.data ?? []).map(r => r.id))
+  if (rallyIds.size === 0) return { ok: false, error: 'segment_missing', detail: { setId: input.setId } }
+  const shots = await deps.service.from('shots').select('id, rally_id, shot_number, annotated_timestamp_ms').in('rally_id', [...rallyIds]).is('deleted_at', null)
+  if (shots.error) return { ok: false, error: 'unknown', detail: shots.error }
+  // 時刻の項目に未確認が残っていないか (REQ-039 の起動条件)。候補 (shot_candidate) の timestamp_ms は行になっていないものだけ数える
+  // (写し source_prediction_id か同じ番号の生きた行があれば済み。画面と同じ規則、ADL-26 #442)
+  const states = await deps.service.rpc('ai_draft_field_states', { p_match_id: input.matchId })
+  if (states.error) return { ok: false, error: 'unknown', detail: states.error }
+  const candAnchors = await deps.service.from('ai_predictions').select('id, target_id, anchor').eq('match_id', input.matchId).eq('target_type', 'shot_candidate').eq('field', 'timestamp_ms')
+  if (candAnchors.error) return { ok: false, error: 'unknown', detail: candAnchors.error }
+  const copies = await deps.service.from('ai_predictions').select('source_prediction_id').eq('match_id', input.matchId).eq('target_type', 'shot').not('source_prediction_id', 'is', null)
+  if (copies.error) return { ok: false, error: 'unknown', detail: copies.error }
+  const unconfirmed = refineUnconfirmed(states.data ?? [], {
+    rallyIds,
+    shots: shots.data ?? [],
+    candidates: (candAnchors.data ?? []).map(c => ({ id: c.id, target_id: c.target_id, anchor: c.anchor as RefineGateAnchor })),
+    copiedSources: new Set((copies.data ?? []).map(c => c.source_prediction_id).filter((x): x is string => !!x))
+  })
+  if (unconfirmed.length > 0) return { ok: false, error: 'timestamps_unconfirmed', detail: { remaining: unconfirmed.length, rallies: new Set(unconfirmed.map(f => f.target_id)).size } }
+  const positions = await deps.service.from('set_player_positions').select('team, player_id').eq('set_id', input.setId).is('deleted_at', null)
+  const teams = positions.error ? null : teamPlayersOf(positions.data ?? [])
+  const base = buildShotsSegments((rallies.data ?? []) as Parameters<typeof buildShotsSegments>[0], video.data.duration_ms, undefined, teams)
+  const segments = attachRefineShots(base, shots.data ?? [])
+  if (segments.length === 0) return { ok: false, error: 'segment_missing', detail: { setId: input.setId, reason: 'no shots with timestamps' } }
+  const serve = await deps.service.from('analysis_jobs').select('id, outputs').eq('match_video_id', video.data.id).eq('stage', 'serve').eq('status', 'done').order('finished_at', { ascending: false }).limit(1).maybeSingle()
+  const featuresKey = (serve.data?.outputs as AnalysisOutputManifest | null)?.files?.features?.key ?? null
+  if (!featuresKey) return { ok: false, error: 'features_missing', detail: null }
+  const created = await createShotsJob(deps.service, { matchVideoId: video.data.id, segments, by: input.by, featuresFromJobId: serve.data!.id, provider: deps.cfg.provider, stage: 'shots_refine' })
   if (!created.ok) return { ok: false, error: created.error, detail: created.detail }
   return launchJob(deps, created.data, input.by)
 }
