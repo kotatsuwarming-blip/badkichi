@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
-  buildRallyDrafts, confirmProgress, focusTargets, hitterChoices, isLowConfidence, keyToCorrection,
+  buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, focusTargets, hitterChoices, isLowConfidence, keyToCorrection, passUnconfirmed,
   focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, scalarOf, serverFixups, shotTypeChoices, stepFrames
 } from '~/utils/ai-draft/confirm'
 
@@ -73,6 +73,41 @@ describe('buildRallyDrafts', () => {
     expect(nextLowIndex(d, targets, 5)).toBe(6)
     expect(nextLowIndex(d, targets, 6)).toBe(5) // 回る
     expect(nextLowIndex(null, targets, 0)).toBeNull()
+  })
+})
+
+describe('段 (ADL-21a #425、REQ-036 / 038)', () => {
+  const drafts = buildRallyDrafts(rows, anchors, shots)
+  const d = drafts.get('r1')!
+
+  it('段ごとに焦点の項目を絞る: 1 ラリーは start_ms と時刻以外のラリー属性、2 時刻は打球時刻と end_ms、3 球種は shot_type。all は従来の巡回', () => {
+    const names = (pass: Parameters<typeof focusTargets>[1]) => focusTargets(d, pass).map(t => `${t.shotNumber ?? 'R'}.${t.field}`)
+    expect(names('rally')).toEqual(['R.start_ms', 'R.serving_team', 'R.server_position', 'R.end_reason'])
+    expect(names('time')).toEqual(['3.timestamp_ms'])
+    expect(names('type')).toEqual(['1.shot_type', '2.shot_type', '3.shot_type'])
+    expect(names('all')).toEqual(names(undefined))
+  })
+
+  it('段の未確認数と既定の段 (未確認が残る最初の段。無ければ all)', () => {
+    expect(passUnconfirmed(d, 'rally')).toBe(1) // start_ms
+    expect(passUnconfirmed(d, 'time')).toBe(1)
+    expect(passUnconfirmed(d, 'type')).toBe(3)
+    expect(passUnconfirmed(d, 'all')).toBe(d.unconfirmed)
+    expect(defaultPass(drafts)).toBe('rally')
+    const typeOnly = buildRallyDrafts([row({ target_type: 'shot', target_id: 's1', field: 'shot_type' })], [], shots)
+    expect(defaultPass(typeOnly)).toBe('type')
+    expect(defaultPass(new Map())).toBe('all')
+    expect(confirmProgress(['r1'], drafts, 'time')).toEqual({ done: 0, total: 1, nextRallyId: 'r1' })
+    expect(confirmProgress(['r1'], typeOnly, 'time')).toEqual({ done: 1, total: 1, nextRallyId: null }) // この段に未確認が無ければ済み
+  })
+
+  it('一括確認で確定する項目: 段 2 は時刻だけ (開始時刻が未確認なら含める)、段 1 はラリー属性、段 3 と all は全項目 (null)', () => {
+    expect(confirmFieldsFor('time', d)).toEqual(['timestamp_ms', 'end_ms', 'start_ms'])
+    const noStart = buildRallyDrafts(rows.filter(r => r.field !== 'start_ms'), anchors, shots).get('r1')!
+    expect(confirmFieldsFor('time', noStart)).toEqual(['timestamp_ms', 'end_ms'])
+    expect(confirmFieldsFor('rally', d)).toEqual(['start_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land'])
+    expect(confirmFieldsFor('type', d)).toBeNull()
+    expect(confirmFieldsFor('all', null)).toBeNull()
   })
 })
 

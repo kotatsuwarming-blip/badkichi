@@ -44,8 +44,10 @@ export function createConfirmIo(client: AnyClient, matchId: string): ConfirmPass
       }
       return [...seen.values()]
     },
-    async confirmRally(rallyId, leadTimeMs) {
-      const { data, error } = await client.rpc('confirm_rally_drafts', { p_rally_id: rallyId, p_lead_time_ms: leadTimeMs })
+    async confirmRally(rallyId, leadTimeMs, fields) {
+      // fields を渡すとその項目だけ確定 (段 2 = 時刻だけ、ADL-21a #425)。null は全項目 (p_fields を省く = 従来)
+      const args = fields ? { p_rally_id: rallyId, p_lead_time_ms: leadTimeMs, p_fields: fields } : { p_rally_id: rallyId, p_lead_time_ms: leadTimeMs }
+      const { data, error } = await client.rpc('confirm_rally_drafts', args)
       if (error) throw new Error(error.message)
       return (data as number | null) ?? 0
     },

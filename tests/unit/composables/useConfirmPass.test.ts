@@ -78,13 +78,13 @@ describe('useConfirmPass', () => {
     tick(3000)
     state.rows = state.rows.map(r => (r.target_id === 's1' ? { ...r, state: 'confirmed' as const } : r))
     await pass.confirmCurrent()
-    expect(io.confirmRally).toHaveBeenCalledWith('r1', 3000)
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 3000, null)
     expect(pass.currentRally.value?.id).toBe('r3') // r2 は下書きが無いので飛ばす
 
     tick(1000)
     state.rows = state.rows.map(r => ({ ...r, state: 'confirmed' as const }))
     await pass.confirmCurrent()
-    expect(io.confirmRally).toHaveBeenLastCalledWith('r3', 1000)
+    expect(io.confirmRally).toHaveBeenLastCalledWith('r3', 1000, null)
     expect(pass.progress.value.done).toBe(2)
     expect(pass.currentRally.value?.id).toBe('r3') // 次が無ければ末尾に留まる
   })
@@ -100,8 +100,52 @@ describe('useConfirmPass', () => {
     expect(pass.targets.value.filter(t => t.shotNumber !== null).map(t => t.targetId)).toEqual(['s2']) // 1 打目は焦点に入らない
     await pass.confirmCurrent()
     expect(io.resolve).toHaveBeenCalledWith([expect.objectContaining({ target_id: 's1', field: 'hit_player_id', kind: 'corrected', value: 'A1' })])
-    expect(io.confirmRally).toHaveBeenCalledWith('r1', 0)
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 0, null)
     expect(vi.mocked(io.resolve).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(io.confirmRally).mock.invocationCallOrder[0]!)
+  })
+
+  it('段 (ADL-21a #425): start は未完了の最初の段を選び、段 2 の Enter は時刻だけを渡し、[ ] で段が回る。段を選ぶと焦点は先頭へ', async () => {
+    const state = { rows: [
+      row('rally', 'r1', 'start_ms', { state: 'confirmed', resolution_kind: 'confirmed', predicted_value: 1000 }),
+      row('shot', 's1', 'timestamp_ms', { predicted_value: 1200 }),
+      row('shot', 's1', 'shot_type'),
+      row('shot', 's2', 'timestamp_ms', { predicted_value: 2200 }),
+      row('shot', 's2', 'hit_player_id', { predicted_value: 'B1' })
+    ] }
+    const { pass, io, tick } = setup(state)
+    await pass.load()
+    pass.start()
+    expect(pass.pass.value).toBe('time') // 段 1 は確認済みなので段 2 から
+    expect(pass.targets.value.map(t => `${t.shotNumber}.${t.field}`)).toEqual(['1.timestamp_ms', '2.timestamp_ms'])
+    expect(pass.passUnconfirmed.value).toBe(2)
+    expect(pass.progress.value).toEqual({ done: 0, total: 1, nextRallyId: 'r1' })
+    tick(1500)
+    await pass.confirmCurrent()
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 1500, ['timestamp_ms', 'end_ms'])
+
+    pass.focusNext()
+    pass.nextPass()
+    expect(pass.pass.value).toBe('type')
+    expect(pass.focusIndex.value).toBe(0)
+    expect(pass.targets.value.map(t => `${t.shotNumber}.${t.field}`)).toEqual(['1.shot_type']) // 打者は段 3 の焦点に入らない (REQ-040)
+    await pass.confirmCurrent()
+    expect(io.confirmRally).toHaveBeenLastCalledWith('r1', expect.any(Number), null) // 段 3 は全項目
+    pass.nextPass()
+    expect(pass.pass.value).toBe('all')
+    pass.nextPass()
+    expect(pass.pass.value).toBe('rally')
+    pass.prevPass()
+    expect(pass.pass.value).toBe('all')
+  })
+
+  it('段を先に選んでいれば start は既定の段で上書きしない (?pass=)', async () => {
+    const state = { rows: [row('shot', 's1', 'shot_type')] }
+    const { pass } = setup(state)
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    expect(pass.pass.value).toBe('time')
+    expect(pass.targets.value).toEqual([])
   })
 
   it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
@@ -115,13 +159,14 @@ describe('useConfirmPass', () => {
     pass.noteActivity()
     tick(500)
     await pass.confirmCurrent()
-    expect(io.confirmRally).toHaveBeenCalledWith('r1', 2500)
+    expect(io.confirmRally).toHaveBeenCalledWith('r1', 2500, null)
   })
 
   it('焦点の項目へのキーは corrected 1 件 (項目が焦点になってからの時間) で、次の項目へ進む。該当しないキーは無視 (REQ-013)', async () => {
     const state = { rows: [row('shot', 's1', 'shot_type'), row('shot', 's2', 'shot_type'), row('shot', 's2', 'hit_player_id', { predicted_value: 'A1' })] }
     const { pass, io, tick } = setup(state)
     await pass.load()
+    pass.setPass('all') // 従来の巡回で試す (既定の段は ADL-21a で未完了の最初の段になる)
     pass.start()
     // 先頭 3 つは手入力のラリー属性 (予測が無いので manual の行、ADL-14 #329)
     expect(pass.targets.value.map(t => `${t.shotNumber}.${t.field}`)).toEqual(['null.start_ms', 'null.serving_team', 'null.server_position', '1.shot_type', '2.hit_player_id', '2.shot_type'])
@@ -164,6 +209,7 @@ describe('useConfirmPass', () => {
     const { pass, io, tick } = setup(state)
     vi.mocked(io.fetchAnchors).mockResolvedValue([{ candidateId: 'c3', rallyId: 'r1', shotNumber: 3 }, { candidateId: 'c4', rallyId: 'r1', shotNumber: 4 }])
     await pass.load()
+    pass.setPass('all') // 従来の巡回で試す (既定の段は ADL-21a で未完了の最初の段になる)
     pass.start()
     expect(pass.canRejectCandidate.value).toBe(false) // 焦点は s1.shot_type
     await pass.rejectCandidate(false)
@@ -187,6 +233,7 @@ describe('useConfirmPass', () => {
     const state = { rows: [row('shot', 's1', 'timestamp_ms', { predicted_value: 1000 }), row('shot', 's1', 'shot_type')] }
     const { pass, io } = setup(state)
     await pass.load()
+    pass.setPass('all') // 従来の巡回で試す (既定の段は ADL-21a で未完了の最初の段になる)
     pass.start()
     // 先頭は手入力の開始時刻 (ADL-14): ラリーの行の値からフレーム送りでき、prediction_id = null の corrected を書く
     pass.stepFrame(3)
