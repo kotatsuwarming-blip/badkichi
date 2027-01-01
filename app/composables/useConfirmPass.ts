@@ -12,7 +12,7 @@ import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput }
 import { HINT_FIELD, isHintShotNumber } from '~/utils/ai-draft/draft-json'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotFocusWindow, shotInsertPosition, stepFrames
+  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, draftShotOrdinal, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotFocusWindow, shotInsertPosition, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft, ConfirmPass } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -515,15 +515,21 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     }
   }
 
+  /** キー入力の対象: 何打目かは生きているショットの並び順 (ADL-34 #469)。表示の二択 (hitterChoices) と同じ数え方でないと 1 / 2 が別のチームに書かれる */
+  function keyTarget(): FocusTarget | null {
+    const t = focused.value
+    if (!t) return null
+    return t.shotNumber === null ? t : { ...t, shotNumber: draftShotOrdinal(currentDraft.value, t) ?? t.shotNumber }
+  }
   function peekKey(key: string): boolean {
     const rally = currentRally.value
-    const t = focused.value
+    const t = keyTarget()
     if (!rally || !t) return false
     return keyToCorrection(t, key, { roster: deps.roster.value, servingTeam: rally.servingTeam }) !== null
   }
   async function inputKey(key: string): Promise<boolean> {
     const rally = currentRally.value
-    const t = focused.value
+    const t = keyTarget()
     if (!rally || !t) return false
     const c = keyToCorrection(t, key, { roster: deps.roster.value, servingTeam: rally.servingTeam })
     if (!c) return false
