@@ -9,6 +9,7 @@
  * TASK-0008 / REQ-103 / REQ-104 / REQ-109 / REQ-012
  */
 import { computed, ref } from 'vue'
+import { hitterTeamOf, shotOrdinal } from '~/utils/annotation/ordinal'
 import type { ComputedRef, Ref } from 'vue'
 import type { Team } from '~/utils/rule-engine/types'
 import type {
@@ -146,19 +147,23 @@ export function useTypePass(deps: TypePassDeps): UseTypePassReturn {
     const next = shots[i + 1]
     const destY = next ? next.hitY : entry.rally.landY
     return suggestShotTypes({
-      shotNumber: entry.shot.shotNumber,
+      shotNumber: ordinalOf(entry),
       hitY: entry.shot.hitY,
       destY,
       prevType: prev?.shotType ?? null
     })
   })
 
-  /** 打者チーム: 打順の偶奇で確定 (奇数打 = サーブ側、REQ-012) */
+  /** 何打目か = 生きているショットの並び順 (ADL-34 #469。shot_number は却下で穴が空く) */
+  function ordinalOf(entry: PassEntry): number {
+    return shotOrdinal(deps.shotsOf(entry.rally.id), entry.shot.id, entry.shot.shotNumber)
+  }
+
+  /** 打者チーム: 何打目かの偶奇で確定 (奇数打 = サーブ側、REQ-012) */
   const hitterTeam = computed<Team | null>(() => {
     const entry = currentEntry.value
     if (!entry) return null
-    if (entry.shot.shotNumber % 2 === 1) return entry.rally.servingTeam
-    return entry.rally.servingTeam === 'A' ? 'B' : 'A'
+    return hitterTeamOf(ordinalOf(entry), entry.rally.servingTeam)
   })
 
   const hitterCandidates = computed<AnnotationRosterEntry[]>(() => {
@@ -221,7 +226,8 @@ export function useTypePass(deps: TypePassDeps): UseTypePassReturn {
   async function inputType(key: string, opts: { backhand?: boolean } = {}): Promise<void> {
     const entry = currentEntry.value
     if (!entry) return
-    const type = keyToShotType(key, entry.shot.shotNumber)
+    const ordinal = ordinalOf(entry)
+    const type = keyToShotType(key, ordinal)
     if (type === null) return
     const patch: ShotAnnotationPatch = { shotType: type }
     if (recordHand.value) {
@@ -230,15 +236,15 @@ export function useTypePass(deps: TypePassDeps): UseTypePassReturn {
     }
     // 打者候補が 1 人 (singles) なら二択は発生しないので同時に確定する
     const soleHitter = hitterCandidates.value.length === 1 ? hitterCandidates.value[0] : undefined
-    if (entry.shot.shotNumber === 1) {
+    if (ordinal === 1) {
       patch.hitPlayerId = entry.rally.serverPlayerId
-    } else if (entry.shot.shotNumber === 2) {
+    } else if (ordinal === 2) {
       patch.hitPlayerId = entry.rally.receiverPlayerId
     } else if (soleHitter) {
       patch.hitPlayerId = soleHitter.playerId
     }
     await deps.patchShot(entry.shot.id, patch)
-    if (entry.shot.shotNumber <= 2 || soleHitter) {
+    if (ordinal <= 2 || soleHitter) {
       advance()
     } else {
       awaitingHitter.value = true

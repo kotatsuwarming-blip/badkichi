@@ -427,4 +427,19 @@ describe('useConfirmPass', () => {
     pass.stepFrame(1) // 焦点は shot_type に進んだので何も起きない
     expect(pass.pendingMs.value).toBeNull()
   })
+
+  it('1 / 2 のキーも生きているショットの並び順で二択を引く (ADL-34 #469: 行が 1, 3 のとき 3 番 = 2 打目 = レシーブ側 B)', async () => {
+    const state = { rows: [row('shot', 's1', 'shot_type'), row('shot', 's3', 'hit_player_id', { predicted_value: 'A2' })] }
+    const { pass, io, shots } = setup(state)
+    shots.set('r1', [shot('s1', 'r1', 1), shot('s3', 'r1', 3)]) // 候補 2 を却下して番号に穴
+    await pass.load()
+    pass.setPass('all')
+    pass.start()
+    const i = pass.targets.value.findIndex(t => t.targetId === 's3' && t.field === 'hit_player_id')
+    expect(i).toBeGreaterThan(-1)
+    pass.focusAt(i)
+    expect(pass.focused.value?.shotNumber).toBe(3) // 番号そのものは変えない
+    expect(await pass.inputKey('1')).toBe(true)
+    expect(io.resolve).toHaveBeenLastCalledWith([expect.objectContaining({ target_id: 's3', field: 'hit_player_id', kind: 'corrected', value: 'B1' })])
+  })
 })

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { CandidateAnchor, FieldStateRow } from '~/types/ai-draft'
 import type { AnnotationRosterEntry } from '~/types/shot-annotation'
 import {
-  buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, focusTargets, hitterChoices, isLowConfidence, keyToCorrection, passUnconfirmed,
+  buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, draftShotOrdinal, focusTargets, hitterChoices, isLowConfidence, keyToCorrection, passUnconfirmed,
   focusSeekMs, nextLowIndex, nextUnconfirmedRallyId, rejectCandidateItems, rejectShotPlan, scalarOf, serverFixups, shotInsertPosition, shotTypeChoices, stepFrames
 } from '~/utils/ai-draft/confirm'
 
@@ -346,5 +346,39 @@ describe('shotTypeChoices (VAJ-7c #415)', () => {
     expect(shotTypeChoices('smash', 2)).toEqual([])
     expect(shotTypeChoices(null, 2)).toEqual([])
     expect(shotTypeChoices({ top: 'smash', candidates: [{ value: 'nope', score: 0.9 }, { value: 'smash', score: 0.1 }] }, 2).map(c => c.type)).toEqual(['smash'])
+  })
+})
+
+describe('draftShotOrdinal: 何打目かは生きているショットの並び順 (ADL-34 #469)', () => {
+  // ラリー 2 (大嶋坂井): 候補 2 を却下 → 行は 1, 3, 4。3 番の行が実際の 2 打目
+  const shots = [{ id: 's1', rallyId: 'r1', shotNumber: 1 }, { id: 's3', rallyId: 'r1', shotNumber: 3 }, { id: 's4', rallyId: 'r1', shotNumber: 4 }]
+  const rows: FieldStateRow[] = [
+    row({ target_type: 'shot', target_id: 's1', field: 'hit_player_id', predicted_value: 'A1' }),
+    row({ target_type: 'shot', target_id: 's3', field: 'hit_player_id', predicted_value: 'A2' }),
+    row({ target_type: 'shot', target_id: 's4', field: 'hit_player_id', predicted_value: 'B1' }),
+    row({ target_type: 'shot_candidate', target_id: 'c2', field: 'timestamp_ms', predicted_value: 5000, state: 'rejected' })
+  ]
+  const anchors: CandidateAnchor[] = [{ candidateId: 'c2', rallyId: 'r1', shotNumber: 2 }]
+  const draft = buildRallyDrafts(rows, anchors, shots).get('r1') ?? null
+
+  it('却下した候補は数えず、3 番の行は 2 打目、4 番は 3 打目', () => {
+    expect(draftShotOrdinal(draft, { targetId: 's1', shotNumber: 1 })).toBe(1)
+    expect(draftShotOrdinal(draft, { targetId: 's3', shotNumber: 3 })).toBe(2)
+    expect(draftShotOrdinal(draft, { targetId: 's4', shotNumber: 4 })).toBe(3)
+  })
+
+  it('ラリー属性 (shotNumber null) は null、下書きが無ければ番号のまま', () => {
+    expect(draftShotOrdinal(draft, { targetId: 'r1', shotNumber: null })).toBeNull()
+    expect(draftShotOrdinal(null, { targetId: 's3', shotNumber: 3 })).toBe(3)
+  })
+
+  it('並び順 2 の打者の二択はレシーブ側 (B) になる', () => {
+    const roster: AnnotationRosterEntry[] = [
+      { playerId: 'A1', name: 'a1', team: 'A' }, { playerId: 'A2', name: 'a2', team: 'A' },
+      { playerId: 'B1', name: 'b1', team: 'B' }, { playerId: 'B2', name: 'b2', team: 'B' }
+    ]
+    const rally = { servingTeam: 'A' as const, serverPosition: 'right' as const, serverPlayerId: 'A1', receiverPlayerId: 'B1', cameraNearTeam: 'A' as const }
+    const ordinal = draftShotOrdinal(draft, { targetId: 's3', shotNumber: 3 }) ?? 3
+    expect(hitterChoices(roster, rally, ordinal, null).map(x => x.playerId)).toEqual(['B1', 'B2'])
   })
 })

@@ -251,3 +251,16 @@ describe('useTypePass (ステップ&ループ方式、2026-08-03)', () => {
     expect(cursor.value?.rallyId).toBe('r2')
   })
 })
+
+describe('何打目かは生きているショットの並び順 (ADL-34 #469)', () => {
+  it('shot_number が 1, 3, 4 (2 を却下) のラリーで、3 番の行の打者候補はレシーブ側 (B) の 2 人', () => {
+    const shots = [shot('s1', 'r1', 1), shot('s3', 'r1', 3), shot('s4', 'r1', 4)]
+    const { deps } = makeDeps({ r1: shots })
+    const pass = useTypePass(deps)
+    pass.start()
+    pass.goToShot('s3')
+    expect(pass.hitterCandidates.value.map(p => p.playerId)).toEqual(['B1', 'B2'])
+    pass.goToShot('s4')
+    expect(pass.hitterCandidates.value.map(p => p.playerId)).toEqual(['A1', 'A2'])
+  })
+})

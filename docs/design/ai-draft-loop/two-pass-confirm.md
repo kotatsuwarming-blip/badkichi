@@ -212,3 +212,13 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - 原因: `startRefineStage` が読む候補の予測 (`ai_predictions` の `shot_candidate` × `timestamp_ms`) がこの試合で 1,159 行あり (2 段目を 5 回回し、候補 ID は宛先から決定的なので同じ候補に版ごとの予測が残る)、supabase-js の `select` は PostgREST の上限 1,000 行で黙って切れる。写された版の予測が 1,001 行目以降にあると `copiedSources` (写し `source_prediction_id`) と突き合わせられず、その候補 (ラリー 6 / 20 / 23 / 26 の 12 件) が「行になっていない候補の未確認」に数えられた。dev DB を全件で判定すると残りは 0。
 - 直し: `server/utils/analysis/page-all.ts` の `pageAll` (`range` で次ページを読み、満たないページで止まる) で、起動判定の 4 つの取得 (`ai_draft_field_states`、候補の予測、写し、shots) を全件読む。判定の純関数 `refineUnconfirmed` (ADL-26) は変えない。
 - 同じ上限に当たりうる他の取得 (確認モードの下書きの読み込みなど) は inbox に出した (この周では触らない)。
+
+## 実装での差分 (ADL-34 #469、2027-01-02) 🔵 — 「何打目か」は shot_number ではなく生きているショットの並び順
+
+作者の報告 (2027-01-02)「2 ラリー目に関して、AI 予測の 2 打目を却下しています。そうすると、3 打目が 2 打目になって欲しいですが、1 打目が A チームで、3 打目も A チームのメンバーが入っており、B チームメンバーを指定できません」。
+
+- 原因: 候補を却下すると `shots.shot_number` に穴が空く (大嶋坂井 ラリー 2 の行は 1, 3, 4, 5, 6。番号そのものの扱いは ADL-29 #456)。打者の二択のチーム (奇数打 = サーブ側、REQ-012) を番号の偶奇で決めていたので、3 番の行 (実際の 2 打目) がサーブ側 A の 2 人になり、レシーブ側 B を選べなかった。サーブの 3 択 (1 打目)、種別パス・位置パスの 1 / 2 打目のプレフィルも同じ番号で見ていた。
+- 直し: `app/utils/annotation/ordinal.ts` の `shotOrdinal` (生きている行の shot_number 順での位置、1 始まり) と `hitterTeamOf`。確認モードは `draftShotOrdinal` (下書きの行 + 却下されていない候補の並び順) を `hitterChoices` / `shotTypeChoices` に渡す。1 打目をサーバーで埋める処理 (ADL-17) も並び順の先頭に。種別パス・位置パスは `shotsOf(rally)` の並び順で打者のチーム・サーブのキー・プレフィル・前進の判定をする。
+- ワーカー (badkichi-ai `2027-01-02a`) も同じ: 交互の規則・サーブ固定 (`hitter.py`)、規則の既定位置 (`hitter_fallback.py`)、球種のサーブ表と特徴量の `shot_number` / `parity` (`shot_type.py`) を並び順で数える。anchor の `shot_number` は DB の番号のまま (写し先の照合に使うため)。
+- 変えていないもの: 画面の見出し「ショット 3」は番号のまま (ADL-29 で決める)。統計・学習データの `shot_number` もそのまま。
+- 回帰テスト: `confirm.test.ts` (1, 3, 4 の行で 3 番 = 2 打目、二択が B)、`useTypePass.test.ts` (同じ並びで 3 番の候補が B、4 番が A)。
