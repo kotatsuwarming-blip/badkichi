@@ -13,6 +13,7 @@ import { teamPlayersOf } from '../../../app/utils/video-analysis-job/slot-player
 import type { VideoStorage } from '../video-storage'
 import { issueVideoReadUrl } from '../video-ready'
 import { jobToken } from './token'
+import { pageAll } from './page-all'
 import { providerConfigured, type AnalysisConfig } from './config'
 import type { AnalysisProviderClient } from './provider'
 
@@ -160,15 +161,16 @@ export async function startRefineStage(deps: StartDeps, input: { matchId: string
   if (rallies.error) return { ok: false, error: 'unknown', detail: rallies.error }
   const rallyIds = new Set((rallies.data ?? []).map(r => r.id))
   if (rallyIds.size === 0) return { ok: false, error: 'segment_missing', detail: { setId: input.setId } }
-  const shots = await deps.service.from('shots').select('id, rally_id, shot_number, annotated_timestamp_ms').in('rally_id', [...rallyIds]).is('deleted_at', null)
+  // 以下の取得は 1 試合で 1,000 行 (PostgREST の上限) を超える (候補の予測は版ごとに残る) ので、ページングして全件読む (ADL-28 #451)
+  const shots = await pageAll((from, to) => deps.service.from('shots').select('id, rally_id, shot_number, annotated_timestamp_ms').in('rally_id', [...rallyIds]).is('deleted_at', null).order('id').range(from, to))
   if (shots.error) return { ok: false, error: 'unknown', detail: shots.error }
   // 時刻の項目に未確認が残っていないか (REQ-039 の起動条件)。候補 (shot_candidate) の timestamp_ms は行になっていないものだけ数える
   // (写し source_prediction_id か同じ番号の生きた行があれば済み。画面と同じ規則、ADL-26 #442)
-  const states = await deps.service.rpc('ai_draft_field_states', { p_match_id: input.matchId })
+  const states = await pageAll((from, to) => deps.service.rpc('ai_draft_field_states', { p_match_id: input.matchId }).range(from, to))
   if (states.error) return { ok: false, error: 'unknown', detail: states.error }
-  const candAnchors = await deps.service.from('ai_predictions').select('id, target_id, anchor').eq('match_id', input.matchId).eq('target_type', 'shot_candidate').eq('field', 'timestamp_ms')
+  const candAnchors = await pageAll((from, to) => deps.service.from('ai_predictions').select('id, target_id, anchor').eq('match_id', input.matchId).eq('target_type', 'shot_candidate').eq('field', 'timestamp_ms').order('id').range(from, to))
   if (candAnchors.error) return { ok: false, error: 'unknown', detail: candAnchors.error }
-  const copies = await deps.service.from('ai_predictions').select('source_prediction_id').eq('match_id', input.matchId).eq('target_type', 'shot').not('source_prediction_id', 'is', null)
+  const copies = await pageAll((from, to) => deps.service.from('ai_predictions').select('source_prediction_id').eq('match_id', input.matchId).eq('target_type', 'shot').not('source_prediction_id', 'is', null).order('id').range(from, to))
   if (copies.error) return { ok: false, error: 'unknown', detail: copies.error }
   const unconfirmed = refineUnconfirmed(states.data ?? [], {
     rallyIds,

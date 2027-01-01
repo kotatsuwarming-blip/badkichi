@@ -204,3 +204,11 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - `refineUnconfirmed(states, input)` (純関数、`app/utils/video-analysis-job/jobs.ts`): 候補の timestamp_ms の draft は、候補の予測を `source_prediction_id` に持つ shot の写しがある、または anchor と同じ (rally, shot_number) に生きた行がある候補を除く (画面の `buildRallyDrafts` と同じ規則)。rally の end_ms、生きた shot の timestamp_ms は従来どおり。
 - `startRefineStage` はこれを使う (候補の予測 id と shot の写しを読む 1 クエリずつ追加)。
 - dev データでの素振り: いまの条件 10 件 → 新しい条件 0 件。テスト: unit `jobs.test.ts` (写し済み・同じ番号・別セット・消えた行・時刻でない項目)。
+
+## 実装での差分 (ADL-28 #451、2027-01-01) 🔵 — 作り直しの起動判定が 1,000 行の上限で誤っていた
+
+作者の報告 2027-01-01「(作り直すを押すと) 時刻に未確認が残っていますと表示されてしまいます」(2026-12-31 の「2 番が未確定と出ます」も同じ)。セット 1 の時刻は全部確定していたのに 409 `timestamps_unconfirmed` になった。
+
+- 原因: `startRefineStage` が読む候補の予測 (`ai_predictions` の `shot_candidate` × `timestamp_ms`) がこの試合で 1,159 行あり (2 段目を 5 回回し、候補 ID は宛先から決定的なので同じ候補に版ごとの予測が残る)、supabase-js の `select` は PostgREST の上限 1,000 行で黙って切れる。写された版の予測が 1,001 行目以降にあると `copiedSources` (写し `source_prediction_id`) と突き合わせられず、その候補 (ラリー 6 / 20 / 23 / 26 の 12 件) が「行になっていない候補の未確認」に数えられた。dev DB を全件で判定すると残りは 0。
+- 直し: `server/utils/analysis/page-all.ts` の `pageAll` (`range` で次ページを読み、満たないページで止まる) で、起動判定の 4 つの取得 (`ai_draft_field_states`、候補の予測、写し、shots) を全件読む。判定の純関数 `refineUnconfirmed` (ADL-26) は変えない。
+- 同じ上限に当たりうる他の取得 (確認モードの下書きの読み込みなど) は inbox に出した (この周では触らない)。
