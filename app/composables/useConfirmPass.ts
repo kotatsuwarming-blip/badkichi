@@ -11,7 +11,7 @@ import type { ComputedRef, Ref } from 'vue'
 import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import type { AnnotationCursor, AnnotationRally, AnnotationRosterEntry, AnnotationShot, CourtPoint, LoopWindow } from '~/types/shot-annotation'
 import {
-  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotInsertPosition, stepFrames
+  CONFIRM_PASSES, DEFAULT_LOW_CONFIDENCE, buildRallyDrafts, confirmFieldsFor, confirmProgress, defaultPass, findField, focusTargets, passUnconfirmed, isTimeField, keyToCorrection, nextLowIndex, nextUnconfirmedRallyId, rejectShotPlan, scalarOf, serverFixups, shotFocusWindow, shotInsertPosition, stepFrames
 } from '~/utils/ai-draft/confirm'
 import type { DraftField, FocusTarget, RallyDraft, ConfirmPass } from '~/utils/ai-draft/confirm'
 import { DEFAULT_IDLE_THRESHOLD_MS, leadTimeMs } from '~/utils/ai-draft/lead-time'
@@ -76,6 +76,8 @@ export interface UseConfirmPassReturn {
   elapsedMs: ComputedRef<number>
   /** ラリー全体のループ窓 (開始 → 終了。終了が無ければ最後のショット + 3 秒) */
   loopWindow: ComputedRef<LoopWindow | null>
+  /** 焦点が球種の項目のときだけ、そのショットの打球窓 (直前の打 〜 打球の 0.9 秒後)。他は null (ADL-27 #444) */
+  focusLoopWindow: ComputedRef<LoopWindow | null>
   progress: ComputedRef<{ done: number, total: number, nextRallyId: string | null }>
   justRejected: Ref<boolean>
   load: () => Promise<void>
@@ -216,6 +218,23 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
     // 終了は人が合わせた値 (ADL-19) を優先、無ければ予測、無ければ最後の打球 + 3 s
     const to = rally.videoEndTimestampMs ?? predicted('end_ms') ?? (lastShot !== undefined ? lastShot + 3000 : from + 15000)
     return { fromMs: Math.max(0, from), toMs: Math.max(from + 1000, to) }
+  })
+
+  // 段 3 (球種) の焦点のショットの打球窓 (ADL-27 #444)。行は人の時刻 (annotated) を優先、候補 (行の無いショット) は予測の時刻
+  const focusLoopWindow = computed<LoopWindow | null>(() => {
+    const rally = currentRally.value
+    const t = focused.value
+    if (!rally || !t || t.field !== 'shot_type') return null
+    const shots = deps.shotsOf(rally.id).map(s => ({ id: s.id, shotNumber: s.shotNumber, ms: s.annotatedTimestampMs ?? s.videoTimestampMs }))
+    const me = t.targetType === 'shot' ? shots.find(s => s.id === t.targetId) : undefined
+    const candidateMs = (): number | null => {
+      const v = currentDraft.value?.shots.find(g => g.targetId === t.targetId)?.fields.find(f => f.field === 'timestamp_ms')
+      const s = v ? scalarOf(v.resolved ?? v.predicted) : null
+      return typeof s === 'number' ? s : null
+    }
+    const anchor = t.targetType === 'shot' ? me?.ms ?? null : candidateMs()
+    if (anchor === null) return null
+    return shotFocusWindow(anchor, me?.shotNumber ?? t.shotNumber, shots)
   })
 
   // ---- 読み込み ----
@@ -566,7 +585,7 @@ export function useConfirmPass(deps: ConfirmPassDeps): UseConfirmPassReturn {
 
   return {
     pending, error, loaded, hasDrafts, drafts, currentRally, currentDraft, pass, setPass, nextPass, prevPass, passUnconfirmed: passUnconfirmedCount, targets, focusIndex, focused, focusedField,
-    pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, progress, justRejected,
+    pendingMs, lowThreshold, idleThresholdMs, setLowThreshold, setIdleThresholdSec, elapsedMs, loopWindow, focusLoopWindow, progress, justRejected,
     load, start, goToRally, nextRally, prevRally, focusNext, focusPrev, focusNextLow, focusAt,
     confirmCurrent, rejectCurrent, canRejectCandidate, rejectCandidate, canUndoReject, undoReject, canAddShot, addShotAt, inputKey, peekKey, stepFrame, commitFrame, selectPoint, noteActivity, setHidden, currentValueOf
   }

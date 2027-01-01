@@ -7,11 +7,12 @@
  */
 import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
 import { AUX_SHOT_FIELDS } from './draft-json'
-import type { AnnotationRosterEntry, EndReason, ShotType } from '~/types/shot-annotation'
+import type { AnnotationRosterEntry, EndReason, LoopWindow, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
 import { keyToShotType, SERVE_KEY_BINDINGS, TYPE_KEY_BINDINGS } from '~/utils/annotation/taxonomy'
 import { SHOT_TYPES } from '~/types/shot-annotation'
 import { slotPlayersOf } from '~/utils/video-analysis-job/slot-players'
+import { loopWindowFor } from '~/utils/annotation/offset'
 import type { ServerSlot } from '~/utils/serve-assist/candidate-file'
 
 export const DEFAULT_LOW_CONFIDENCE = 0.6
@@ -328,6 +329,24 @@ export function focusTargets(draft: RallyDraft | null, pass: ConfirmPass = 'all'
     ...draft.rallyFields.filter(f => inPass(pass, f.targetType, f.field)).map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: null })),
     ...draft.shots.flatMap(g => g.fields.filter(f => f.state !== 'server' && inPass(pass, f.targetType, f.field)).map(f => ({ targetType: f.targetType, targetId: f.targetId, field: f.field, shotNumber: g.shotNumber })))
   ]
+}
+
+/** 段 3 の打球窓の開始の上限: 直前の打がこれより前でも、ここから流す (クリアの滞空 1.5 秒前後が収まる長さ) */
+export const SHOT_FOCUS_BEFORE_MAX_MS = 2000
+
+/**
+ * 段 3 (球種) の焦点のショットの打球窓 (ADL-27 #444): 直前の打球時刻 (2 秒より前なら 2 秒前。直前の打が無い 1 打目は
+ * 種別パスと同じ 0.9 秒前) から、打球の 0.9 秒後 (行き先が見える長さ、`hitSearch`) まで。球種は飛んでくる軌道と打った後の
+ * 行き先で決まるので、静止画ではなく直前の打から流す (種別パスの 2026-08-03 再設計と同じ理由)。
+ * shots は同じラリーの行 (打順と時刻)。直前の打は shotNumber が小さい行のうち時刻のある最後のもの
+ */
+export function shotFocusWindow(anchorMs: number, shotNumber: number | null, shots: { shotNumber: number, ms: number | null }[]): LoopWindow {
+  const base = loopWindowFor('hitSearch', anchorMs)
+  const prev = shotNumber === null
+    ? null
+    : shots.filter(s => s.shotNumber < shotNumber && s.ms !== null).sort((a, b) => a.shotNumber - b.shotNumber).pop()?.ms ?? null
+  if (prev === null || prev >= anchorMs) return base
+  return { fromMs: Math.max(prev, anchorMs - SHOT_FOCUS_BEFORE_MAX_MS, 0), toMs: base.toMs }
 }
 
 export function findField(draft: RallyDraft | null, target: FocusTarget | null): DraftField | null {
