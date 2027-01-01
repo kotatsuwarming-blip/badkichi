@@ -6,6 +6,7 @@
  * 項目の巡回順とキーからの訂正値 (REQ-013) を導く。composable (useConfirmPass) はこれらを組み合わせるだけ。
  */
 import type { CandidateAnchor, DraftTargetType, FieldStateRow, ResolutionInput } from '~/types/ai-draft'
+import { hitterTeamOf } from '~/utils/annotation/ordinal'
 import { AUX_SHOT_FIELDS, HINT_FIELD } from './draft-json'
 import type { AnnotationRosterEntry, EndReason, LoopWindow, ShotType } from '~/types/shot-annotation'
 import type { DraftState } from './derive'
@@ -245,8 +246,9 @@ export function buildRallyDrafts(
  */
 function applyServerToFirstShot(d: RallyDraft, server: string | null): void {
   if (!server) return
+  const first = liveShotGroups(d)[0] // 1 打目 = 生きているショットの先頭 (ADL-34 #469。候補 1 を却下した後は次の行)
   for (const g of d.shots) {
-    if (g.shotNumber !== 1) continue
+    if (g !== first) continue
     for (const f of g.fields) {
       if (f.field !== 'hit_player_id') continue
       if (f.state === 'draft') {
@@ -400,10 +402,26 @@ export function confirmProgress(order: string[], drafts: Map<string, RallyDraft>
   return { done, total: withDraft.length, nextRallyId: nextUnconfirmedRallyId(order, drafts, -1, pass) }
 }
 
-/** 候補の名前 (打者の二択は打順の偶奇で決まる: 奇数打 = サーブ側) */
+/** 候補の名前 (打者の二択は何打目かの偶奇で決まる: 奇数打 = サーブ側)。shotNumber は生きているショットの並び順 (draftShotOrdinal、ADL-34 #469) */
 export function hitterCandidates(roster: AnnotationRosterEntry[], servingTeam: 'A' | 'B', shotNumber: number): AnnotationRosterEntry[] {
-  const team = shotNumber % 2 === 1 ? servingTeam : (servingTeam === 'A' ? 'B' : 'A')
+  const team = hitterTeamOf(shotNumber, servingTeam)
   return roster.filter(p => p.team === team)
+}
+
+/** 生きているショット (行、または却下されていない候補) の中での並び順 (1 始まり)。ADL-34 #469: 却下で shot_number に穴が空いても 2 打目はレシーブ側。
+ * 見つからなければ shotNumber をそのまま返す */
+export function draftShotOrdinal(draft: RallyDraft | null, target: { targetId: string, shotNumber: number | null }): number | null {
+  if (target.shotNumber === null) return null
+  if (!draft) return target.shotNumber
+  const live = liveShotGroups(draft)
+  const i = live.findIndex(g => g.targetId === target.targetId)
+  return i === -1 ? target.shotNumber : i + 1
+}
+
+function liveShotGroups(draft: RallyDraft): DraftShotGroup[] {
+  return draft.shots
+    .filter(g => g.kind === 'shot' || g.fields.some(f => f.state !== 'rejected'))
+    .sort((a, b) => a.shotNumber - b.shotNumber)
 }
 
 export interface HitterChoice {

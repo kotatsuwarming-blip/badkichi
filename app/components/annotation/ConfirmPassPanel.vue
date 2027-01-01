@@ -10,7 +10,7 @@ import type { AnnotationRosterEntry, CourtPoint } from '~/types/shot-annotation'
 import type { UseConfirmPassReturn } from '~/composables/useConfirmPass'
 import type { DraftField, FocusTarget, HitterChoice, ShotTypeChoice } from '~/utils/ai-draft/confirm'
 import { scrollFieldIntoView } from '~/utils/annotation/scroll-into-view'
-import { CONFIRM_PASSES, hitterChoices as hitterChoicesOf, scalarOf, shotTypeChoices as shotTypeChoicesOf } from '~/utils/ai-draft/confirm'
+import { CONFIRM_PASSES, draftShotOrdinal, hitterChoices as hitterChoicesOf, scalarOf, shotTypeChoices as shotTypeChoicesOf } from '~/utils/ai-draft/confirm'
 
 const props = defineProps<{
   confirm: UseConfirmPassReturn
@@ -106,7 +106,9 @@ const hitterChoices = computed(() => {
   const rally = props.confirm.currentRally.value
   if (!f || f.field !== 'hit_player_id' || f.shotNumber === null || !rally) return []
   const predicted = scalarOf(props.confirm.focusedField.value?.predicted)
-  return hitterChoicesOf(props.roster, rally, f.shotNumber, predicted === null ? null : String(predicted))
+  // 何打目かは生きているショットの並び順 (ADL-34 #469: 却下で番号に穴が空いても 2 打目はレシーブ側)
+  const ordinal = draftShotOrdinal(props.confirm.currentDraft.value, f) ?? f.shotNumber
+  return hitterChoicesOf(props.roster, rally, ordinal, predicted === null ? null : String(predicted))
 })
 /** 「1: 名前 (奥・左) ★AI」 */
 function choiceLabel(c: HitterChoice): string {
@@ -119,7 +121,7 @@ function choiceLabel(c: HitterChoice): string {
 const shotTypeChoices = computed<ShotTypeChoice[]>(() => {
   const f = props.confirm.focused.value
   if (!f || f.field !== 'shot_type' || f.shotNumber === null) return []
-  return shotTypeChoicesOf(props.confirm.focusedField.value?.predicted, f.shotNumber)
+  return shotTypeChoicesOf(props.confirm.focusedField.value?.predicted, draftShotOrdinal(props.confirm.currentDraft.value, f) ?? f.shotNumber)
 })
 /** 「2: スマッシュ 64% ★AI」 */
 function typeChoiceLabel(c: ShotTypeChoice): string {

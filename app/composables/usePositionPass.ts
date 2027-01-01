@@ -8,6 +8,7 @@
  * TASK-0009 / TASK-0010 / REQ-009 / REQ-010 / REQ-011 / REQ-012 / REQ-101 / EDGE-004
  */
 import { computed, ref } from 'vue'
+import { hitterTeamOf, shotOrdinal } from '~/utils/annotation/ordinal'
 import type { ComputedRef, Ref } from 'vue'
 import type { Team } from '~/utils/rule-engine/types'
 import type {
@@ -160,12 +161,16 @@ export function usePositionPass(deps: PositionPassDeps): UsePositionPassReturn {
     return startFromPreviousShot(loopWindowFor('hitSearch', anchor), previousShotMs(entry), anchor)
   })
 
-  /** 打者チーム: 打順の偶奇で確定 (奇数打 = サーブ側、REQ-012) */
+  /** 何打目か = 生きているショットの並び順 (ADL-34 #469。shot_number は却下で穴が空く) */
+  function ordinalOf(entry: PassEntry): number {
+    return shotOrdinal(deps.shotsOf(entry.rally.id), entry.shot.id, entry.shot.shotNumber)
+  }
+
+  /** 打者チーム: 何打目かの偶奇で確定 (奇数打 = サーブ側、REQ-012) */
   const hitterTeam = computed<Team | null>(() => {
     const entry = currentEntry.value
     if (!entry) return null
-    if (entry.shot.shotNumber % 2 === 1) return entry.rally.servingTeam
-    return entry.rally.servingTeam === 'A' ? 'B' : 'A'
+    return hitterTeamOf(ordinalOf(entry), entry.rally.servingTeam)
   })
 
   const hitterCandidates = computed<AnnotationRosterEntry[]>(() => {
@@ -244,9 +249,10 @@ export function usePositionPass(deps: PositionPassDeps): UsePositionPassReturn {
    * 前進は打点タップ側が担う。
    */
   async function setType(key: string, opts: { backhand?: boolean } = {}): Promise<void> {
-    const shot = currentShot.value
-    if (!shot) return
-    const type = keyToShotType(key, shot.shotNumber)
+    const entry = currentEntry.value
+    if (!entry) return
+    const shot = entry.shot
+    const type = keyToShotType(key, ordinalOf(entry))
     if (type === null) return
     const patch: ShotAnnotationPatch = { shotType: type }
     if (recordHand.value) {
@@ -269,10 +275,11 @@ export function usePositionPass(deps: PositionPassDeps): UsePositionPassReturn {
       patch.annotatedTimestampMs = Math.round(opts.playerTimeMs)
       patch.annotatedTimestampPrecision = 'approx'
     }
-    // プレフィル: 1打目 = サーバー / 2打目 = レシーバー (REQ-012、入力不要)
-    if (entry.shot.shotNumber === 1) {
+    // プレフィル: 1打目 = サーバー / 2打目 = レシーバー (REQ-012、入力不要)。何打目かは並び順 (ADL-34 #469)
+    const ordinal = ordinalOf(entry)
+    if (ordinal === 1) {
       patch.hitPlayerId = entry.rally.serverPlayerId
-    } else if (entry.shot.shotNumber === 2) {
+    } else if (ordinal === 2) {
       patch.hitPlayerId = entry.rally.receiverPlayerId
     }
     await deps.patchShot(entry.shot.id, patch)
