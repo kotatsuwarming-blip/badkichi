@@ -192,3 +192,28 @@ inbox #351 (ML-8 で予測の付くラリーは 15 → 30 だが 2 択は 47% �
 **仕組み** (badkichi-ai): `dev_hitter_truth.py` (export_training の parquet + context → `eval/dev-hitter/<match>-set<N>.json`、出所 human-only / confirmed / corrected 付き)、`eval_hitter_dev.py` (hitter.py を本体の 2 段目 segments で回し、側と左右を分けて出所ごとに採点。`--shuttle` で併用)。`export_training.py` の context の shots に `annotated_timestamp_ms` を足した (候補から作った shot には video_timestamp_ms が無い)。評価セット v1 は変えていない。
 
 **人が判断すること**: 偏りの無い正解の作り方。(a) 2 打目以降を予測を見ずに人が 30 打ほど入れる (確認モードの打者の行を隠す「目隠し」の入力、または決まり方パスの打者入力)、(b) 戸塚クリップに打者のラベルを付ける (eval/v1 の拡張)。それまで dev の確定打で打者の正解率は語らない。model-improvement-loop の「訂正率」(ML-4) は人の手間の指標なので影響しない。
+
+## 姿勢が取れない打にも出す fallback (ML-21 #461、2027-01-01)
+
+作者の指示「打点も打者も全てのショットに関して出してほしい。姿勢の推定が取れた時だけはやめて」。大嶋坂井 セット 1 の作り直し (job `3f151ba0`) で打者が 68 / 144 打にしか付かず、15 / 30 ラリーはサーブ時のスロット割り当て (`serve_slots`) が失敗してラリーごと空だった (ML-19 #445 の調査)。ADR-020 §1 (精度を待たない、空にしない) に合わせ、姿勢で出せなかった打を規則で埋める。
+
+ワーカー `badkichi_worker/hitter_fallback.py` (`badkichi-ai@2027-01-01c`、`BADKICHI_HITTER_FALLBACK=0` で止まる)。2 段目 (shots) と作り直し (shots_refine) の両方で、`hitter_for_segments` の後に **hit_slot が無い打だけ**を埋める (姿勢の結果は上書きしない)。
+
+| 打 | 打者 (hit_slot / hit_player_id) | score | 打点 (hit) の既定位置 |
+|---|---|---|---|
+| 1 打目 | `segments[].server_slot` の人 (姿勢の有無に関わらずサーバー、ADL-17 と同じ) | 1.0 | サーブ側のサービスボックス (列は L / R、ネットから 2.6 m) |
+| 2 打目 | サーバーの対角 (`nearR` → `farL`) = レシーバー | 1.0 | レシーブ側の対角のボックス (ネットから 3.2 m) |
+| シングルスの全打 | 交互の規則で決まるチームの 1 人 | 1.0 | 半面の中央線上 |
+| ダブルスの 3 打目以降 | 交互の規則で決まるチームのうち、**そのチームの直前の打者** (姿勢で出た打も含む) を top、相方を 2 つ目の候補 | **0.5 / 0.5** (2 択の閾値 75% 未満 → 画面で要確認) | 半面の中央 (x 3.05 m、ネットから 3.35 m) |
+
+- 打点の既定位置の score は 0.2 (`HIT_FALLBACK_SCORE`)。足元から写した打 (0.5) と区別がつく。`meta.source = "fallback"`、`meta.rule` に server / receiver / singles / alternation。
+- **球種の分類器には既定位置を渡さない** (`positions_out` は姿勢の足元だけ)。既定位置は深さの情報を持たないので、球種は位置なしのモデルのまま。
+- `slot_players` (セットの選手の配置) かチームの側 (`camera_near_team` / `serving_team`) が無いラリーは埋められない (`hitter_fallback_no_info` に数える)。dev の試合はどれも揃っている。
+- counts: `hitter_fallback_shots` / `hitter_fallback_rallies` / `hitter_fallback_no_info`、`hit_position_fallback`。`hitter_skipped` (姿勢で出せなかったラリー数) はそのまま残すので、姿勢の改善の指標は見える。
+
+### 決めたこと (覆せる)
+
+- 3 打目以降の top は「そのチームの直前の打者」。ダブルスの前後のローテーションでは相方のことも多いが、50 : 50 に近いので候補 2 つを同じ score で出し、人の 1 キーに任せる。
+- 2 打目はレシーバーで固定 (ルール上レシーバーしか打てない)。
+- 既定位置は固定値 (グループごとに学習しない)。人がコート図をタップで直す起点として十分。正解が貯まったら hit-position.md §5 の評価で見直す。
+- サーブ時のスロット割り当ての失敗そのもの (15 / 30 ラリー) は別のタスク (`/refill-queue` が起票)。fallback はその間の穴埋め。
