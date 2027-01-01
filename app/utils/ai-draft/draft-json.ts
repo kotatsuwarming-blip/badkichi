@@ -11,7 +11,17 @@ export const DRAFT_JSON_VERSION = 1
 export type TargetType = 'shot' | 'rally' | 'rally_candidate'
 
 export const RALLY_FIELDS = ['start_ms', 'end_ms', 'serving_team', 'server_player_id', 'server_position', 'end_reason', 'land'] as const
-export const SHOT_FIELDS = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit', 'hit_slot'] as const
+export const SHOT_FIELDS = ['timestamp_ms', 'hit_player_id', 'shot_type', 'hit', 'hit_slot', 'hint_ms'] as const
+/**
+ * 軌跡のヒント (ML-16 #435): 音の候補と重ならない軌跡の事象 (折り返し・見失い区間の外挿)。worker は shot_candidate の
+ * field = hint_ms、anchor.shot_number = HINT_SHOT_NUMBER_BASE + k で出す (音の候補の打順と重ねない)。行にはならない (一括確認は timestamp_ms を
+ * 持つ候補だけを行にする)。人が焦点を置いて A で行にする (時刻順の位置) か、− で無いとする。未確認には数えない
+ */
+export const HINT_FIELD = 'hint_ms' as const
+export const HINT_SHOT_NUMBER_BASE = 100
+export function isHintShotNumber(n: number | null | undefined): boolean {
+  return typeof n === 'number' && n >= HINT_SHOT_NUMBER_BASE
+}
 /**
  * 補助項目 (VAJ-4d #273): 予測の根拠として ai_predictions に残すだけで、現在の値の列が無く、確認モードにも出さず、人も確定しない。
  * DB 側は ai_draft_field_states が同じ一覧を除き、ai_draft_apply_current_value は何もしない (migration 20261227170000)
@@ -92,6 +102,7 @@ export function validateValue(targetType: TargetType, field: Field, value: unkno
         return typeof top === 'string' && (SHOT_TYPES as readonly string[]).includes(top) ? null : 'shot_type must be a known type (string or {top, candidates})'
       }
       case 'hit': return isCoord(value) ? null : 'value must be {x, y}'
+      case 'hint_ms': return ms() // 軌跡のヒント (ML-16 #435)。時刻と同じ検査
       case 'hit_slot': {
         // 打者と見たスロット (server_slot と同じ形。文字列か {top, candidates})。補助項目
         const top = isRanked(value) ? value.top : value

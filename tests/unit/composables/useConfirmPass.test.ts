@@ -230,6 +230,42 @@ describe('useConfirmPass', () => {
     expect(pass.focused.value?.targetId).toBe('new')
   })
 
+  it('軌跡のヒントに焦点があるとき A (と F) は時刻順の位置に行を足し、ヒントは「行にした」(corrected) として消す (ML-16 #435)', async () => {
+    const state: { rows: FieldStateRow[], anchors: CandidateAnchor[] } = {
+      rows: [
+        row('shot', 's1', 'timestamp_ms', { predicted_value: 1000, state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot', 's2', 'timestamp_ms', { predicted_value: 3000, state: 'confirmed', resolution_kind: 'confirmed' }),
+        row('shot_candidate', 'h1', 'hint_ms', { predicted_value: 2000, score: 0.2 })
+      ],
+      anchors: [{ candidateId: 'h1', rallyId: 'r1', shotNumber: 101, shotId: null }]
+    }
+    const { pass, io, deps, shots } = setup(state)
+    shots.set('r1', [shot('s1', 'r1', 1, 1000), shot('s2', 'r1', 2, 3000)])
+    vi.mocked(deps.insertShot).mockImplementation(async (rallyId, position, ms) => {
+      const cur = [...shots.get(rallyId)!].sort((x, y) => x.shotNumber - y.shotNumber)
+      shots.set(rallyId, [...cur.map(s => (s.shotNumber > position ? { ...s, shotNumber: s.shotNumber + 1 } : s)), shot('new', rallyId, position + 1, ms)])
+      state.rows = state.rows.map(r => (r.target_id === 'h1' ? { ...r, state: 'corrected' as const, resolution_kind: 'corrected' as const, resolved_value: ms } : r))
+      deps.rallies.value = [...deps.rallies.value]
+      return 'new'
+    })
+    await pass.load()
+    pass.setPass('time')
+    pass.start()
+    pass.focusAt(pass.targets.value.findIndex(t => t.targetId === 'h1'))
+    expect(pass.focused.value?.field).toBe('hint_ms')
+    pass.stepFrame(1) // ヒントの時刻から 1 フレーム進めて F
+    await pass.commitFrame()
+    expect(io.confirmRally).not.toHaveBeenCalled() // 候補 (timestamp_ms) は無いので行にする呼び出しは無い
+    expect(deps.insertShot).toHaveBeenCalledWith('r1', 1, 2033) // 時刻順: s1 (1000) と s2 (3000) の間
+    expect(io.resolve).toHaveBeenCalledWith([
+      { prediction_id: null, target_type: 'shot', target_id: 'new', field: 'timestamp_ms', kind: 'corrected', value: 2033, lead_time_ms: 0 },
+      expect.objectContaining({ prediction_id: 'p-h1-hint_ms', target_type: 'shot_candidate', target_id: 'h1', field: 'hint_ms', kind: 'corrected', value: 2033 })
+    ])
+    expect(pass.error.value).toBeNull()
+    expect(pass.currentDraft.value?.shots.some(g => g.hint)).toBe(false) // 行にしたヒントは消える
+    expect(pass.focused.value?.targetId).toBe('new')
+  })
+
   it('60 秒を超える無操作は lead_time に入らない (REQ-017)', async () => {
     const state = { rows: [row('shot', 's1', 'shot_type')] }
     const { pass, io, tick } = setup(state)
