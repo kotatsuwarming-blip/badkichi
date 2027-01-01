@@ -204,3 +204,7 @@ A 案 (全部) と B 案の比較は同じ試合の別セットで `lead_time_ms
 - `refineUnconfirmed(states, input)` (純関数、`app/utils/video-analysis-job/jobs.ts`): 候補の timestamp_ms の draft は、候補の予測を `source_prediction_id` に持つ shot の写しがある、または anchor と同じ (rally, shot_number) に生きた行がある候補を除く (画面の `buildRallyDrafts` と同じ規則)。rally の end_ms、生きた shot の timestamp_ms は従来どおり。
 - `startRefineStage` はこれを使う (候補の予測 id と shot の写しを読む 1 クエリずつ追加)。
 - dev データでの素振り: いまの条件 10 件 → 新しい条件 0 件。テスト: unit `jobs.test.ts` (写し済み・同じ番号・別セット・消えた行・時刻でない項目)。
+
+## 実装での差分 (ML-20 #448、2027-01-01) 🔵 — 打点の下書きを出す (ADL-21b の「出さない」を覆す)
+
+作者の決定 (2027-01-01)「打点の方できそうなら続けて」。ADL-21b の「打った位置 `hit` は出さない (覆せる)」を覆し、2 段目と作り直しが打者と見た追跡の足元を正規化座標に写して shot `hit` として出す。座標の対応 (どちらもカメラ基準: `hit_x = cx / 6.1`、`hit_y = 0.5 + cy / 13.4`)、score 0.5 固定、手元の健全性、正解の貯め方は [video-analysis-job/hit-position.md](../video-analysis-job/hit-position.md)。本体のコード変更は無い: 打点はどの段の焦点にも入らず (REQ-040)、段 3 か「全部」の Enter で候補の値のまま確定し、「全部」の段ではコート図で直せる。
